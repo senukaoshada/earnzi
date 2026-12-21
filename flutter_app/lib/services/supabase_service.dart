@@ -1,0 +1,903 @@
+import 'dart:convert';
+import 'package:crypto/crypto.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import '../config/app_config.dart';
+import '../models/application_model.dart';
+import '../models/shift_model.dart';
+import '../models/user_profile.dart';
+
+/// Unified data service: uses live Supabase when configured,
+/// and provides a full interactive Demo Mode if Supabase keys aren't set yet.
+class EarnziService {
+  EarnziService._();
+  static final EarnziService instance = EarnziService._();
+
+  bool get isLive => AppConfig.isSupabaseConfigured;
+
+  SupabaseClient get _db => Supabase.instance.client;
+
+  // Demo mode local state
+  UserProfile? _demoUser;
+  final List<ShiftModel> _demoShifts = _seedDemoShifts();
+  final List<ApplicationModel> _demoApplications = _seedDemoApplications();
+  final Set<String> _demoSavedIds = {};
+  final Set<String> _demoFavoriteWorkerIds = {'worker-demo-1', 'worker-demo-2'};
+
+  // --------------------------------------------------------------------------
+  // AUTH & PROFILE
+  // --------------------------------------------------------------------------
+  bool get isLoggedIn {
+    if (!isLive) return _demoUser != null;
+    return _db.auth.currentUser != null;
+  }
+
+  String? get accessToken {
+    if (!isLive) return null;
+    return _db.auth.currentSession?.accessToken;
+  }
+
+  Future<UserProfile?> getCurrentProfile() async {
+    if (!isLive) return _demoUser;
+    final user = _db.auth.currentUser;
+    if (user == null) return null;
+    final data =
+        await _db.from('profiles').select().eq('id', user.id).maybeSingle();
+    if (data == null) return null;
+    return UserProfile.fromMap(data);
+  }
+
+  Future<UserProfile> signIn({
+    required String email,
+    required String password,
+    String demoRole = 'worker',
+  }) async {
+    if (!isLive) {
+      _demoUser = _makeDemoUser(email: email, role: demoRole);
+      return _demoUser!;
+    }
+    await _db.auth.signInWithPassword(email: email.trim(), password: password);
+    final profile = await getCurrentProfile();
+    if (profile == null) {
+      throw Exception('Profile not found. Please contact EarnZI support.');
+    }
+    return profile;
+  }
+
+  Future<UserProfile> signUp({
+    required String fullName,
+    required String email,
+    required String password,
+    required String phone,
+    required String city,
+    required String role, // 'worker' or 'employer'
+    bool isUniStudent = false,
+    String? universityName,
+    String? businessName,
+    String? employerType,
+  }) async {
+    if (!isLive) {
+      _demoUser = _makeDemoUser(
+        email: email,
+        role: role,
+        fullName: fullName,
+        phone: phone,
+        city: city,
+        isUniStudent: isUniStudent,
+        universityName: universityName,
+        businessName: businessName,
+      );
+      return _demoUser!;
+    }
+
+    final res = await _db.auth.signUp(
+      email: email.trim(),
+      password: password,
+      data: {
+        'full_name': fullName.trim(),
+        'role': role,
+        'phone': phone.trim(),
+        'whatsapp': phone.trim(),
+        'city': city.trim(),
+        'is_uni_student': isUniStudent,
+        'university_name': universityName?.trim(),
+      },
+    );
+
+    final userId = res.user?.id;
+    if (userId != null) {
+      await _db.from('profiles').update({
+        'full_name': fullName.trim(),
+        'phone': phone.trim(),
+        'whatsapp': phone.trim(),
+        'city': city.trim(),
+        'role': role,
+        'is_uni_student': isUniStudent,
+        'university_name': universityName?.trim(),
+        if (employerType != null) 'employer_type': employerType,
+        if (businessName != null) 'business_name': businessName.trim(),
+      }).eq('id', userId);
+    }
+
+    final profile = await getCurrentProfile();
+    return profile ??
+        _makeDemoUser(email: email, role: role, fullName: fullName);
+  }
+
+  Future<void> signOut() async {
+    if (!isLive) {
+      _demoUser = null;
+      return;
+    }
+    await _db.auth.signOut();
+  }
+
+  void switchDemoRole(String role) {
+    if (!isLive && _demoUser != null) {
+      _demoUser = _demoUser!.copyWith(role: role);
+    }
+  }
+
+  Future<void> updateProfile(Map<String, dynamic> fields) async {
+    if (!isLive) {
+      if (_demoUser != null) {
+        _demoUser = _demoUser!.copyWith(
+          fullName: fields['full_name']?.toString(),
+          phone: fields['phone']?.toString(),
+          whatsapp: fields['whatsapp']?.toString(),
+          city: fields['city']?.toString(),
+          bio: fields['bio']?.toString(),
+          experienceSummary: fields['experience_summary']?.toString(),
+          avatarUrl: fields['avatar_url']?.toString(),
+          isUniStudent: fields['is_uni_student'] as bool?,
+          universityName: fields['university_name']?.toString(),
+          verificationStatus: fields['verification_status']?.toString(),
+          nicFrontKey: fields['nic_front_key']?.toString(),
+          nicBackKey: fields['nic_back_key']?.toString(),
+          studentIdKey: fields['student_id_key']?.toString(),
+          brDocKey: fields['br_doc_key']?.toString(),
+          employerType: fields['employer_type']?.toString(),
+          businessName: fields['business_name']?.toString(),
+        );
+      }
+      return;
+    }
+    final uid = _db.auth.currentUser?.id;
+    if (uid == null) return;
+    fields['updated_at'] = DateTime.now().toIso8601String();
+    await _db.from('profiles').update(fields).eq('id', uid);
+  }
+
+  Future<void> submitVerification({
+    required String nicNumber,
+    required String nicFrontKey,
+    required String nicBackKey,
+    String? studentIdKey,
+    String? brDocKey,
+    String? employerType,
+    String? businessName,
+    String? universityName,
+    bool isUniStudent = false,
+  }) async {
+    final normalizedNic = nicNumber.trim().toUpperCase().replaceAll(' ', '');
+    final nicHash = sha256.convert(utf8.encode(normalizedNic)).toString();
+
+    await updateProfile({
+      'nic_number_hash': nicHash,
+      'nic_front_key': nicFrontKey,
+      'nic_back_key': nicBackKey,
+      if (studentIdKey != null) 'student_id_key': studentIdKey,
+      if (brDocKey != null) 'br_doc_key': brDocKey,
+      if (employerType != null) 'employer_type': employerType,
+      if (businessName != null && businessName.isNotEmpty)
+        'business_name': businessName.trim(),
+      'is_uni_student': isUniStudent,
+      if (universityName != null && universityName.isNotEmpty)
+        'university_name': universityName.trim(),
+      'verification_status': 'pending',
+    });
+  }
+
+  Future<void> saveFcmToken(String token) async {
+    if (!isLive || _db.auth.currentUser == null) return;
+    await _db
+        .from('profiles')
+        .update({'fcm_token': token}).eq('id', _db.auth.currentUser!.id);
+  }
+
+  // --------------------------------------------------------------------------
+  // SHIFTS
+  // --------------------------------------------------------------------------
+  Future<List<ShiftModel>> fetchExploreShifts({
+    String category = 'All',
+    String search = '',
+    String? city,
+    bool urgentOnly = false,
+    String? workMode,
+  }) async {
+    if (!isLive) {
+      return _demoShifts.where((s) {
+        if (s.status != 'open' && s.status != 'filled') return false;
+        if (category != 'All' && s.category != category) return false;
+        if (urgentOnly && !s.isUrgent) return false;
+        if (workMode != null && s.workMode != workMode) return false;
+        if (city != null &&
+            city.isNotEmpty &&
+            city != 'All Sri Lanka' &&
+            !s.city.toLowerCase().contains(city.toLowerCase())) {
+          return false;
+        }
+        if (search.trim().isNotEmpty) {
+          final q = search.trim().toLowerCase();
+          return s.title.toLowerCase().contains(q) ||
+              s.venueName.toLowerCase().contains(q) ||
+              s.city.toLowerCase().contains(q) ||
+              s.category.toLowerCase().contains(q);
+        }
+        return true;
+      }).toList();
+    }
+
+    var query = _db
+        .from('shifts')
+        .select('*, employer:profiles!shifts_employer_id_fkey(full_name, business_name, whatsapp, phone, is_verified)')
+        .inFilter('status', ['open', 'filled']);
+
+    if (category != 'All') {
+      query = query.eq('category', category);
+    }
+    if (urgentOnly) {
+      query = query.eq('is_urgent', true);
+    }
+    if (workMode != null) {
+      query = query.eq('work_mode', workMode);
+    }
+    if (city != null && city.isNotEmpty && city != 'All Sri Lanka') {
+      query = query.ilike('city', '%$city%');
+    }
+
+    final rows = await query
+        .order('is_urgent', ascending: false)
+        .order('shift_date', ascending: true)
+        .limit(50);
+
+    final list = (rows as List)
+        .map((e) => ShiftModel.fromMap(e as Map<String, dynamic>))
+        .toList();
+
+    if (search.trim().isNotEmpty) {
+      final q = search.trim().toLowerCase();
+      return list
+          .where((s) =>
+              s.title.toLowerCase().contains(q) ||
+              s.venueName.toLowerCase().contains(q) ||
+              s.city.toLowerCase().contains(q) ||
+              s.category.toLowerCase().contains(q))
+          .toList();
+    }
+    return list;
+  }
+
+  Future<List<ShiftModel>> fetchEmployerShifts() async {
+    if (!isLive) {
+      return _demoShifts.toList();
+    }
+    final uid = _db.auth.currentUser?.id;
+    if (uid == null) return [];
+    final rows = await _db
+        .from('shifts')
+        .select('*, employer:profiles!shifts_employer_id_fkey(full_name, business_name, whatsapp, phone, is_verified)')
+        .eq('employer_id', uid)
+        .order('created_at', ascending: false);
+
+    return (rows as List)
+        .map((e) => ShiftModel.fromMap(e as Map<String, dynamic>))
+        .toList();
+  }
+
+  Future<ShiftModel> createShift({
+    required String title,
+    required String category,
+    required String workMode,
+    required String venueName,
+    required String city,
+    required String address,
+    required DateTime shiftDate,
+    required String startTime,
+    required String endTime,
+    required double durationHours,
+    required String payRateType,
+    required double payAmount,
+    required double hourlyRate,
+    required int slotsTotal,
+    required bool mealsIncluded,
+    required bool transportAllowance,
+    required bool instantPayout,
+    required bool isUrgent,
+    required String description,
+    required String requirements,
+  }) async {
+    if (!isLive) {
+      final created = ShiftModel(
+        id: 'shift-${DateTime.now().millisecondsSinceEpoch}',
+        employerId: _demoUser?.id ?? 'emp-demo',
+        employerName: _demoUser?.businessName ?? _demoUser?.fullName ?? 'My Business',
+        employerWhatsapp: _demoUser?.whatsapp ?? '94771234567',
+        employerVerified: _demoUser?.isVerified ?? true,
+        title: title,
+        category: category,
+        workMode: workMode,
+        venueName: venueName,
+        city: city,
+        address: address,
+        shiftDate: shiftDate,
+        startTime: startTime,
+        endTime: endTime,
+        durationHours: durationHours,
+        payRateType: payRateType,
+        payAmount: payAmount,
+        hourlyRate: hourlyRate,
+        slotsTotal: slotsTotal,
+        slotsFilled: 0,
+        mealsIncluded: mealsIncluded,
+        transportAllowance: transportAllowance,
+        instantPayout: instantPayout,
+        isUrgent: isUrgent,
+        description: description,
+        requirements: requirements,
+        status: 'open',
+      );
+      _demoShifts.insert(0, created);
+      return created;
+    }
+
+    final uid = _db.auth.currentUser!.id;
+    final row = await _db.from('shifts').insert({
+      'employer_id': uid,
+      'title': title.trim(),
+      'category': category,
+      'work_mode': workMode,
+      'venue_name': venueName.trim(),
+      'city': city.trim(),
+      'address': address.trim(),
+      'shift_date': shiftDate.toIso8601String().split('T').first,
+      'start_time': startTime,
+      'end_time': endTime,
+      'duration_hours': durationHours,
+      'pay_rate_type': payRateType,
+      'pay_amount': payAmount,
+      'hourly_rate': hourlyRate,
+      'slots_total': slotsTotal,
+      'meals_included': mealsIncluded,
+      'transport_allowance': transportAllowance,
+      'instant_payout': instantPayout,
+      'is_urgent': isUrgent,
+      'description': description.trim(),
+      'requirements': requirements.trim(),
+    }).select().single();
+
+    return ShiftModel.fromMap(row);
+  }
+
+  // --------------------------------------------------------------------------
+  // APPLICATIONS & FAVORITE CREW
+  // --------------------------------------------------------------------------
+  Future<void> applyToShift(String shiftId, {String note = ''}) async {
+    if (!isLive) {
+      final exists = _demoApplications.any((a) =>
+          a.shiftId == shiftId &&
+          a.workerId == (_demoUser?.id ?? 'worker-demo-self'));
+      if (exists) {
+        throw Exception('You have already applied for this shift.');
+      }
+      final shift = _demoShifts.firstWhere((s) => s.id == shiftId);
+      _demoApplications.insert(
+        0,
+        ApplicationModel(
+          id: 'app-${DateTime.now().millisecondsSinceEpoch}',
+          shiftId: shiftId,
+          workerId: _demoUser?.id ?? 'worker-demo-self',
+          status: 'pending',
+          note: note,
+          appliedAt: DateTime.now(),
+          shift: shift,
+          worker: _demoUser,
+        ),
+      );
+      return;
+    }
+
+    final uid = _db.auth.currentUser!.id;
+    await _db.from('applications').insert({
+      'shift_id': shiftId,
+      'worker_id': uid,
+      'note': note.trim(),
+    });
+  }
+
+  Future<List<ApplicationModel>> fetchMyApplications() async {
+    if (!isLive) {
+      return _demoApplications
+          .where((a) => a.workerId == (_demoUser?.id ?? 'worker-demo-self'))
+          .toList();
+    }
+    final uid = _db.auth.currentUser?.id;
+    if (uid == null) return [];
+    final rows = await _db
+        .from('applications')
+        .select('*, shift:shifts(*, employer:profiles!shifts_employer_id_fkey(full_name, business_name, whatsapp, phone, is_verified))')
+        .eq('worker_id', uid)
+        .order('applied_at', ascending: false);
+
+    return (rows as List)
+        .map((e) => ApplicationModel.fromMap(e as Map<String, dynamic>))
+        .toList();
+  }
+
+  Future<List<ApplicationModel>> fetchShiftApplicants(String shiftId) async {
+    if (!isLive) {
+      return _demoApplications.where((a) => a.shiftId == shiftId).toList();
+    }
+    final rows = await _db
+        .from('applications')
+        .select('*, worker:profiles!applications_worker_id_fkey(*)')
+        .eq('shift_id', shiftId)
+        .order('applied_at', ascending: false);
+
+    return (rows as List)
+        .map((e) => ApplicationModel.fromMap(e as Map<String, dynamic>))
+        .toList();
+  }
+
+  Future<void> updateApplicationStatus(String appId, String status) async {
+    if (!isLive) {
+      final idx = _demoApplications.indexWhere((a) => a.id == appId);
+      if (idx != -1) {
+        final old = _demoApplications[idx];
+        _demoApplications[idx] = ApplicationModel(
+          id: old.id,
+          shiftId: old.shiftId,
+          workerId: old.workerId,
+          status: status,
+          note: old.note,
+          appliedAt: old.appliedAt,
+          shift: old.shift,
+          worker: old.worker,
+        );
+      }
+      return;
+    }
+    await _db.from('applications').update({
+      'status': status,
+      'updated_at': DateTime.now().toIso8601String(),
+    }).eq('id', appId);
+  }
+
+  Future<List<UserProfile>> fetchFavoriteCrew() async {
+    if (!isLive) {
+      return _seedDemoWorkers()
+          .where((w) => _demoFavoriteWorkerIds.contains(w.id))
+          .toList();
+    }
+    final uid = _db.auth.currentUser?.id;
+    if (uid == null) return [];
+    final rows = await _db
+        .from('favorite_crew')
+        .select('worker:profiles!favorite_crew_worker_id_fkey(*)')
+        .eq('employer_id', uid);
+
+    return (rows as List)
+        .where((e) => e['worker'] != null)
+        .map((e) => UserProfile.fromMap(e['worker'] as Map<String, dynamic>))
+        .toList();
+  }
+
+  Future<void> toggleFavoriteWorker(String workerId) async {
+    if (!isLive) {
+      if (_demoFavoriteWorkerIds.contains(workerId)) {
+        _demoFavoriteWorkerIds.remove(workerId);
+      } else {
+        _demoFavoriteWorkerIds.add(workerId);
+      }
+      return;
+    }
+    final uid = _db.auth.currentUser!.id;
+    final existing = await _db
+        .from('favorite_crew')
+        .select('id')
+        .eq('employer_id', uid)
+        .eq('worker_id', workerId)
+        .maybeSingle();
+    if (existing != null) {
+      await _db.from('favorite_crew').delete().eq('id', existing['id']);
+    } else {
+      await _db.from('favorite_crew').insert({
+        'employer_id': uid,
+        'worker_id': workerId,
+      });
+    }
+  }
+
+  bool isShiftSaved(String shiftId) => _demoSavedIds.contains(shiftId);
+
+  Future<void> toggleSaveShift(String shiftId) async {
+    if (!isLive) {
+      if (_demoSavedIds.contains(shiftId)) {
+        _demoSavedIds.remove(shiftId);
+      } else {
+        _demoSavedIds.add(shiftId);
+      }
+      return;
+    }
+    final uid = _db.auth.currentUser!.id;
+    final existing = await _db
+        .from('saved_shifts')
+        .select('id')
+        .eq('user_id', uid)
+        .eq('shift_id', shiftId)
+        .maybeSingle();
+    if (existing != null) {
+      await _db.from('saved_shifts').delete().eq('id', existing['id']);
+      _demoSavedIds.remove(shiftId);
+    } else {
+      await _db
+          .from('saved_shifts')
+          .insert({'user_id': uid, 'shift_id': shiftId});
+      _demoSavedIds.add(shiftId);
+    }
+  }
+
+  // --------------------------------------------------------------------------
+  // REVIEWS, REPORTS & APP VERSION CHECK
+  // --------------------------------------------------------------------------
+  Future<void> submitReview({
+    required String shiftId,
+    required String revieweeId,
+    required int rating,
+    required String comment,
+    bool showedUp = true,
+  }) async {
+    if (!isLive) return;
+    await _db.from('reviews').insert({
+      'shift_id': shiftId,
+      'reviewer_id': _db.auth.currentUser!.id,
+      'reviewee_id': revieweeId,
+      'rating': rating,
+      'comment': comment.trim(),
+      'showed_up': showedUp,
+    });
+  }
+
+  Future<void> reportShift(String shiftId, String reason) async {
+    if (!isLive) return;
+    await _db.from('reports').insert({
+      'shift_id': shiftId,
+      'reporter_id': _db.auth.currentUser!.id,
+      'reason': reason.trim(),
+    });
+  }
+
+  Future<Map<String, String>> fetchAppConfig() async {
+    if (!isLive) {
+      return {
+        'latest_android_version': AppConfig.appVersion,
+        'apk_download_url': '',
+        'force_update': 'false',
+      };
+    }
+    final rows = await _db.from('app_config').select();
+    final map = <String, String>{};
+    for (final r in rows as List) {
+      map[r['key'].toString()] = r['value'].toString();
+    }
+    return map;
+  }
+
+  // --------------------------------------------------------------------------
+  // REALISTIC SRI LANKAN DEMO DATA (Matches EarnZI Mockups)
+  // --------------------------------------------------------------------------
+  static UserProfile _makeDemoUser({
+    required String email,
+    required String role,
+    String fullName = 'Kasun Perera',
+    String phone = '0771234567',
+    String city = 'Colombo',
+    bool isUniStudent = true,
+    String? universityName = 'University of Sri Jayewardenepura',
+    String? businessName = 'Coffee Bean & Tea Leaf',
+  }) {
+    return UserProfile(
+      id: 'worker-demo-self',
+      fullName: fullName,
+      email: email,
+      phone: phone,
+      whatsapp: phone,
+      city: city,
+      role: role,
+      experienceSummary: '2+ yrs Barista & Events',
+      isUniStudent: isUniStudent,
+      universityName: universityName,
+      employerType: 'business',
+      businessName: businessName,
+      verificationStatus: 'approved',
+      isVerified: true,
+      reliabilityScore: 98,
+      ratingAvg: 4.9,
+      reviewCount: 24,
+      shiftsCompleted: 18,
+      totalEarned: 42500,
+      createdAt: DateTime(2025, 10, 1),
+    );
+  }
+
+  static List<UserProfile> _seedDemoWorkers() {
+    return [
+      UserProfile(
+        id: 'worker-demo-1',
+        fullName: 'Kasun Perera',
+        email: 'kasun@earnzi.lk',
+        phone: '94771234567',
+        whatsapp: '94771234567',
+        city: 'Nugegoda',
+        experienceSummary: '2+ yrs Barista',
+        isUniStudent: true,
+        universityName: 'University of Sri Jayewardenepura',
+        isVerified: true,
+        verificationStatus: 'approved',
+        reliabilityScore: 96,
+        ratingAvg: 4.9,
+        reviewCount: 24,
+        shiftsCompleted: 18,
+        totalEarned: 42500,
+        createdAt: DateTime(2025, 10, 1),
+      ),
+      UserProfile(
+        id: 'worker-demo-2',
+        fullName: 'Dilini Fernando',
+        email: 'dilini@earnzi.lk',
+        phone: '94712345678',
+        whatsapp: '94712345678',
+        city: 'Colombo 07',
+        experienceSummary: '1.5 yrs Barista & Events',
+        isUniStudent: true,
+        universityName: 'University of Colombo',
+        isVerified: true,
+        verificationStatus: 'approved',
+        reliabilityScore: 98,
+        ratingAvg: 4.8,
+        reviewCount: 16,
+        shiftsCompleted: 14,
+        totalEarned: 34800,
+        createdAt: DateTime(2025, 11, 1),
+      ),
+      UserProfile(
+        id: 'worker-demo-3',
+        fullName: 'Amila Silva',
+        email: 'amila@earnzi.lk',
+        phone: '94763456789',
+        whatsapp: '94763456789',
+        city: 'Maharagama',
+        experienceSummary: '1 yr Events & Retail',
+        isUniStudent: false,
+        isVerified: true,
+        verificationStatus: 'approved',
+        reliabilityScore: 95,
+        ratingAvg: 4.9,
+        reviewCount: 11,
+        shiftsCompleted: 9,
+        totalEarned: 22900,
+        createdAt: DateTime(2025, 12, 1),
+      ),
+    ];
+  }
+
+  static List<ShiftModel> _seedDemoShifts() {
+    final now = DateTime.now();
+    return [
+      ShiftModel(
+        id: 'shift-demo-1',
+        employerId: 'emp-1',
+        employerName: 'BMICH Events Partner',
+        employerWhatsapp: '94771112222',
+        employerVerified: true,
+        title: 'Event Crew - BMICH',
+        category: 'Events',
+        workMode: 'physical',
+        venueName: 'BMICH (Sirimavo Bandaranaike Hall), Colombo 07',
+        city: 'Colombo',
+        address: 'Bauddhaloka Mawatha, Colombo 07',
+        shiftDate: now,
+        startTime: '5:00 PM',
+        endTime: '10:00 PM',
+        durationHours: 5.0,
+        payRateType: 'fixed',
+        payAmount: 2500,
+        hourlyRate: 500,
+        slotsTotal: 5,
+        slotsFilled: 3,
+        mealsIncluded: true,
+        transportAllowance: true,
+        instantPayout: true,
+        isUrgent: true,
+        description:
+            'Assisting with venue setup, attendee registration, and ushering for an international conference.',
+        requirements:
+            'Smart casual attire, punctual, fluent in English/Sinhala. University students encouraged!',
+        status: 'open',
+      ),
+      ShiftModel(
+        id: 'shift-demo-2',
+        employerId: 'emp-2',
+        employerName: 'Crescat Retail Group',
+        employerWhatsapp: '94772223333',
+        employerVerified: true,
+        title: 'Retail Cashier - Crescat',
+        category: 'Retail',
+        workMode: 'physical',
+        venueName: 'Crescat Boulevard, Kollupitiya',
+        city: 'Colombo',
+        address: 'Galle Road, Colombo 03',
+        shiftDate: now.add(const Duration(days: 1)),
+        startTime: '10:00 AM',
+        endTime: '5:00 PM',
+        durationHours: 7.0,
+        payRateType: 'fixed',
+        payAmount: 3000,
+        hourlyRate: 430,
+        slotsTotal: 3,
+        slotsFilled: 1,
+        mealsIncluded: true,
+        transportAllowance: false,
+        instantPayout: false,
+        isUrgent: false,
+        description:
+            'Operating POS billing counter and welcoming shoppers during our weekend sale event.',
+        requirements:
+            'Basic computer literacy, friendly attitude, neat dress code.',
+        status: 'open',
+      ),
+      ShiftModel(
+        id: 'shift-demo-3',
+        employerId: 'emp-3',
+        employerName: 'Coffee Bean & Tea Leaf',
+        employerWhatsapp: '94773334444',
+        employerVerified: true,
+        title: 'Cafe Barista - Nugegoda',
+        category: 'Cafe',
+        workMode: 'physical',
+        venueName: 'Coffee Bean & Tea Leaf, Nugegoda',
+        city: 'Nugegoda',
+        address: 'High Level Road, Nugegoda',
+        shiftDate: now,
+        startTime: '8:00 AM',
+        endTime: '4:00 PM',
+        durationHours: 8.0,
+        payRateType: 'fixed',
+        payAmount: 3200,
+        hourlyRate: 400,
+        slotsTotal: 5,
+        slotsFilled: 3,
+        mealsIncluded: true,
+        transportAllowance: true,
+        instantPayout: true,
+        isUrgent: false,
+        description:
+            'Preparing hot/iced beverages, taking counter orders, and keeping cafe station spotless.',
+        requirements:
+            'Prior cafe or customer service experience preferred. Energetic & punctual.',
+        status: 'open',
+      ),
+      ShiftModel(
+        id: 'shift-demo-4',
+        employerId: 'emp-4',
+        employerName: 'Kandy Brand Activations',
+        employerWhatsapp: '94774445555',
+        employerVerified: true,
+        title: 'Weekend Brand Promoter',
+        category: 'Promotions',
+        workMode: 'physical',
+        venueName: 'Kandy City Centre (KCC)',
+        city: 'Kandy',
+        address: 'Dalada Veediya, Kandy',
+        shiftDate: now.add(const Duration(days: 2)),
+        startTime: '11:00 AM',
+        endTime: '6:00 PM',
+        durationHours: 7.0,
+        payRateType: 'fixed',
+        payAmount: 3500,
+        hourlyRate: 500,
+        slotsTotal: 4,
+        slotsFilled: 2,
+        mealsIncluded: true,
+        transportAllowance: false,
+        instantPayout: true,
+        isUrgent: true,
+        description:
+            'Product sampling and customer engagement at our weekend pop-up booth.',
+        requirements:
+            'Confident communication in English/Sinhala. University undergraduates welcome.',
+        status: 'open',
+      ),
+      ShiftModel(
+        id: 'shift-demo-5',
+        employerId: 'emp-5',
+        employerName: 'Lanka Digital Studio',
+        employerWhatsapp: '94775556666',
+        employerVerified: true,
+        title: 'Canva Social Media Flyers (Remote)',
+        category: 'Online',
+        workMode: 'online',
+        venueName: 'Remote • Work from Home',
+        city: 'Colombo',
+        address: 'Online Submission',
+        shiftDate: now.add(const Duration(days: 2)),
+        startTime: 'Flexible',
+        endTime: 'Flexible',
+        durationHours: 4.0,
+        payRateType: 'fixed',
+        payAmount: 2000,
+        hourlyRate: 500,
+        slotsTotal: 2,
+        slotsFilled: 0,
+        mealsIncluded: false,
+        transportAllowance: false,
+        instantPayout: true,
+        isUrgent: false,
+        description:
+            'Design 5 clean Instagram & WhatsApp promotional graphics for a fashion store.',
+        requirements: 'Canva or Figma experience. Deliver within 24 hours.',
+        status: 'open',
+      ),
+    ];
+  }
+
+  static List<ApplicationModel> _seedDemoApplications() {
+    final shifts = _seedDemoShifts();
+    final workers = _seedDemoWorkers();
+    return [
+      ApplicationModel(
+        id: 'app-demo-1',
+        shiftId: shifts[2].id,
+        workerId: workers[0].id,
+        status: 'pending',
+        appliedAt: DateTime.now().subtract(const Duration(hours: 2)),
+        shift: shifts[2],
+        worker: workers[0],
+      ),
+      ApplicationModel(
+        id: 'app-demo-2',
+        shiftId: shifts[2].id,
+        workerId: workers[1].id,
+        status: 'pending',
+        appliedAt: DateTime.now().subtract(const Duration(hours: 3)),
+        shift: shifts[2],
+        worker: workers[1],
+      ),
+      ApplicationModel(
+        id: 'app-demo-3',
+        shiftId: shifts[2].id,
+        workerId: workers[2].id,
+        status: 'accepted',
+        appliedAt: DateTime.now().subtract(const Duration(hours: 5)),
+        shift: shifts[2],
+        worker: workers[2],
+      ),
+      // Completed demo history for worker self
+      ApplicationModel(
+        id: 'app-demo-hist-1',
+        shiftId: shifts[0].id,
+        workerId: 'worker-demo-self',
+        status: 'completed',
+        appliedAt: DateTime.now().subtract(const Duration(days: 4)),
+        shift: shifts[0],
+      ),
+      ApplicationModel(
+        id: 'app-demo-hist-2',
+        shiftId: shifts[1].id,
+        workerId: 'worker-demo-self',
+        status: 'completed',
+        appliedAt: DateTime.now().subtract(const Duration(days: 10)),
+        shift: shifts[1],
+      ),
+    ];
+  }
+}

@@ -1,0 +1,281 @@
+import 'package:flutter/material.dart';
+import '../../models/shift_model.dart';
+import '../../models/user_profile.dart';
+import '../../services/supabase_service.dart';
+import '../../theme/app_theme.dart';
+import '../../widgets/verified_badge.dart';
+import '../worker/verification_screen.dart';
+
+class EmployerShiftsScreen extends StatefulWidget {
+  final UserProfile profile;
+  final VoidCallback onOpenApplicants;
+
+  const EmployerShiftsScreen({
+    super.key,
+    required this.profile,
+    required this.onOpenApplicants,
+  });
+
+  @override
+  State<EmployerShiftsScreen> createState() => _EmployerShiftsScreenState();
+}
+
+class _EmployerShiftsScreenState extends State<EmployerShiftsScreen> {
+  List<ShiftModel> _shifts = [];
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() => _loading = true);
+    try {
+      final list = await EarnziService.instance.fetchEmployerShifts();
+      if (mounted) {
+        setState(() {
+          _shifts = list;
+          _loading = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: AppColors.background,
+      appBar: AppBar(title: const Text('Posted Shifts')),
+      body: RefreshIndicator(
+        color: AppColors.primary,
+        onRefresh: _load,
+        child: _loading
+            ? const Center(
+                child: CircularProgressIndicator(color: AppColors.primary))
+            : _shifts.isEmpty
+                ? ListView(
+                    children: const [
+                      SizedBox(height: 120),
+                      Icon(Icons.post_add_rounded,
+                          size: 48, color: AppColors.textMuted),
+                      SizedBox(height: 10),
+                      Center(
+                        child: Text(
+                          'No shifts posted yet',
+                          style: TextStyle(
+                              fontSize: 16, fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                      SizedBox(height: 4),
+                      Center(
+                        child: Text(
+                          'Tap Post below to hire verified crew fast!',
+                          style: TextStyle(color: AppColors.textSecondary),
+                        ),
+                      ),
+                    ],
+                  )
+                : ListView.separated(
+                    padding: const EdgeInsets.all(16),
+                    itemCount: _shifts.length,
+                    separatorBuilder: (_, __) => const SizedBox(height: 12),
+                    itemBuilder: (_, i) {
+                      final s = _shifts[i];
+                      return InkWell(
+                        onTap: widget.onOpenApplicants,
+                        borderRadius: BorderRadius.circular(16),
+                        child: Container(
+                          padding: const EdgeInsets.all(16),
+                          decoration: BoxDecoration(
+                            color: AppColors.surface,
+                            borderRadius: BorderRadius.circular(16),
+                            border: Border.all(color: AppColors.border),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      s.title,
+                                      style: const TextStyle(
+                                        fontSize: 15.5,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ),
+                                  SoftPill(
+                                    text: s.status == 'pending_approval'
+                                        ? 'Pending Admin'
+                                        : s.status.toUpperCase(),
+                                    bgColor: s.status == 'pending_approval'
+                                        ? AppColors.urgentBg
+                                        : AppColors.primarySoft,
+                                    textColor: s.status == 'pending_approval'
+                                        ? AppColors.urgentText
+                                        : AppColors.primaryDark,
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                '${Formatters.shortDate(s.shiftDate)} • ${s.startTime} - ${s.endTime}',
+                                style: const TextStyle(
+                                    fontSize: 12.5,
+                                    color: AppColors.textSecondary),
+                              ),
+                              const SizedBox(height: 10),
+                              ClipRRect(
+                                borderRadius: BorderRadius.circular(5),
+                                child: LinearProgressIndicator(
+                                  value: s.fillProgress,
+                                  minHeight: 7,
+                                  backgroundColor: AppColors.border,
+                                  color: AppColors.primary,
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              Row(
+                                children: [
+                                  Text(
+                                    '${s.slotsFilled}/${s.slotsTotal} Filled',
+                                    style: const TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: AppColors.primaryDark,
+                                    ),
+                                  ),
+                                  const Spacer(),
+                                  Text(
+                                    Formatters.lkr(s.payAmount),
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w800,
+                                      fontSize: 14.5,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+      ),
+    );
+  }
+}
+
+class EmployerProfileScreen extends StatelessWidget {
+  final UserProfile profile;
+  final VoidCallback onProfileChanged;
+  final VoidCallback onSignOut;
+  final VoidCallback? onSwitchDemoRole;
+
+  const EmployerProfileScreen({
+    super.key,
+    required this.profile,
+    required this.onProfileChanged,
+    required this.onSignOut,
+    this.onSwitchDemoRole,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: AppColors.background,
+      appBar: AppBar(title: const Text('Employer Profile')),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          Container(
+            padding: const EdgeInsets.all(20),
+            decoration: BoxDecoration(
+              color: AppColors.surface,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: AppColors.border),
+            ),
+            child: Column(
+              children: [
+                CircleAvatar(
+                  radius: 38,
+                  backgroundColor: AppColors.primarySoft,
+                  child: Text(
+                    profile.fullName.isNotEmpty
+                        ? profile.fullName[0].toUpperCase()
+                        : 'E',
+                    style: const TextStyle(
+                      fontSize: 28,
+                      fontWeight: FontWeight.w800,
+                      color: AppColors.primaryDark,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  profile.businessName?.isNotEmpty == true
+                      ? profile.businessName!
+                      : profile.fullName,
+                  style: const TextStyle(
+                      fontSize: 19, fontWeight: FontWeight.w800),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  '${profile.city} • ${profile.phone}',
+                  style: const TextStyle(color: AppColors.textSecondary),
+                ),
+                const SizedBox(height: 8),
+                if (profile.isVerified)
+                  const VerifiedPartnerLabel(label: 'Verified Employer')
+                else
+                  SoftPill.urgent(
+                    profile.verificationStatus == 'pending'
+                        ? 'Verification Pending'
+                        : 'Not Verified Yet',
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+          if (!profile.isVerified)
+            ElevatedButton.icon(
+              onPressed: () async {
+                await Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => VerificationScreen(profile: profile),
+                  ),
+                );
+                onProfileChanged();
+              },
+              icon: const Icon(Icons.verified_user_outlined),
+              label: const Text('Verify NIC / Business to Post Instantly'),
+            ),
+          if (onSwitchDemoRole != null) ...[
+            const SizedBox(height: 10),
+            OutlinedButton.icon(
+              onPressed: onSwitchDemoRole,
+              icon: const Icon(Icons.swap_horiz_rounded),
+              label: const Text('Switch to Worker Preview'),
+            ),
+          ],
+          const SizedBox(height: 10),
+          OutlinedButton.icon(
+            onPressed: () async {
+              await EarnziService.instance.signOut();
+              onSignOut();
+            },
+            icon: const Icon(Icons.logout_rounded, color: AppColors.danger),
+            label: const Text('Sign Out',
+                style: TextStyle(color: AppColors.danger)),
+          ),
+        ],
+      ),
+    );
+  }
+}

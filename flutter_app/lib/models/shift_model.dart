@@ -1,0 +1,111 @@
+class ShiftModel {
+  final String id;
+  final String employerId;
+  final String employerName;
+  final String? employerWhatsapp;
+  final bool employerVerified;
+  final String title;
+  final String category;
+  final String workMode; // 'physical' or 'online'
+  final String venueName;
+  final String city;
+  final String address;
+  final String? mapUrl;
+
+  final DateTime shiftDate;
+  final String startTime;
+  final String endTime;
+  final double durationHours;
+
+  final String payRateType; // 'fixed' or 'hourly'
+  final double payAmount;
+  final double hourlyRate;
+
+  final int slotsTotal;
+  final int slotsFilled;
+
+  final bool mealsIncluded;
+  final bool transportAllowance;
+  final bool instantPayout;
+  final bool isUrgent;
+
+  final String description;
+  final String requirements;
+  final String status; // pending_approval, open, filled, completed, cancelled, hidden
+
+  const ShiftModel({
+    required this.id,
+    required this.employerId,
+    this.employerName = 'Verified Partner',
+    this.employerWhatsapp,
+    this.employerVerified = false,
+    required this.title,
+    required this.category,
+    this.workMode = 'physical',
+    required this.venueName,
+    required this.city,
+    this.address = '',
+    this.mapUrl,
+    required this.shiftDate,
+    required this.startTime,
+    required this.endTime,
+    this.durationHours = 5.0,
+    this.payRateType = 'fixed',
+    required this.payAmount,
+    required this.hourlyRate,
+    this.slotsTotal = 1,
+    this.slotsFilled = 0,
+    this.mealsIncluded = false,
+    this.transportAllowance = false,
+    this.instantPayout = false,
+    this.isUrgent = false,
+    this.description = '',
+    this.requirements = '',
+    this.status = 'open',
+  });
+
+  double get fillProgress =>
+      slotsTotal <= 0 ? 0 : (slotsFilled / slotsTotal).clamp(0.0, 1.0);
+
+  factory ShiftModel.fromMap(Map<String, dynamic> map) {
+    final emp = map['employer'] is Map<String, dynamic>
+        ? map['employer'] as Map<String, dynamic>
+        : null;
+
+    return ShiftModel(
+      id: (map['id'] ?? '').toString(),
+      employerId: (map['employer_id'] ?? '').toString(),
+      employerName: (emp?['business_name'] ??
+              emp?['full_name'] ??
+              map['employer_name'] ??
+              'EarnZI Partner')
+          .toString(),
+      employerWhatsapp: (emp?['whatsapp'] ?? emp?['phone'])?.toString(),
+      employerVerified: emp?['is_verified'] == true || map['employer_verified'] == true,
+      title: (map['title'] ?? '').toString(),
+      category: (map['category'] ?? 'Events').toString(),
+      workMode: (map['work_mode'] ?? 'physical').toString(),
+      venueName: (map['venue_name'] ?? '').toString(),
+      city: (map['city'] ?? 'Colombo').toString(),
+      address: (map['address'] ?? '').toString(),
+      mapUrl: map['map_url']?.toString(),
+      shiftDate: DateTime.tryParse((map['shift_date'] ?? '').toString()) ??
+          DateTime.now(),
+      startTime: (map['start_time'] ?? '09:00 AM').toString(),
+      endTime: (map['end_time'] ?? '05:00 PM').toString(),
+      durationHours: (map['duration_hours'] as num?)?.toDouble() ?? 5.0,
+      payRateType: (map['pay_rate_type'] ?? 'fixed').toString(),
+      payAmount: (map['pay_amount'] as num?)?.toDouble() ?? 0,
+      hourlyRate: (map['hourly_rate'] as num?)?.toDouble() ?? 0,
+      slotsTotal: (map['slots_total'] as num?)?.toInt() ?? 1,
+      slotsFilled: (map['slots_filled'] as num?)?.toInt() ?? 0,
+      mealsIncluded: map['meals_included'] == true,
+      transportAllowance: map['transport_allowance'] == true,
+      instantPayout: map['instant_payout'] == true,
+      isUrgent: map['is_urgent'] == true,
+      description: (map['description'] ?? '').toString(),
+      requirements: (map['requirements'] ?? '').toString(),
+      status: (map['status'] ?? 'open').toString(),
+    );
+  }
+}

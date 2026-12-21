@@ -1,0 +1,21 @@
+name = "earnzi-r2-worker"
+main = "src/index.js"
+compatibility_date = "2025-01-01"
+
+# Bind your two Cloudflare R2 buckets:
+# 1) earnzi-public  -> Enable R2.dev Public URL or custom domain (e.g. https://cdn.earnzi.lk)
+# 2) earnzi-private -> KEEP PRIVATE (No public access! Stores NIC Front/Back, Uni ID, BR permanently)
+
+[[r2_buckets]]
+binding = "PUBLIC_BUCKET"
+bucket_name = "earnzi-public"
+
+[[r2_buckets]]
+binding = "PRIVATE_BUCKET"
+bucket_name = "earnzi-private"
+
+[vars]
+# Fill these in Cloudflare Dashboard -> Worker -> Settings -> Variables and Secrets
+SUPABASE_URL = "https://tfkxpwebcsdmwairlqzr.supabase.co"
+SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InRma3hwd2ViY3NkbXdhaXJscXpyIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTc4NDMwODgsImV4cCI6MjExMzQxOTA4OH0.cdZH0LJ5EGe7m1rNH-una1xtH6yiMMn4BefX5--hlFc"
+PUBLIC_CDN_URL = "https://pub-10ecd25331a74f4985eb3e269be668c1.r2.dev"

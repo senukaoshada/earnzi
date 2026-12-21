@@ -1,0 +1,463 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>EarnZI Admin Panel — Verification & Moderation</title>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <style>
+    :root {
+      --primary: #14B87A;
+      --primary-dark: #0E9F6E;
+      --primary-soft: #E6F7F0;
+      --bg: #F6F8FA;
+      --surface: #FFFFFF;
+      --border: #E5E9EF;
+      --text: #111827;
+      --muted: #6B7280;
+      --danger: #EF4444;
+      --danger-soft: #FEE2E2;
+      --amber: #B45309;
+      --amber-soft: #FEF3C7;
+      --blue: #2563EB;
+      --blue-soft: #DBEAFE;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    body { background: var(--bg); color: var(--text); min-height: 100vh; }
+    .hidden { display: none !important; }
+
+    /* Brand */
+    .logo { display: inline-flex; align-items: center; gap: 10px; font-weight: 800; font-size: 20px; }
+    .logo-icon { width: 34px; height: 34px; border-radius: 10px; background: var(--primary); color: #fff; display: grid; place-items: center; font-size: 18px; }
+    .logo span.zi { color: var(--primary); }
+
+    /* Login Card */
+    .login-wrap { min-height: 100vh; display: grid; place-items: center; padding: 20px; }
+    .login-card { width: 100%; max-width: 410px; background: var(--surface); border: 1px solid var(--border); border-radius: 20px; padding: 30px; box-shadow: 0 12px 32px rgba(0,0,0,.05); }
+    .login-card h2 { margin: 18px 0 6px; font-size: 20px; }
+    .login-card p { color: var(--muted); font-size: 13.5px; margin-bottom: 18px; }
+
+    /* Form Controls */
+    label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 6px; color: var(--text); }
+    input, textarea, select {
+      width: 100%; padding: 11px 13px; border: 1px solid var(--border); border-radius: 10px;
+      font-size: 14px; outline: none; margin-bottom: 14px; background: #fff;
+    }
+    input:focus, textarea:focus { border-color: var(--primary); }
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      padding: 10px 16px; border-radius: 10px; border: none; font-size: 13.5px;
+      font-weight: 700; cursor: pointer; transition: .15s;
+    }
+    .btn-primary { background: var(--primary); color: #fff; }
+    .btn-primary:hover { background: var(--primary-dark); }
+    .btn-danger { background: var(--danger); color: #fff; }
+    .btn-outline { background: #fff; color: var(--text); border: 1px solid var(--border); }
+    .btn-outline:hover { background: var(--bg); }
+    .btn-sm { padding: 7px 12px; font-size: 12.5px; border-radius: 8px; }
+    .btn-full { width: 100%; padding: 12px; }
+
+    /* Top Nav */
+    header {
+      background: var(--surface); border-bottom: 1px solid var(--border);
+      padding: 14px 24px; display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      position: sticky; top: 0; z-index: 20;
+    }
+    .header-right { display: flex; align-items: center; gap: 12px; font-size: 13.5px; color: var(--muted); }
+    .container { max-width: 1160px; margin: 0 auto; padding: 22px 18px 60px; }
+
+    /* KPI Stats */
+    .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 14px; margin-bottom: 22px; }
+    .stat-card { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 18px; }
+    .stat-card .label { font-size: 12.5px; color: var(--muted); font-weight: 600; }
+    .stat-card .value { font-size: 28px; font-weight: 900; margin-top: 6px; }
+    .stat-card .value.green { color: var(--primary); }
+    .stat-card .value.amber { color: var(--amber); }
+    .stat-card .value.red { color: var(--danger); }
+
+    /* Tabs */
+    .tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 18px; }
+    .tab {
+      padding: 9px 16px; border-radius: 99px; border: 1px solid var(--border);
+      background: var(--surface); color: var(--text); font-weight: 600; font-size: 13.5px; cursor: pointer;
+    }
+    .tab.active { background: var(--primary); color: #fff; border-color: var(--primary); }
+
+    /* Cards & Lists */
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 18px; margin-bottom: 14px; }
+    .row-between { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+    .pill { display: inline-block; padding: 4px 10px; border-radius: 8px; font-size: 11.5px; font-weight: 700; }
+    .pill-green { background: var(--primary-soft); color: var(--primary-dark); }
+    .pill-amber { background: var(--amber-soft); color: var(--amber); }
+    .pill-red { background: var(--danger-soft); color: var(--danger); }
+    .pill-blue { background: var(--blue-soft); color: var(--blue); }
+
+    .docs-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-top: 14px; }
+    .doc-box { border: 1px solid var(--border); border-radius: 12px; padding: 10px; background: var(--bg); }
+    .doc-box h5 { font-size: 12px; color: var(--muted); margin-bottom: 8px; text-transform: uppercase; letter-spacing: .4px; }
+    .doc-box img { width: 100%; max-height: 240px; object-fit: contain; border-radius: 8px; background: #fff; cursor: zoom-in; }
+    .empty { text-align: center; padding: 40px 20px; color: var(--muted); background: var(--surface); border: 1px solid var(--border); border-radius: 16px; }
+    .toast {
+      position: fixed; bottom: 20px; right: 20px; background: var(--text); color: #fff;
+      padding: 12px 18px; border-radius: 12px; font-size: 13.5px; font-weight: 600; z-index: 99;
+      box-shadow: 0 10px 24px rgba(0,0,0,.2);
+    }
+    .meta { font-size: 13px; color: var(--muted); margin-top: 4px; }
+    .actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
+  </style>
+</head>
+<body>
+
+  <!-- LOGIN VIEW -->
+  <div id="loginView" class="login-wrap">
+    <div class="login-card">
+      <div class="logo">
+        <div class="logo-icon">⚡</div>
+        <div>Earn<span class="zi">ZI</span> <small style="font-size:12px;color:var(--muted);font-weight:600">Admin</small></div>
+      </div>
+      <h2>Admin Sign In</h2>
+      <p>Sign in with your EarnZI Admin account (<code>senukaoshada777@gmail.com</code>) to approve NIC verifications and moderate shifts.</p>
+      <label for="email">Admin Email</label>
+      <input id="email" type="email" value="senukaoshada777@gmail.com" placeholder="senukaoshada777@gmail.com" />
+      <label for="password">Password</label>
+      <input id="password" type="password" placeholder="Enter your password" />
+      <button id="loginBtn" class="btn btn-primary btn-full" onclick="adminLogin()">Sign In to Admin Panel</button>
+      <p id="loginErr" style="color:var(--danger);margin-top:12px;margin-bottom:0;font-weight:600"></p>
+    </div>
+  </div>
+
+  <!-- DASHBOARD VIEW -->
+  <div id="appView" class="hidden">
+    <header>
+      <div class="logo">
+        <div class="logo-icon">⚡</div>
+        <div>Earn<span class="zi">ZI</span> <small style="font-size:12px;color:var(--muted);font-weight:600">Admin Control</small></div>
+      </div>
+      <div class="header-right">
+        <span id="adminEmailLabel"></span>
+        <button class="btn btn-outline btn-sm" onclick="refreshAll()">↻ Refresh</button>
+        <button class="btn btn-outline btn-sm" onclick="adminLogout()">Sign Out</button>
+      </div>
+    </header>
+
+    <div class="container">
+      <!-- KPI CARDS -->
+      <div class="stats">
+        <div class="stat-card"><div class="label">Total Users</div><div id="statUsers" class="value">—</div></div>
+        <div class="stat-card"><div class="label">Pending NIC Verifications</div><div id="statPendingVer" class="value amber">—</div></div>
+        <div class="stat-card"><div class="label">Pending Employer Shifts</div><div id="statPendingShifts" class="value amber">—</div></div>
+        <div class="stat-card"><div class="label">Live Open Shifts</div><div id="statOpenShifts" class="value green">—</div></div>
+        <div class="stat-card"><div class="label">Reported Shifts</div><div id="statReported" class="value red">—</div></div>
+      </div>
+
+      <!-- TABS -->
+      <div class="tabs">
+        <button class="tab active" data-tab="verifications" onclick="switchTab('verifications')">🪪 Pending Verifications</button>
+        <button class="tab" data-tab="shifts" onclick="switchTab('shifts')">📋 Pending & Reported Shifts</button>
+        <button class="tab" data-tab="users" onclick="switchTab('users')">👥 All Users</button>
+        <button class="tab" data-tab="config" onclick="switchTab('config')">📱 APK Update Control</button>
+      </div>
+
+      <!-- TAB 1: VERIFICATIONS -->
+      <section id="tab-verifications"></section>
+
+      <!-- TAB 2: SHIFTS -->
+      <section id="tab-shifts" class="hidden"></section>
+
+      <!-- TAB 3: USERS -->
+      <section id="tab-users" class="hidden"></section>
+
+      <!-- TAB 4: APP CONFIG -->
+      <section id="tab-config" class="hidden">
+        <div class="card" style="max-width:600px">
+          <h3 style="margin-bottom:6px">Android APK Auto-Update Control</h3>
+          <p class="meta" style="margin-bottom:16px">Updating these values immediately notifies existing EarnZI APK users and updates the download button on your landing website.</p>
+          <label for="cfgVersion">Latest Android Version</label>
+          <input id="cfgVersion" placeholder="1.0.0" />
+          <label for="cfgApkUrl">Direct APK Download URL (GitHub Release / R2)</label>
+          <input id="cfgApkUrl" placeholder="https://github.com/.../earnzi-v1.0.0.apk" />
+          <label for="cfgForce">Force Update?</label>
+          <select id="cfgForce">
+            <option value="false">No (Optional update popup)</option>
+            <option value="true">Yes (Force update)</option>
+          </select>
+          <label for="cfgAnnouncement">Top Banner Announcement (Optional)</label>
+          <input id="cfgAnnouncement" placeholder="e.g. New Colombo weekend shifts live!" />
+          <button class="btn btn-primary" onclick="saveAppConfig()">Save App Config</button>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script>
+    // Live EarnZI Backend Credentials
+    const SUPABASE_URL = 'https://tfkxpwebcsdmwairlqzr.supabase.co';
+    const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InRma3hwd2ViY3NkbXdhaXJscXpyIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTc4NDMwODgsImV4cCI6MjExMzQxOTA4OH0.cdZH0LJ5EGe7m1rNH-una1xtH6yiMMn4BefX5--hlFc';
+    const R2_WORKER_URL = 'https://earnzi-r2-worker.senukaoshada777.workers.dev';
+
+    const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+    let currentSession = null;
+
+    function showToast(msg) {
+      const t = document.getElementById('toast');
+      t.textContent = msg;
+      t.classList.remove('hidden');
+      setTimeout(() => t.classList.add('hidden'), 3200);
+    }
+
+    function esc(s) {
+      return String(s ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+    }
+
+    async function init() {
+      const { data: { session } } = await sb.auth.getSession();
+      if (session) await verifyAndEnter(session);
+    }
+
+    async function adminLogin() {
+      const email = document.getElementById('email').value.trim();
+      const password = document.getElementById('password').value;
+      const errEl = document.getElementById('loginErr');
+      errEl.textContent = '';
+
+      const { data, error } = await sb.auth.signInWithPassword({ email, password });
+      if (error) { errEl.textContent = error.message; return; }
+      await verifyAndEnter(data.session);
+    }
+
+    async function verifyAndEnter(session) {
+      const { data: profile } = await sb.from('profiles').select('role, email').eq('id', session.user.id).maybeSingle();
+      if (!profile || profile.role !== 'admin') {
+        await sb.auth.signOut();
+        document.getElementById('loginErr').textContent = 'Access Denied: This account is not an EarnZI Admin. Run the admin promotion SQL in seed_demo.sql first.';
+        return;
+      }
+      currentSession = session;
+      document.getElementById('adminEmailLabel').textContent = profile.email || session.user.email;
+      document.getElementById('loginView').classList.add('hidden');
+      document.getElementById('appView').classList.remove('hidden');
+      await refreshAll();
+    }
+
+    async function adminLogout() {
+      await sb.auth.signOut();
+      location.reload();
+    }
+
+    function switchTab(name) {
+      document.querySelectorAll('.tab').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
+      ['verifications', 'shifts', 'users', 'config'].forEach(t => {
+        document.getElementById('tab-' + t).classList.toggle('hidden', t !== name);
+      });
+    }
+
+    async function refreshAll() {
+      const [{ data: profiles }, { data: shifts }, { data: configRows }] = await Promise.all([
+        sb.from('profiles').select('*').order('created_at', { ascending: false }),
+        sb.from('shifts').select('*, employer:profiles!shifts_employer_id_fkey(full_name, business_name, email, phone)').order('created_at', { ascending: false }),
+        sb.from('app_config').select('*')
+      ]);
+
+      const allProfiles = profiles || [];
+      const allShifts = shifts || [];
+      const pendingVer = allProfiles.filter(p => p.verification_status === 'pending');
+      const pendingShifts = allShifts.filter(s => s.status === 'pending_approval' || s.report_count > 0);
+      const openShifts = allShifts.filter(s => s.status === 'open');
+      const reportedShifts = allShifts.filter(s => s.report_count > 0);
+
+      document.getElementById('statUsers').textContent = allProfiles.length;
+      document.getElementById('statPendingVer').textContent = pendingVer.length;
+      document.getElementById('statPendingShifts').textContent = allShifts.filter(s => s.status === 'pending_approval').length;
+      document.getElementById('statOpenShifts').textContent = openShifts.length;
+      document.getElementById('statReported').textContent = reportedShifts.length;
+
+      renderVerifications(pendingVer);
+      renderShifts(pendingShifts);
+      renderUsers(allProfiles);
+      renderConfig(configRows || []);
+    }
+
+    function renderVerifications(list) {
+      const el = document.getElementById('tab-verifications');
+      if (!list.length) {
+        el.innerHTML = '<div class="empty">🎉 No pending NIC verifications right now!</div>';
+        return;
+      }
+      el.innerHTML = list.map(u => `
+        <div class="card" id="ver-${u.id}">
+          <div class="row-between">
+            <div>
+              <strong style="font-size:16px">${esc(u.full_name)}</strong>
+              <span class="pill ${u.role === 'employer' ? 'pill-blue' : 'pill-green'}" style="margin-left:6px">${esc(u.role.toUpperCase())}</span>
+              ${u.is_uni_student ? `<span class="pill pill-blue" style="margin-left:4px">🎓 ${esc(u.university_name || 'Uni Student')}</span>` : ''}
+              ${u.business_name ? `<span class="pill pill-amber" style="margin-left:4px">🏢 ${esc(u.business_name)}</span>` : ''}
+              <div class="meta">${esc(u.email)} • ${esc(u.phone || 'No phone')} • ${esc(u.city || '')}</div>
+            </div>
+            <button class="btn btn-outline btn-sm" onclick="loadPrivateDocs('${u.id}', ${esc(JSON.stringify({
+              avatar: u.avatar_url || '',
+              nic_front: u.nic_front_key || '',
+              nic_back: u.nic_back_key || '',
+              student_id: u.student_id_key || '',
+              br_doc: u.br_doc_key || ''
+            }))})">🔓 View Private NIC Docs</button>
+          </div>
+          <div class="docs-grid hidden" id="docs-${u.id}"></div>
+          <div class="actions">
+            <button class="btn btn-primary btn-sm" onclick="approveVerification('${u.id}')">✅ Approve & Verify</button>
+            <button class="btn btn-danger btn-sm" onclick="rejectVerification('${u.id}')">❌ Reject</button>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    async function fetchPrivateBlobUrl(key) {
+      const resp = await fetch(`${R2_WORKER_URL}/private-doc?key=${encodeURIComponent(key)}`, {
+        headers: { Authorization: `Bearer ${currentSession.access_token}` }
+      });
+      if (!resp.ok) throw new Error('Could not load ' + key);
+      const blob = await resp.blob();
+      return URL.createObjectURL(blob);
+    }
+
+    async function loadPrivateDocs(userId, docs) {
+      const box = document.getElementById('docs-' + userId);
+      box.classList.remove('hidden');
+      box.innerHTML = '<div class="meta">Loading encrypted private documents from Cloudflare R2...</div>';
+
+      const items = [];
+      if (docs.avatar) items.push({ title: 'Profile Photo (Public)', url: docs.avatar, isPublic: true });
+      if (docs.nic_front) items.push({ title: 'NIC Front (Private R2)', key: docs.nic_front });
+      if (docs.nic_back) items.push({ title: 'NIC Back (Private R2)', key: docs.nic_back });
+      if (docs.student_id) items.push({ title: 'University Student ID', key: docs.student_id });
+      if (docs.br_doc) items.push({ title: 'Business Proof / BR', key: docs.br_doc });
+
+      let html = '';
+      for (const item of items) {
+        try {
+          const src = item.isPublic ? item.url : await fetchPrivateBlobUrl(item.key);
+          html += `<div class="doc-box"><h5>${esc(item.title)}</h5><img src="${src}" onclick="window.open('${src}','_blank')" /></div>`;
+        } catch (e) {
+          html += `<div class="doc-box"><h5>${esc(item.title)}</h5><div class="meta">${esc(e.message)}</div></div>`;
+        }
+      }
+      box.innerHTML = html || '<div class="meta">No documents attached.</div>';
+    }
+
+    async function approveVerification(userId) {
+      const { error } = await sb.from('profiles').update({
+        is_verified: true,
+        verification_status: 'approved',
+        verification_note: null
+      }).eq('id', userId);
+      if (error) { alert(error.message); return; }
+      showToast('User verified! NIC remains safely archived in R2.');
+      refreshAll();
+    }
+
+    async function rejectVerification(userId) {
+      const reason = prompt('Reason for rejection (shown to user):', 'NIC photo unclear. Please re-upload clear front & back photos.');
+      if (!reason) return;
+      const { error } = await sb.from('profiles').update({
+        is_verified: false,
+        verification_status: 'rejected',
+        verification_note: reason
+      }).eq('id', userId);
+      if (error) { alert(error.message); return; }
+      showToast('Verification rejected.');
+      refreshAll();
+    }
+
+    function renderShifts(list) {
+      const el = document.getElementById('tab-shifts');
+      if (!list.length) {
+        el.innerHTML = '<div class="empty">✅ No pending or reported shifts right now.</div>';
+        return;
+      }
+      el.innerHTML = list.map(s => `
+        <div class="card">
+          <div class="row-between">
+            <div>
+              <strong style="font-size:16px">${esc(s.title)}</strong>
+              <span class="pill ${s.report_count > 0 ? 'pill-red' : 'pill-amber'}" style="margin-left:6px">
+                ${s.report_count > 0 ? `🚩 ${s.report_count} Reports` : 'Pending Approval'}
+              </span>
+              <div class="meta">${esc(s.venue_name)} • ${esc(s.city)} • Rs. ${Number(s.pay_amount).toLocaleString()} (${esc(s.shift_date)})</div>
+              <div class="meta">Employer: ${esc(s.employer?.business_name || s.employer?.full_name || 'Unknown')} (${esc(s.employer?.phone || '')})</div>
+              <p style="margin-top:8px;font-size:13.5px">${esc(s.description)}</p>
+            </div>
+          </div>
+          <div class="actions">
+            ${s.status !== 'open' ? `<button class="btn btn-primary btn-sm" onclick="setShiftStatus('${s.id}','open')">✅ Approve & Go Live</button>` : ''}
+            <button class="btn btn-danger btn-sm" onclick="setShiftStatus('${s.id}','hidden')">🚫 Hide / Block Shift</button>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    async function setShiftStatus(shiftId, status) {
+      const { error } = await sb.from('shifts').update({ status }).eq('id', shiftId);
+      if (error) { alert(error.message); return; }
+      showToast('Shift updated to ' + status);
+      refreshAll();
+    }
+
+    function renderUsers(list) {
+      const el = document.getElementById('tab-users');
+      el.innerHTML = list.map(u => `
+        <div class="card">
+          <div class="row-between">
+            <div>
+              <strong>${esc(u.full_name)}</strong>
+              <span class="pill ${u.is_verified ? 'pill-green' : 'pill-amber'}" style="margin-left:6px">${u.is_verified ? 'Verified' : esc(u.verification_status)}</span>
+              ${u.is_banned ? '<span class="pill pill-red" style="margin-left:4px">BANNED</span>' : ''}
+              <div class="meta">${esc(u.role)} • ${esc(u.email)} • ${esc(u.phone || '')} • ${esc(u.city || '')} • ⭐ ${u.rating_avg} (${u.reliability_score}% Reliability)</div>
+            </div>
+            <div style="display:flex;gap:8px">
+              ${u.role !== 'admin' ? `
+                <button class="btn ${u.is_banned ? 'btn-primary' : 'btn-danger'} btn-sm" onclick="toggleBan('${u.id}', ${!u.is_banned}, '${esc(u.nic_number_hash || '')}')">
+                  ${u.is_banned ? 'Unban' : 'Ban User'}
+                </button>
+              ` : '<span class="pill pill-blue">ADMIN</span>'}
+            </div>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    async function toggleBan(userId, banState, nicHash) {
+      const { error } = await sb.from('profiles').update({ is_banned: banState }).eq('id', userId);
+      if (error) { alert(error.message); return; }
+      if (banState && nicHash) {
+        await sb.from('banned_nics').upsert({ nic_hash: nicHash, reason: 'Banned by Admin' });
+      }
+      showToast(banState ? 'User banned & NIC blocked.' : 'User unbanned.');
+      refreshAll();
+    }
+
+    function renderConfig(rows) {
+      const map = Object.fromEntries(rows.map(r => [r.key, r.value]));
+      document.getElementById('cfgVersion').value = map.latest_android_version || '1.0.0';
+      document.getElementById('cfgApkUrl').value = map.apk_download_url || '';
+      document.getElementById('cfgForce').value = map.force_update || 'false';
+      document.getElementById('cfgAnnouncement').value = map.announcement || '';
+    }
+
+    async function saveAppConfig() {
+      const updates = [
+        { key: 'latest_android_version', value: document.getElementById('cfgVersion').value.trim() },
+        { key: 'apk_download_url', value: document.getElementById('cfgApkUrl').value.trim() },
+        { key: 'force_update', value: document.getElementById('cfgForce').value },
+        { key: 'announcement', value: document.getElementById('cfgAnnouncement').value.trim() },
+      ];
+      for (const u of updates) {
+        await sb.from('app_config').upsert(u);
+      }
+      showToast('App Config saved!');
+    }
+
+    init();
+  </script>
+</body>
+</html>

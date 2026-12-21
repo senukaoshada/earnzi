@@ -1,0 +1,373 @@
+import 'dart:typed_data';
+import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
+import '../../models/user_profile.dart';
+import '../../services/r2_storage_service.dart';
+import '../../services/supabase_service.dart';
+import '../../theme/app_theme.dart';
+
+/// ID Verification Screen:
+/// - NIC Front + NIC Back required (NO selfie required!)
+/// - Optional University Student ID (for Workers) or Business Registration BR (for Employers)
+/// - Permanently stored privately in Cloudflare R2 `earnzi-private` (Admin-only access)
+class VerificationScreen extends StatefulWidget {
+  final UserProfile profile;
+  const VerificationScreen({super.key, required this.profile});
+
+  @override
+  State<VerificationScreen> createState() => _VerificationScreenState();
+}
+
+class _VerificationScreenState extends State<VerificationScreen> {
+  final _nicNumberCtrl = TextEditingController();
+  final _uniCtrl = TextEditingController();
+  final _businessCtrl = TextEditingController();
+
+  Uint8List? _nicFrontBytes;
+  Uint8List? _nicBackBytes;
+  Uint8List? _extraDocBytes; // Uni Student ID or Business BR
+  bool _isUniStudent = false;
+  String _employerType = 'business';
+  bool _submitting = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _isUniStudent = widget.profile.isUniStudent;
+    _uniCtrl.text = widget.profile.universityName ?? '';
+    _businessCtrl.text = widget.profile.businessName ?? '';
+    _employerType = widget.profile.employerType ?? 'business';
+  }
+
+  @override
+  void dispose() {
+    _nicNumberCtrl.dispose();
+    _uniCtrl.dispose();
+    _businessCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pickImage(String slot) async {
+    final picker = ImagePicker();
+    final picked = await picker.pickImage(
+      source: ImageSource.gallery,
+      maxWidth: 1400,
+      maxHeight: 1400,
+      imageQuality: 75,
+    );
+    if (picked == null) return;
+    final bytes = await picked.readAsBytes();
+    setState(() {
+      if (slot == 'front') _nicFrontBytes = bytes;
+      if (slot == 'back') _nicBackBytes = bytes;
+      if (slot == 'extra') _extraDocBytes = bytes;
+    });
+  }
+
+  Future<void> _submit() async {
+    if (_nicNumberCtrl.text.trim().length < 9) {
+      _msg('Please enter your valid Sri Lankan NIC number.', isError: true);
+      return;
+    }
+    if (_nicFrontBytes == null || _nicBackBytes == null) {
+      _msg('Please upload both NIC Front and NIC Back photos.', isError: true);
+      return;
+    }
+
+    setState(() => _submitting = true);
+    try {
+      final frontKey = await R2StorageService.instance.uploadPrivateDoc(
+        bytes: _nicFrontBytes!,
+        docType: 'nic_front',
+      );
+      final backKey = await R2StorageService.instance.uploadPrivateDoc(
+        bytes: _nicBackBytes!,
+        docType: 'nic_back',
+      );
+
+      String? studentIdKey;
+      String? brDocKey;
+      if (_extraDocBytes != null) {
+        if (widget.profile.isEmployer) {
+          brDocKey = await R2StorageService.instance.uploadPrivateDoc(
+            bytes: _extraDocBytes!,
+            docType: 'br_doc',
+          );
+        } else {
+          studentIdKey = await R2StorageService.instance.uploadPrivateDoc(
+            bytes: _extraDocBytes!,
+            docType: 'student_id',
+          );
+        }
+      }
+
+      await EarnziService.instance.submitVerification(
+        nicNumber: _nicNumberCtrl.text,
+        nicFrontKey: frontKey,
+        nicBackKey: backKey,
+        studentIdKey: studentIdKey,
+        brDocKey: brDocKey,
+        employerType: widget.profile.isEmployer ? _employerType : null,
+        businessName: widget.profile.isEmployer ? _businessCtrl.text : null,
+        isUniStudent: !widget.profile.isEmployer && _isUniStudent,
+        universityName: !widget.profile.isEmployer ? _uniCtrl.text : null,
+      );
+
+      if (!mounted) return;
+      _msg('Verification submitted! Admin will approve shortly.');
+      Navigator.pop(context, true);
+    } catch (e) {
+      _msg('Submission failed: $e', isError: true);
+    } finally {
+      if (mounted) setState(() => _submitting = false);
+    }
+  }
+
+  void _msg(String text, {bool isError = false}) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(text),
+        backgroundColor: isError ? AppColors.danger : AppColors.primaryDark,
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isEmp = widget.profile.isEmployer;
+
+    return Scaffold(
+      backgroundColor: AppColors.background,
+      appBar: AppBar(title: const Text('Identity Verification')),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: AppColors.primarySoft,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: AppColors.primaryBorder),
+            ),
+            child: const Row(
+              children: [
+                Icon(Icons.lock_outline_rounded, color: AppColors.primaryDark),
+                SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    'Your NIC documents are encrypted and stored privately for safety & verification only. They are never shown publicly.',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      color: AppColors.primaryDark,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+
+          TextField(
+            controller: _nicNumberCtrl,
+            textCapitalization: TextCapitalization.characters,
+            decoration: const InputDecoration(
+              labelText: 'NIC Number',
+              hintText: 'e.g. 200123456789 or 981234567V',
+              prefixIcon: Icon(Icons.badge_outlined),
+            ),
+          ),
+          const SizedBox(height: 14),
+
+          Row(
+            children: [
+              Expanded(
+                child: _DocUploadBox(
+                  title: 'NIC Front *',
+                  bytes: _nicFrontBytes,
+                  onTap: () => _pickImage('front'),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: _DocUploadBox(
+                  title: 'NIC Back *',
+                  bytes: _nicBackBytes,
+                  onTap: () => _pickImage('back'),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 18),
+
+          if (!isEmp) ...[
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              activeTrackColor: AppColors.primary,
+              thumbColor: const WidgetStatePropertyAll(Colors.white),
+              title: const Text(
+                'University Student Badge (Optional)',
+                style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5),
+              ),
+              subtitle: const Text('Employers love hiring verified uni students'),
+              value: _isUniStudent,
+              onChanged: (v) => setState(() => _isUniStudent = v),
+            ),
+            if (_isUniStudent) ...[
+              TextField(
+                controller: _uniCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'University Name',
+                  hintText: 'e.g. University of Sri Jayewardenepura',
+                ),
+              ),
+              const SizedBox(height: 12),
+              _DocUploadBox(
+                title: 'University Student ID (Optional)',
+                bytes: _extraDocBytes,
+                onTap: () => _pickImage('extra'),
+              ),
+            ],
+          ] else ...[
+            const Text(
+              'Employer Account Type',
+              style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5),
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  child: ChoiceChip(
+                    label: const Text('Business / Cafe / Shop'),
+                    selected: _employerType == 'business',
+                    selectedColor: AppColors.primarySoft,
+                    onSelected: (_) =>
+                        setState(() => _employerType = 'business'),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: ChoiceChip(
+                    label: const Text('Individual'),
+                    selected: _employerType == 'individual',
+                    selectedColor: AppColors.primarySoft,
+                    onSelected: (_) =>
+                        setState(() => _employerType = 'individual'),
+                  ),
+                ),
+              ],
+            ),
+            if (_employerType == 'business') ...[
+              const SizedBox(height: 12),
+              TextField(
+                controller: _businessCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Business / Brand Name',
+                ),
+              ),
+              const SizedBox(height: 12),
+              _DocUploadBox(
+                title: 'Business Registration / Proof (Optional)',
+                bytes: _extraDocBytes,
+                onTap: () => _pickImage('extra'),
+              ),
+            ],
+          ],
+
+          const SizedBox(height: 24),
+          SizedBox(
+            height: 52,
+            child: ElevatedButton(
+              onPressed: _submitting ? null : _submit,
+              child: _submitting
+                  ? const SizedBox(
+                      width: 22,
+                      height: 22,
+                      child: CircularProgressIndicator(
+                          color: Colors.white, strokeWidth: 2.5),
+                    )
+                  : const Text('Submit for Verification'),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _DocUploadBox extends StatelessWidget {
+  final String title;
+  final Uint8List? bytes;
+  final VoidCallback onTap;
+
+  const _DocUploadBox({
+    required this.title,
+    required this.bytes,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(14),
+      child: Container(
+        height: 130,
+        decoration: BoxDecoration(
+          color: AppColors.surface,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: bytes != null ? AppColors.primary : AppColors.border,
+            width: bytes != null ? 1.8 : 1,
+          ),
+        ),
+        child: bytes != null
+            ? ClipRRect(
+                borderRadius: BorderRadius.circular(12),
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    Image.memory(bytes!, fit: BoxFit.cover),
+                    Positioned(
+                      right: 6,
+                      top: 6,
+                      child: Container(
+                        padding: const EdgeInsets.all(4),
+                        decoration: const BoxDecoration(
+                          color: AppColors.primary,
+                          shape: BoxShape.circle,
+                        ),
+                        child: const Icon(Icons.check,
+                            size: 14, color: Colors.white),
+                      ),
+                    ),
+                  ],
+                ),
+              )
+            : Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  const Icon(Icons.upload_file_rounded,
+                      size: 30, color: AppColors.primary),
+                  const SizedBox(height: 6),
+                  Text(
+                    title,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.textPrimary,
+                    ),
+                  ),
+                  const Text(
+                    'Tap to choose photo',
+                    style: TextStyle(fontSize: 11, color: AppColors.textMuted),
+                  ),
+                ],
+              ),
+      ),
+    );
+  }
+}

@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>EarnZI — Earn Easy with Earnzi | Part-Time Shifts in Sri Lanka</title>
+  <meta name="description" content="Find verified part-time shifts, event crew, cafe, retail & flexible gigs across Sri Lanka. Built for university students and local employers." />
+  <style>
+    :root {
+      --primary: #14B87A;
+      --primary-dark: #0E9F6E;
+      --primary-soft: #E6F7F0;
+      --bg: #F6F8FA;
+      --surface: #FFFFFF;
+      --border: #E5E9EF;
+      --text: #111827;
+      --muted: #6B7280;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    body { background: var(--bg); color: var(--text); line-height: 1.5; }
+    a { text-decoration: none; color: inherit; }
+
+    header {
+      background: rgba(255,255,255,.92); backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border); position: sticky; top: 0; z-index: 20;
+    }
+    .nav { max-width: 1120px; margin: 0 auto; padding: 14px 20px; display: flex; align-items: center; justify-content: space-between; }
+    .logo { display: inline-flex; align-items: center; gap: 10px; font-weight: 900; font-size: 22px; letter-spacing: -0.4px; }
+    .logo-icon { width: 36px; height: 36px; border-radius: 10px; background: var(--primary); color: #fff; display: grid; place-items: center; font-size: 19px; }
+    .logo span { color: var(--primary); }
+
+    .hero { max-width: 1120px; margin: 0 auto; padding: 56px 20px 44px; display: grid; grid-template-columns: 1.15fr .85fr; gap: 36px; align-items: center; }
+    @media (max-width: 860px) { .hero { grid-template-columns: 1fr; padding-top: 32px; } }
+    .badge { display: inline-flex; align-items: center; gap: 6px; padding: 6px 14px; border-radius: 99px; background: var(--primary-soft); color: var(--primary-dark); font-size: 13px; font-weight: 700; margin-bottom: 16px; }
+    h1 { font-size: clamp(32px, 5vw, 50px); line-height: 1.12; font-weight: 900; letter-spacing: -1px; margin-bottom: 16px; }
+    h1 span { color: var(--primary); }
+    .lead { font-size: 17px; color: var(--muted); max-width: 540px; margin-bottom: 26px; }
+
+    .cta-row { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 18px; }
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 10px;
+      padding: 15px 24px; border-radius: 14px; font-weight: 700; font-size: 15.5px; transition: .18s; cursor: pointer;
+    }
+    .btn-primary { background: var(--primary); color: #fff; box-shadow: 0 10px 24px rgba(20,184,122,.28); }
+    .btn-primary:hover { background: var(--primary-dark); transform: translateY(-1px); }
+    .btn-outline { background: var(--surface); color: var(--text); border: 1.5px solid var(--border); }
+    .btn-outline:hover { border-color: var(--primary); color: var(--primary-dark); }
+    .version-note { font-size: 13px; color: var(--muted); }
+
+    /* Mock Phone Preview Card */
+    .phone-card {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 26px;
+      padding: 20px; box-shadow: 0 24px 50px rgba(17,24,39,.08); max-width: 390px; margin: 0 auto; width: 100%;
+    }
+    .shift-preview { border: 1px solid var(--border); border-radius: 16px; padding: 14px; margin-bottom: 12px; }
+    .shift-top { display: flex; justify-content: space-between; gap: 8px; }
+    .shift-title { font-weight: 800; font-size: 15px; }
+    .shift-pay { font-weight: 900; font-size: 15px; color: var(--primary-dark); text-align: right; }
+    .shift-sub { font-size: 12.5px; color: var(--muted); margin-top: 2px; }
+    .pills { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
+    .pill { padding: 4px 9px; border-radius: 7px; font-size: 11.5px; font-weight: 700; background: var(--primary-soft); color: var(--primary-dark); }
+    .pill.urgent { background: #FEF3C7; color: #B45309; }
+
+    /* Features & Install Steps */
+    .section { max-width: 1120px; margin: 0 auto; padding: 34px 20px; }
+    .section h2 { font-size: 26px; font-weight: 800; margin-bottom: 18px; text-align: center; }
+    .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 16px; }
+    .feat { background: var(--surface); border: 1px solid var(--border); border-radius: 18px; padding: 22px; }
+    .feat .icon { width: 42px; height: 42px; border-radius: 12px; background: var(--primary-soft); color: var(--primary-dark); display: grid; place-items: center; font-size: 20px; margin-bottom: 12px; }
+    .feat h3 { font-size: 16.5px; font-weight: 800; margin-bottom: 6px; }
+    .feat p { font-size: 14px; color: var(--muted); }
+
+    .install-box { background: var(--surface); border: 1px solid var(--border); border-radius: 20px; padding: 26px; margin-top: 10px; }
+    .steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 18px; margin-top: 16px; }
+    .step { display: flex; gap: 12px; align-items: flex-start; }
+    .step-num { width: 30px; height: 30px; border-radius: 50%; background: var(--primary); color: #fff; font-weight: 800; display: grid; place-items: center; flex-shrink: 0; font-size: 14px; }
+
+    footer { text-align: center; padding: 34px 20px; color: var(--muted); font-size: 13.5px; border-top: 1px solid var(--border); margin-top: 30px; background: var(--surface); }
+  </style>
+</head>
+<body>
+
+  <header>
+    <div class="nav">
+      <div class="logo">
+        <div class="logo-icon">⚡</div>
+        <div>Earn<span>ZI</span></div>
+      </div>
+      <a href="#install" class="btn btn-primary" style="padding:10px 18px;font-size:13.5px;border-radius:10px">Get the App</a>
+    </div>
+  </header>
+
+  <section class="hero">
+    <div>
+      <div class="badge">🇱🇰 Sri Lanka's Trusted Part-Time Shift App</div>
+      <h1>Earn Easy with <span>EarnZI</span></h1>
+      <p class="lead">
+        Discover verified daily shifts, weekend events, cafe, retail & flexible remote gigs near you. Built for university students, job seekers, and local businesses.
+      </p>
+      <div class="cta-row">
+        <a id="apkBtn" href="https://github.com/senukaoshada/earnzi/releases/download/latest-apk/EarnZI.apk" class="btn btn-primary">
+          ⬇️ Download Android App (.apk)
+        </a>
+        <a id="webAppBtn" href="./app/" class="btn btn-outline">
+          🌐 Open Web App (iPhone & PC)
+        </a>
+      </div>
+      <div id="versionNote" class="version-note">Version 1.0.0 • Free for Job Seekers • Android 8.0+ & iOS Web</div>
+    </div>
+
+    <div class="phone-card">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px">
+        <div class="logo" style="font-size:17px"><div class="logo-icon" style="width:28px;height:28px;font-size:14px">⚡</div><div>Earn<span>ZI</span></div></div>
+        <span class="pill">📍 Colombo, LK</span>
+      </div>
+
+      <div class="shift-preview">
+        <div class="shift-top">
+          <div>
+            <div class="shift-title">Event Crew - BMICH</div>
+            <div class="shift-sub">BMICH, Colombo 07 • 5:00 PM - 10:00 PM</div>
+          </div>
+          <div class="shift-pay">Rs. 2,500<div style="font-size:11px;color:var(--muted);font-weight:600">Rs. 500/hr</div></div>
+        </div>
+        <div class="pills">
+          <span class="pill urgent">Urgent</span>
+          <span class="pill">Meals</span>
+          <span class="pill">Transport</span>
+          <span class="pill">Instant Pay</span>
+        </div>
+      </div>
+
+      <div class="shift-preview">
+        <div class="shift-top">
+          <div>
+            <div class="shift-title">Cafe Barista - Nugegoda</div>
+            <div class="shift-sub">High Level Rd • 8:00 AM - 4:00 PM</div>
+          </div>
+          <div class="shift-pay">Rs. 3,200<div style="font-size:11px;color:var(--muted);font-weight:600">Rs. 400/hr</div></div>
+        </div>
+        <div class="pills">
+          <span class="pill">Meals</span>
+          <span class="pill">Transport</span>
+          <span class="pill">✓ Verified Partner</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section">
+    <h2>Why Sri Lankans Trust EarnZI</h2>
+    <div class="grid-3">
+      <div class="feat">
+        <div class="icon">🛡️</div>
+        <h3>NIC & Partner Verified</h3>
+        <p>Every worker and employer is verified by our team — zero scam posts, zero registration fees.</p>
+      </div>
+      <div class="feat">
+        <div class="icon">🎓</div>
+        <h3>University Student Friendly</h3>
+        <p>Special Verified Uni Student badge for flexible evening & weekend shifts around your lectures.</p>
+      </div>
+      <div class="feat">
+        <div class="icon">⚡</div>
+        <h3>1-Tap Apply & Clear LKR Pay</h3>
+        <p>No long CVs. See exact LKR rates, meal/transport perks, and connect via WhatsApp once accepted.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="install">
+    <div class="install-box">
+      <h2 style="text-align:left;margin-bottom:6px">How to Install EarnZI on Android (30 Seconds)</h2>
+      <p style="color:var(--muted);font-size:14px">While our Google Play Store listing is being prepared, you can safely install the official EarnZI APK directly:</p>
+      <div class="steps">
+        <div class="step">
+          <div class="step-num">1</div>
+          <div><strong>Tap Download APK</strong><br /><span style="font-size:13.5px;color:var(--muted)">Download the official <code>EarnZI.apk</code> file above.</span></div>
+        </div>
+        <div class="step">
+          <div class="step-num">2</div>
+          <div><strong>Allow Browser Install</strong><br /><span style="font-size:13.5px;color:var(--muted)">If Android asks, tap <em>Settings → Allow from this source</em>.</span></div>
+        </div>
+        <div class="step">
+          <div class="step-num">3</div>
+          <div><strong>Open & Start Earning!</strong><br /><span style="font-size:13.5px;color:var(--muted)">Sign up in 1 minute, verify your NIC, and apply to shifts!</span></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <footer>
+    <strong>EarnZI</strong> — Earn Easy with Earnzi • Sri Lanka<br />
+    Questions or Employer Partnerships? Contact <strong>senukaoshada777@gmail.com</strong>
+  </footer>
+
+  <script>
+    // Dynamically fetch latest APK download URL & version from Supabase app_config
+    const SUPABASE_URL = 'https://tfkxpwebcsdmwairlqzr.supabase.co';
+    const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InRma3hwd2ViY3NkbXdhaXJscXpyIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTc4NDMwODgsImV4cCI6MjExMzQxOTA4OH0.cdZH0LJ5EGe7m1rNH-una1xtH6yiMMn4BefX5--hlFc';
+
+    fetch(`${SUPABASE_URL}/rest/v1/app_config?select=key,value`, {
+      headers: { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${SUPABASE_ANON_KEY}` }
+    })
+      .then(r => r.json())
+      .then(rows => {
+        if (!Array.isArray(rows)) return;
+        const cfg = Object.fromEntries(rows.map(r => [r.key, r.value]));
+        if (cfg.apk_download_url && cfg.apk_download_url.startsWith('http')) {
+          document.getElementById('apkBtn').href = cfg.apk_download_url;
+        }
+        if (cfg.latest_android_version) {
+          document.getElementById('versionNote').textContent =
+            `Version ${cfg.latest_android_version} • Free for Job Seekers • Android 8.0+ & iOS Web`;
+        }
+      })
+      .catch(() => {});
+  </script>
+</body>
+</html>

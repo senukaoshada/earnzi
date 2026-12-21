@@ -1,0 +1,137 @@
+import 'package:flutter/material.dart';
+
+/// Exact EarnZI Design System extracted from the approved mockups.
+class AppColors {
+  static const Color primary = Color(0xFF14B87A); // Vibrant Emerald Green
+  static const Color primaryDark = Color(0xFF0E9F6E);
+  static const Color primarySoft = Color(0xFFE6F7F0); // Mint pill background
+  static const Color primaryBorder = Color(0xFFB8EBD7);
+
+  static const Color background = Color(0xFFF6F8FA); // Soft cool gray canvas
+  static const Color surface = Color(0xFFFFFFFF); // Crisp white cards
+  static const Color border = Color(0xFFE5E9EF);
+
+  static const Color textPrimary = Color(0xFF111827); // Deep charcoal
+  static const Color textSecondary = Color(0xFF6B7280); // Slate gray
+  static const Color textMuted = Color(0xFF9CA3AF);
+
+  static const Color urgentBg = Color(0xFFFEF3C7); // Warm cream pill
+  static const Color urgentText = Color(0xFFB45309); // Amber text
+  static const Color starGold = Color(0xFFF59E0B);
+
+  static const Color danger = Color(0xFFEF4444);
+  static const Color dangerSoft = Color(0xFFFEE2E2);
+  static const Color uniBlue = Color(0xFF2563EB);
+  static const Color uniBlueSoft = Color(0xFFDBEAFE);
+}
+
+class AppTheme {
+  static ThemeData get lightTheme {
+    return ThemeData(
+      useMaterial3: true,
+      brightness: Brightness.light,
+      scaffoldBackgroundColor: AppColors.background,
+      colorScheme: ColorScheme.fromSeed(
+        seedColor: AppColors.primary,
+        primary: AppColors.primary,
+        surface: AppColors.surface,
+      ),
+      appBarTheme: const AppBarTheme(
+        backgroundColor: AppColors.surface,
+        foregroundColor: AppColors.textPrimary,
+        elevation: 0,
+        scrolledUnderElevation: 0.5,
+        centerTitle: false,
+        titleTextStyle: TextStyle(
+          color: AppColors.textPrimary,
+          fontSize: 18,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        fillColor: AppColors.surface,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: const BorderSide(color: AppColors.border),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: const BorderSide(color: AppColors.border),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: const BorderSide(color: AppColors.primary, width: 1.5),
+        ),
+        hintStyle: const TextStyle(color: AppColors.textMuted, fontSize: 14),
+      ),
+      elevatedButtonTheme: ElevatedButtonThemeData(
+        style: ElevatedButton.styleFrom(
+          backgroundColor: AppColors.primary,
+          foregroundColor: Colors.white,
+          elevation: 0,
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+          textStyle: const TextStyle(
+            fontSize: 15,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: OutlinedButton.styleFrom(
+          foregroundColor: AppColors.textPrimary,
+          side: const BorderSide(color: AppColors.border),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+          textStyle: const TextStyle(
+            fontSize: 14,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Clean currency & date formatting helpers (zero external intl conflicts).
+class Formatters {
+  static String lkr(num amount) {
+    final intVal = amount.round();
+    final str = intVal.abs().toString();
+    final buf = StringBuffer();
+    for (int i = 0; i < str.length; i++) {
+      final posFromRight = str.length - i;
+      if (i > 0 && posFromRight % 3 == 0) {
+        buf.write(',');
+      }
+      buf.write(str[i]);
+    }
+    return 'Rs. ${intVal < 0 ? '-' : ''}${buf.toString()}';
+  }
+
+  static const _months = [
+    'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'
+  ];
+
+  static String shortDate(DateTime date) {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final d = DateTime(date.year, date.month, date.day);
+    final diff = d.difference(today).inDays;
+    final label = '${date.day} ${_months[date.month - 1]}';
+    if (diff == 0) return 'Today, $label';
+    if (diff == 1) return 'Tomorrow, $label';
+    return label;
+  }
+
+  static String monthYear(DateTime date) {
+    return '${_months[date.month - 1]} ${date.year}';
+  }
+}
