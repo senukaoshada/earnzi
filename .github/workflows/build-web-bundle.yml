@@ -1,0 +1,43 @@
+name: Build EarnZI Web Bundle (Landing + Web App + Admin)
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-web:
+    name: Build Complete Web Bundle
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter (stable)
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Generate Web scaffold & build Flutter Web App (/app/)
+        working-directory: flutter_app
+        run: |
+          flutter create --platforms=web --org com.earnzi --project-name earnzi .
+          git checkout -- pubspec.yaml lib/ test/
+          flutter pub get
+          flutter build web --release --base-href /app/
+
+      - name: Assemble Complete Site Bundle (dist/)
+        run: |
+          mkdir -p dist/app dist/admin
+          cp -r landing-site/* dist/
+          cp -r flutter_app/build/web/* dist/app/
+          cp -r admin-panel/* dist/admin/
+
+      - name: Upload Web Bundle Artifact (Ready for Cloudflare Pages)
+        uses: actions/upload-artifact@v4
+        with:
+          name: EarnZI-Web-Bundle
+          path: dist/
+          retention-days: 30
