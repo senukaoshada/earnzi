@@ -250,7 +250,7 @@ class _ShiftDetailScreenState extends State<ShiftDetailScreen> {
                   width: double.infinity,
                   decoration: BoxDecoration(
                     gradient: const LinearGradient(
-                      colors: [Color(0xFFE5F6EE), Color(0xFFDCEEFB)],
+                      colors: [Color(0xFFEAF2FF), Color(0xFFDCEBFF)],
                       begin: Alignment.topLeft,
                       end: Alignment.bottomRight,
                     ),
