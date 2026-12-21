@@ -5,16 +5,19 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>EarnZI — Earn Easy with Earnzi | Part-Time Shifts in Sri Lanka</title>
   <meta name="description" content="Find verified part-time shifts, event crew, cafe, retail & flexible gigs across Sri Lanka. Built for university students and local employers." />
+  <link rel="icon" type="image/png" href="earnzi_icon.png" />
+  <link rel="apple-touch-icon" href="earnzi_icon.png" />
+  <meta name="theme-color" content="#2563EB" />
   <style>
     :root {
-      --primary: #14B87A;
-      --primary-dark: #0E9F6E;
-      --primary-soft: #E6F7F0;
+      --primary: #2563EB;
+      --primary-dark: #1D4ED8;
+      --primary-soft: #EFF6FF;
       --bg: #F6F8FA;
       --surface: #FFFFFF;
       --border: #E5E9EF;
-      --text: #111827;
-      --muted: #6B7280;
+      --text: #0F172A;
+      --muted: #64748B;
     }
     * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
     body { background: var(--bg); color: var(--text); line-height: 1.5; }
@@ -26,7 +29,8 @@
     }
     .nav { max-width: 1120px; margin: 0 auto; padding: 14px 20px; display: flex; align-items: center; justify-content: space-between; }
     .logo { display: inline-flex; align-items: center; gap: 10px; font-weight: 900; font-size: 22px; letter-spacing: -0.4px; }
-    .logo-icon { width: 36px; height: 36px; border-radius: 10px; background: var(--primary); color: #fff; display: grid; place-items: center; font-size: 19px; }
+    .logo-icon { width: 36px; height: 36px; border-radius: 10px; overflow: hidden; display: grid; place-items: center; }
+    .logo-icon img { width: 100%; height: 100%; object-fit: cover; display: block; }
     .logo span { color: var(--primary); }
 
     .hero { max-width: 1120px; margin: 0 auto; padding: 56px 20px 44px; display: grid; grid-template-columns: 1.15fr .85fr; gap: 36px; align-items: center; }
@@ -41,7 +45,7 @@
       display: inline-flex; align-items: center; justify-content: center; gap: 10px;
       padding: 15px 24px; border-radius: 14px; font-weight: 700; font-size: 15.5px; transition: .18s; cursor: pointer;
     }
-    .btn-primary { background: var(--primary); color: #fff; box-shadow: 0 10px 24px rgba(20,184,122,.28); }
+    .btn-primary { background: var(--primary); color: #fff; box-shadow: 0 10px 24px rgba(37,99,235,.28); }
     .btn-primary:hover { background: var(--primary-dark); transform: translateY(-1px); }
     .btn-outline { background: var(--surface); color: var(--text); border: 1.5px solid var(--border); }
     .btn-outline:hover { border-color: var(--primary); color: var(--primary-dark); }
@@ -83,7 +87,7 @@
   <header>
     <div class="nav">
       <div class="logo">
-        <div class="logo-icon">⚡</div>
+        <div class="logo-icon"><img src="earnzi_icon.png" alt="EarnZI" /></div>
         <div>Earn<span>ZI</span></div>
       </div>
       <a href="#install" class="btn btn-primary" style="padding:10px 18px;font-size:13.5px;border-radius:10px">Get the App</a>
@@ -110,7 +114,7 @@
 
     <div class="phone-card">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px">
-        <div class="logo" style="font-size:17px"><div class="logo-icon" style="width:28px;height:28px;font-size:14px">⚡</div><div>Earn<span>ZI</span></div></div>
+        <div class="logo" style="font-size:17px"><div class="logo-icon" style="width:28px;height:28px;border-radius:8px"><img src="earnzi_icon.png" alt="EarnZI" /></div><div>Earn<span>ZI</span></div></div>
         <span class="pill">📍 Colombo, LK</span>
       </div>
 
