@@ -38,13 +38,15 @@ jobs:
         working-directory: flutter_app
         run: |
           flutter create --platforms=android --org com.earnzi --project-name earnzi .
-          git checkout -- pubspec.yaml lib/ test/
+          git checkout -- pubspec.yaml lib/ test/ assets/
 
-      - name: Configure Android Manifest & minSdk
+      - name: Configure Android Manifest, App Icon & minSdk
         working-directory: flutter_app
         run: |
+          python3 -m pip install --quiet pillow
           python3 - <<'EOF'
           from pathlib import Path
+          from PIL import Image
           import re
 
           manifest = Path("android/app/src/main/AndroidManifest.xml")
@@ -58,6 +60,24 @@ jobs:
           if perms:
               txt = txt.replace("<application", "\n".join(perms) + "\n    <application", 1)
           manifest.write_text(txt)
+
+          # Apply official EarnZI Blue Launcher Icon to all Android mipmap densities
+          icon_src = Path("assets/icon/earnzi_launcher.png")
+          if icon_src.exists():
+              im = Image.open(icon_src).convert("RGBA")
+              sizes = {
+                  "mipmap-mdpi": 48,
+                  "mipmap-hdpi": 72,
+                  "mipmap-xhdpi": 96,
+                  "mipmap-xxhdpi": 144,
+                  "mipmap-xxxhdpi": 192,
+              }
+              res_dir = Path("android/app/src/main/res")
+              for folder, sz in sizes.items():
+                  out = res_dir / folder / "ic_launcher.png"
+                  if out.parent.exists():
+                      im.resize((sz, sz), Image.LANCZOS).save(out, "PNG")
+              print("Applied EarnZI blue launcher icons to all mipmap densities!")
 
           # Ensure minSdk is at least 23 for Firebase / modern Android plugins
           for gradle_name in ["android/app/build.gradle.kts", "android/app/build.gradle"]:

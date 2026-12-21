@@ -24,7 +24,39 @@ jobs:
         working-directory: flutter_app
         run: |
           flutter create --platforms=web --org com.earnzi --project-name earnzi .
-          git checkout -- pubspec.yaml lib/ test/
+          git checkout -- pubspec.yaml lib/ test/ assets/
+          python3 -m pip install --quiet pillow
+          python3 - <<'EOF'
+          from pathlib import Path
+          from PIL import Image
+          import json
+
+          icon_src = Path("assets/icon/earnzi_icon.png")
+          if icon_src.exists():
+              im = Image.open(icon_src).convert("RGBA")
+              im.resize((32, 32), Image.LANCZOS).save("web/favicon.png", "PNG")
+              im.resize((192, 192), Image.LANCZOS).save("web/icons/Icon-192.png", "PNG")
+              im.resize((512, 512), Image.LANCZOS).save("web/icons/Icon-512.png", "PNG")
+              im.resize((192, 192), Image.LANCZOS).save("web/icons/Icon-maskable-192.png", "PNG")
+              im.resize((512, 512), Image.LANCZOS).save("web/icons/Icon-maskable-512.png", "PNG")
+          mp = Path("web/manifest.json")
+          if mp.exists():
+              m = json.loads(mp.read_text())
+              m["name"] = "EarnZI"
+              m["short_name"] = "EarnZI"
+              m["description"] = "Earn Easy with Earnzi — Sri Lanka Part-Time Shifts"
+              m["theme_color"] = "#2563EB"
+              m["background_color"] = "#FFFFFF"
+              mp.write_text(json.dumps(m, indent=2))
+          hp = Path("web/index.html")
+          if hp.exists():
+              h = hp.read_text()
+              h = h.replace("<title>earnzi</title>", "<title>EarnZI — Earn Easy with Earnzi</title>")
+              h = h.replace('content="earnzi"', 'content="EarnZI"')
+              if 'name="theme-color"' not in h:
+                  h = h.replace("</head>", '  <meta name="theme-color" content="#2563EB">\n</head>', 1)
+              hp.write_text(h)
+          EOF
           flutter pub get
           flutter build web --release --base-href /app/
 
