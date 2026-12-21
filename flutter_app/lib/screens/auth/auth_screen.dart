@@ -20,6 +20,7 @@ class _AuthScreenState extends State<AuthScreen> {
   bool _isUniStudent = false;
   String _employerType = 'business';
   bool _loading = false;
+  bool _obscurePassword = true;
 
   final _nameCtrl = TextEditingController();
   final _emailCtrl = TextEditingController();
@@ -113,6 +114,165 @@ class _AuthScreenState extends State<AuthScreen> {
         backgroundColor: AppColors.danger,
         behavior: SnackBarBehavior.floating,
       ),
+    );
+  }
+
+  void _showSuccess(String msg) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(msg),
+        backgroundColor: const Color(0xFF16A34A),
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 5),
+      ),
+    );
+  }
+
+  Future<void> _showForgotPasswordDialog() async {
+    final resetEmailCtrl = TextEditingController(text: _emailCtrl.text.trim());
+    bool sending = false;
+    String? dialogError;
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) {
+          Future<void> sendReset() async {
+            final email = resetEmailCtrl.text.trim();
+            if (email.isEmpty || !email.contains('@')) {
+              setDialogState(() {
+                dialogError = 'Please enter a valid email address.';
+              });
+              return;
+            }
+            setDialogState(() {
+              sending = true;
+              dialogError = null;
+            });
+            try {
+              await EarnziService.instance.sendPasswordResetEmail(email);
+              if (ctx.mounted) Navigator.pop(ctx);
+              if (mounted) {
+                _showSuccess(
+                  AppConfig.isSupabaseConfigured
+                      ? 'Password reset link sent to $email! Check your inbox (and Spam folder).'
+                      : 'Preview Mode: Password reset link would be sent to $email.',
+                );
+              }
+            } catch (e) {
+              final raw = e.toString().replaceFirst('Exception: ', '');
+              final friendly = raw.toLowerCase().contains('rate') ||
+                      raw.contains('429')
+                  ? 'Too many reset requests right now. Please wait a few minutes and try again.'
+                  : raw;
+              if (ctx.mounted) {
+                setDialogState(() {
+                  sending = false;
+                  dialogError = friendly;
+                });
+              }
+            }
+          }
+
+          return AlertDialog(
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(18),
+            ),
+            title: Row(
+              children: [
+                Container(
+                  width: 38,
+                  height: 38,
+                  decoration: BoxDecoration(
+                    color: AppColors.primarySoft,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: const Icon(
+                    Icons.lock_reset_rounded,
+                    color: AppColors.primary,
+                    size: 22,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                const Expanded(
+                  child: Text(
+                    'Reset Password',
+                    style: TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w800,
+                      color: AppColors.textPrimary,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text(
+                  'Enter your registered email address and we\'ll send you a secure link to create a new password.',
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    color: AppColors.textSecondary,
+                    height: 1.4,
+                  ),
+                ),
+                const SizedBox(height: 14),
+                TextField(
+                  controller: resetEmailCtrl,
+                  keyboardType: TextInputType.emailAddress,
+                  autofocus: resetEmailCtrl.text.isEmpty,
+                  decoration: const InputDecoration(
+                    labelText: 'Email Address',
+                    hintText: 'you@example.com',
+                    prefixIcon: Icon(Icons.email_outlined),
+                  ),
+                  onSubmitted: (_) {
+                    if (!sending) sendReset();
+                  },
+                ),
+                if (dialogError != null) ...[
+                  const SizedBox(height: 10),
+                  Text(
+                    dialogError!,
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      color: AppColors.danger,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: sending ? null : () => Navigator.pop(ctx),
+                child: const Text('Cancel'),
+              ),
+              ElevatedButton(
+                onPressed: sending ? null : sendReset,
+                child: sending
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.white,
+                        ),
+                      )
+                    : const Text('Send Reset Link'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+
+    Future<void>.delayed(
+      const Duration(milliseconds: 350),
+      resetEmailCtrl.dispose,
     );
   }
 
@@ -317,13 +477,52 @@ class _AuthScreenState extends State<AuthScreen> {
                     const SizedBox(height: 12),
                     TextField(
                       controller: _passwordCtrl,
-                      obscureText: true,
-                      decoration: const InputDecoration(
+                      obscureText: _obscurePassword,
+                      decoration: InputDecoration(
                         labelText: 'Password',
-                        prefixIcon: Icon(Icons.lock_outline_rounded),
+                        prefixIcon: const Icon(Icons.lock_outline_rounded),
+                        suffixIcon: IconButton(
+                          tooltip: _obscurePassword
+                              ? 'Show password'
+                              : 'Hide password',
+                          icon: Icon(
+                            _obscurePassword
+                                ? Icons.visibility_outlined
+                                : Icons.visibility_off_outlined,
+                            color: AppColors.textSecondary,
+                          ),
+                          onPressed: () => setState(
+                            () => _obscurePassword = !_obscurePassword,
+                          ),
+                        ),
                       ),
                     ),
-                    const SizedBox(height: 20),
+                    if (!_isSignUp) ...[
+                      const SizedBox(height: 4),
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: TextButton.icon(
+                          onPressed: _loading ? null : _showForgotPasswordDialog,
+                          style: TextButton.styleFrom(
+                            foregroundColor: AppColors.primaryDark,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 4,
+                            ),
+                            visualDensity: VisualDensity.compact,
+                          ),
+                          icon: const Icon(Icons.lock_reset_rounded, size: 18),
+                          label: const Text(
+                            'Forgot Password?',
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 16),
 
                     SizedBox(
                       height: 50,
