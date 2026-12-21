@@ -57,6 +57,8 @@ jobs:
               perms.append('    <uses-permission android:name="android.permission.INTERNET"/>')
           if "android.permission.POST_NOTIFICATIONS" not in txt:
               perms.append('    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>')
+          if "android.permission.REQUEST_INSTALL_PACKAGES" not in txt:
+              perms.append('    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>')
           if perms:
               txt = txt.replace("<application", "\n".join(perms) + "\n    <application", 1)
           manifest.write_text(txt)
@@ -89,6 +91,80 @@ jobs:
                   p.write_text(g)
           print("AndroidManifest & Gradle configured successfully.")
           EOF
+
+      - name: Configure Permanent Android Release Signing
+        working-directory: flutter_app
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASSWORD" ]; then
+            echo "$KEYSTORE_B64" | base64 --decode > android/app/earnzi-release.p12
+            DETECTED_ALIAS=$(keytool -list -keystore android/app/earnzi-release.p12 -storetype PKCS12 -storepass "$KEYSTORE_PASSWORD" | awk -F, '/PrivateKeyEntry/{print $1; exit}')
+            echo "Detected keystore alias: $DETECTED_ALIAS"
+            cat > android/key.properties <<PROPS
+          storePassword=$KEYSTORE_PASSWORD
+          keyPassword=$KEYSTORE_PASSWORD
+          keyAlias=$DETECTED_ALIAS
+          storeFile=earnzi-release.p12
+          PROPS
+            python3 - <<'PYEOF'
+          from pathlib import Path
+          import re
+
+          kts = Path("android/app/build.gradle.kts")
+          if kts.exists():
+              g = kts.read_text()
+              imports = "import java.util.Properties\nimport java.io.FileInputStream\n"
+              if "java.util.Properties" not in g:
+                  g = imports + g
+              signing_block = """    signingConfigs {
+                  create("release") {
+                      val keystoreProperties = Properties()
+                      val keystorePropertiesFile = rootProject.file("key.properties")
+                      keystoreProperties.load(FileInputStream(keystorePropertiesFile))
+                      storeFile = file(keystoreProperties.getProperty("storeFile"))
+                      storeType = "PKCS12"
+                      storePassword = keystoreProperties.getProperty("storePassword")
+                      keyAlias = keystoreProperties.getProperty("keyAlias")
+                      keyPassword = keystoreProperties.getProperty("keyPassword")
+                  }
+              }
+
+              buildTypes {"""
+              g = g.replace("    buildTypes {", signing_block, 1)
+              g = g.replace(
+                  'signingConfig = signingConfigs.getByName("debug")',
+                  'signingConfig = signingConfigs.getByName("release")',
+              )
+              kts.write_text(g)
+              print("Configured permanent PKCS12 release signing in build.gradle.kts!")
+          else:
+              gr = Path("android/app/build.gradle")
+              if gr.exists():
+                  g = gr.read_text()
+                  signing_block = """    signingConfigs {
+                  release {
+                      def keystoreProperties = new Properties()
+                      def keystorePropertiesFile = rootProject.file("key.properties")
+                      keystoreProperties.load(new FileInputStream(keystorePropertiesFile))
+                      storeFile file(keystoreProperties['storeFile'])
+                      storeType "PKCS12"
+                      storePassword keystoreProperties['storePassword']
+                      keyAlias keystoreProperties['keyAlias']
+                      keyPassword keystoreProperties['keyPassword']
+                  }
+              }
+
+              buildTypes {"""
+                  g = g.replace("    buildTypes {", signing_block, 1)
+                  g = g.replace("signingConfig signingConfigs.debug", "signingConfig signingConfigs.release")
+                  gr.write_text(g)
+                  print("Configured permanent PKCS12 release signing in build.gradle!")
+          PYEOF
+          else
+            echo "WARNING: ANDROID_KEYSTORE_B64 / ANDROID_KEYSTORE_PASSWORD secrets not set — falling back to debug signing."
+          fi
 
       - name: Optional Firebase google-services.json injection
         working-directory: flutter_app

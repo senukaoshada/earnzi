@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -7,6 +8,7 @@ import 'models/user_profile.dart';
 import 'screens/auth/auth_screen.dart';
 import 'screens/employer/employer_shell.dart';
 import 'screens/worker/worker_shell.dart';
+import 'services/apk_updater.dart';
 import 'services/notification_service.dart';
 import 'services/supabase_service.dart';
 import 'theme/app_theme.dart';
@@ -232,34 +234,20 @@ class _RootGateState extends State<_RootGate> {
   }
 
   Future<void> _checkApkUpdate() async {
+    if (kIsWeb) return;
     try {
       final cfg = await EarnziService.instance.fetchAppConfig();
       final latest = cfg['latest_android_version'] ?? AppConfig.appVersion;
       final url = cfg['apk_download_url'] ?? '';
+      final force = (cfg['force_update'] ?? 'false').toLowerCase() == 'true';
       if (latest != AppConfig.appVersion && url.isNotEmpty && mounted) {
-        showDialog(
+        showDialog<void>(
           context: context,
-          builder: (ctx) => AlertDialog(
-            title: const Text('New EarnZI Update Available'),
-            content: Text(
-              'EarnZI v$latest is now ready with new features & improvements.',
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(ctx),
-                child: const Text('Later'),
-              ),
-              ElevatedButton(
-                onPressed: () async {
-                  Navigator.pop(ctx);
-                  final uri = Uri.parse(url);
-                  if (await canLaunchUrl(uri)) {
-                    await launchUrl(uri, mode: LaunchMode.externalApplication);
-                  }
-                },
-                child: const Text('Download Update'),
-              ),
-            ],
+          barrierDismissible: !force,
+          builder: (_) => _ApkUpdateDialog(
+            latestVersion: latest,
+            apkUrl: url,
+            forceUpdate: force,
           ),
         );
       }
@@ -315,6 +303,177 @@ class _RootGateState extends State<_RootGate> {
       onProfileChanged: _refreshProfile,
       onSignOut: () => setState(() => _profile = null),
       onSwitchDemoRole: demoSwitch,
+    );
+  }
+}
+
+class _ApkUpdateDialog extends StatefulWidget {
+  final String latestVersion;
+  final String apkUrl;
+  final bool forceUpdate;
+
+  const _ApkUpdateDialog({
+    required this.latestVersion,
+    required this.apkUrl,
+    required this.forceUpdate,
+  });
+
+  @override
+  State<_ApkUpdateDialog> createState() => _ApkUpdateDialogState();
+}
+
+class _ApkUpdateDialogState extends State<_ApkUpdateDialog> {
+  bool _downloading = false;
+  int _received = 0;
+  int _total = 0;
+  String? _error;
+
+  Future<void> _startUpdate() async {
+    setState(() {
+      _downloading = true;
+      _received = 0;
+      _total = 0;
+      _error = null;
+    });
+    try {
+      await downloadAndInstallApk(
+        url: widget.apkUrl,
+        onProgress: (received, total) {
+          if (mounted) {
+            setState(() {
+              _received = received;
+              _total = total;
+            });
+          }
+        },
+      );
+      if (mounted) {
+        setState(() => _downloading = false);
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _downloading = false;
+          _error = e.toString().replaceFirst('Exception: ', '');
+        });
+      }
+    }
+  }
+
+  Future<void> _openInBrowser() async {
+    final uri = Uri.parse(widget.apkUrl);
+    if (await canLaunchUrl(uri)) {
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final double? progress =
+        _total > 0 ? (_received / _total).clamp(0.0, 1.0) : null;
+    final recMb = (_received / (1024 * 1024)).toStringAsFixed(1);
+    final totMb = _total > 0 ? (_total / (1024 * 1024)).toStringAsFixed(1) : '';
+    final pct = progress != null ? '${(progress * 100).round()}%' : '';
+
+    return PopScope(
+      canPop: !widget.forceUpdate && !_downloading,
+      child: AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        title: Row(
+          children: [
+            Container(
+              width: 38,
+              height: 38,
+              decoration: BoxDecoration(
+                color: AppColors.primarySoft,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: const Icon(
+                Icons.system_update_rounded,
+                color: AppColors.primary,
+                size: 22,
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                'EarnZI v${widget.latestVersion} Ready',
+                style: const TextStyle(
+                  fontSize: 17.5,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              _downloading
+                  ? 'Downloading update directly — Android will open the Update prompt automatically when finished.'
+                  : 'A newer version of EarnZI is available with new features and fixes. Tap Update Now to update in place without losing your login.',
+              style: const TextStyle(
+                fontSize: 13.5,
+                color: AppColors.textSecondary,
+                height: 1.4,
+              ),
+            ),
+            if (_downloading) ...[
+              const SizedBox(height: 16),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(8),
+                child: LinearProgressIndicator(
+                  value: progress,
+                  minHeight: 8,
+                  backgroundColor: AppColors.primarySoft,
+                  color: AppColors.primary,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                _total > 0
+                    ? 'Downloading... $recMb / $totMb MB ($pct)'
+                    : 'Downloading... $recMb MB',
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.primaryDark,
+                ),
+              ),
+            ],
+            if (_error != null) ...[
+              const SizedBox(height: 12),
+              Text(
+                _error!,
+                style: const TextStyle(
+                  fontSize: 12.5,
+                  color: AppColors.danger,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ],
+        ),
+        actions: [
+          if (!widget.forceUpdate && !_downloading)
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Later'),
+            ),
+          if (_error != null && !_downloading)
+            TextButton(
+              onPressed: _openInBrowser,
+              child: const Text('Browser Download'),
+            ),
+          ElevatedButton(
+            onPressed: _downloading ? null : _startUpdate,
+            child: Text(_downloading ? 'Downloading...' : 'Update Now'),
+          ),
+        ],
+      ),
     );
   }
 }
