@@ -4,7 +4,9 @@
 class AppConfig {
   static const String appName = 'EarnZI';
   static const String appTagline = 'Earn Easy with Earnzi';
-  static const String appVersion = '1.0.1';
+  static const String appVersion = '1.0.2';
+  static const String passwordResetRedirectUrl =
+      'https://earnzi.pages.dev/reset-password/';
 
   // Supabase (Region: Southeast Asia - Singapore)
   static const String supabaseUrl = String.fromEnvironment(

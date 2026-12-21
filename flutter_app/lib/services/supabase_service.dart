@@ -131,6 +131,26 @@ class EarnziService {
     await _db.auth.signOut();
   }
 
+  Future<void> sendPasswordResetEmail(String email) async {
+    final cleanEmail = email.trim();
+    if (cleanEmail.isEmpty || !cleanEmail.contains('@')) {
+      throw Exception('Please enter a valid email address.');
+    }
+    if (!isLive) return;
+    await _db.auth.resetPasswordForEmail(
+      cleanEmail,
+      redirectTo: AppConfig.passwordResetRedirectUrl,
+    );
+  }
+
+  Future<void> updatePassword(String newPassword) async {
+    if (newPassword.length < 6) {
+      throw Exception('Password must be at least 6 characters.');
+    }
+    if (!isLive) return;
+    await _db.auth.updateUser(UserAttributes(password: newPassword));
+  }
+
   void switchDemoRole(String role) {
     if (!isLive && _demoUser != null) {
       _demoUser = _demoUser!.copyWith(role: role);

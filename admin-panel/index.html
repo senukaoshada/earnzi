@@ -123,9 +123,13 @@
       <label for="email">Admin Email</label>
       <input id="email" type="email" value="senukaoshada777@gmail.com" placeholder="senukaoshada777@gmail.com" />
       <label for="password">Password</label>
-      <input id="password" type="password" placeholder="Enter your password" />
+      <input id="password" type="password" placeholder="Enter your password" style="margin-bottom:6px" />
+      <div style="text-align:right;margin-bottom:14px">
+        <a href="javascript:void(0)" onclick="adminForgotPassword()" style="font-size:12.5px;font-weight:600;color:var(--primary-dark);text-decoration:none">🔑 Forgot Password?</a>
+      </div>
       <button id="loginBtn" class="btn btn-primary btn-full" onclick="adminLogin()">Sign In to Admin Panel</button>
       <p id="loginErr" style="color:var(--danger);margin-top:12px;margin-bottom:0;font-weight:600"></p>
+      <p id="loginOk" style="color:#16A34A;margin-top:12px;margin-bottom:0;font-weight:600"></p>
     </div>
   </div>
 
@@ -223,11 +227,34 @@
       const email = document.getElementById('email').value.trim();
       const password = document.getElementById('password').value;
       const errEl = document.getElementById('loginErr');
+      const okEl = document.getElementById('loginOk');
       errEl.textContent = '';
+      if (okEl) okEl.textContent = '';
 
       const { data, error } = await sb.auth.signInWithPassword({ email, password });
       if (error) { errEl.textContent = error.message; return; }
       await verifyAndEnter(data.session);
+    }
+
+    async function adminForgotPassword() {
+      const email = document.getElementById('email').value.trim();
+      const errEl = document.getElementById('loginErr');
+      const okEl = document.getElementById('loginOk');
+      errEl.textContent = '';
+      if (okEl) okEl.textContent = '';
+
+      if (!email || !email.includes('@')) {
+        errEl.textContent = 'Enter your admin email address first.';
+        return;
+      }
+      const { error } = await sb.auth.resetPasswordForEmail(email, {
+        redirectTo: 'https://earnzi.pages.dev/reset-password/'
+      });
+      if (error) {
+        errEl.textContent = error.message;
+        return;
+      }
+      if (okEl) okEl.textContent = 'Reset link sent to ' + email + '. Check your inbox (and Spam folder).';
     }
 
     async function verifyAndEnter(session) {
