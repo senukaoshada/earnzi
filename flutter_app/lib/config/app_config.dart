@@ -4,7 +4,7 @@
 class AppConfig {
   static const String appName = 'EarnZI';
   static const String appTagline = 'Earn Easy with Earnzi';
-  static const String appVersion = '1.0.0';
+  static const String appVersion = '1.0.1';
 
   // Supabase (Region: Southeast Asia - Singapore)
   static const String supabaseUrl = String.fromEnvironment(
