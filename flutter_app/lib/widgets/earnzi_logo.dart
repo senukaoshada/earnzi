@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import '../theme/app_theme.dart';
 
-/// Matches the EarnZI emerald rounded-square badge + "EarnZI" wordmark from mockups.
+/// Official EarnZI Blue rounded-square icon + "EarnZI" wordmark.
 class EarnziLogo extends StatelessWidget {
   final double iconSize;
   final double fontSize;
@@ -19,18 +19,25 @@ class EarnziLogo extends StatelessWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Container(
-          width: iconSize,
-          height: iconSize,
-          decoration: BoxDecoration(
-            color: AppColors.primary,
-            borderRadius: BorderRadius.circular(iconSize * 0.28),
-          ),
-          child: Center(
-            child: Icon(
-              Icons.bolt_rounded,
-              color: Colors.white,
-              size: iconSize * 0.65,
+        ClipRRect(
+          borderRadius: BorderRadius.circular(iconSize * 0.24),
+          child: Image.asset(
+            'assets/icon/earnzi_icon.png',
+            width: iconSize,
+            height: iconSize,
+            fit: BoxFit.cover,
+            errorBuilder: (_, __, ___) => Container(
+              width: iconSize,
+              height: iconSize,
+              decoration: BoxDecoration(
+                color: AppColors.primary,
+                borderRadius: BorderRadius.circular(iconSize * 0.24),
+              ),
+              child: Icon(
+                Icons.trending_up_rounded,
+                color: Colors.white,
+                size: iconSize * 0.62,
+              ),
             ),
           ),
         ),

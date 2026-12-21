@@ -17,7 +17,7 @@ class R2StorageService {
   }) async {
     if (!AppConfig.isR2Configured) {
       // Demo fallback
-      return 'https://ui-avatars.com/api/?name=EarnZI+User&background=14B87A&color=fff&size=256';
+      return 'https://ui-avatars.com/api/?name=EarnZI+User&background=2563EB&color=fff&size=256';
     }
 
     final token = EarnziService.instance.accessToken;

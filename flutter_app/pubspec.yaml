@@ -1,7 +1,7 @@
 name: earnzi
 description: EarnZI — Earn Easy with Earnzi. Sri Lanka's Part-Time Shift & Quick-Gig Platform.
 publish_to: 'none'
-version: 1.0.0+1
+version: 1.0.1+2
 
 environment:
   sdk: '>=3.3.0 <4.0.0'
@@ -25,3 +25,5 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/icon/earnzi_icon.png

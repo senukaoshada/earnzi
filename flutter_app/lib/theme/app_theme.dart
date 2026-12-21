@@ -1,19 +1,19 @@
 import 'package:flutter/material.dart';
 
-/// Exact EarnZI Design System extracted from the approved mockups.
+/// Exact EarnZI Royal Blue Design System matching the approved mockups & logo.
 class AppColors {
-  static const Color primary = Color(0xFF14B87A); // Vibrant Emerald Green
-  static const Color primaryDark = Color(0xFF0E9F6E);
-  static const Color primarySoft = Color(0xFFE6F7F0); // Mint pill background
-  static const Color primaryBorder = Color(0xFFB8EBD7);
+  static const Color primary = Color(0xFF2563EB); // Vibrant Royal Blue
+  static const Color primaryDark = Color(0xFF1D4ED8);
+  static const Color primarySoft = Color(0xFFEFF6FF); // Soft Blue pill background
+  static const Color primaryBorder = Color(0xFFBFDBFE);
 
   static const Color background = Color(0xFFF6F8FA); // Soft cool gray canvas
   static const Color surface = Color(0xFFFFFFFF); // Crisp white cards
   static const Color border = Color(0xFFE5E9EF);
 
-  static const Color textPrimary = Color(0xFF111827); // Deep charcoal
-  static const Color textSecondary = Color(0xFF6B7280); // Slate gray
-  static const Color textMuted = Color(0xFF9CA3AF);
+  static const Color textPrimary = Color(0xFF0F172A); // Deep navy-charcoal
+  static const Color textSecondary = Color(0xFF64748B); // Slate gray
+  static const Color textMuted = Color(0xFF94A3B8);
 
   static const Color urgentBg = Color(0xFFFEF3C7); // Warm cream pill
   static const Color urgentText = Color(0xFFB45309); // Amber text
@@ -21,8 +21,8 @@ class AppColors {
 
   static const Color danger = Color(0xFFEF4444);
   static const Color dangerSoft = Color(0xFFFEE2E2);
-  static const Color uniBlue = Color(0xFF2563EB);
-  static const Color uniBlueSoft = Color(0xFFDBEAFE);
+  static const Color uniBlue = Color(0xFF4F46E5); // Crisp Indigo for Uni Student badge
+  static const Color uniBlueSoft = Color(0xFFEEF2FF);
 }
 
 class AppTheme {
