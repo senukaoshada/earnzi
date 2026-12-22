@@ -213,7 +213,7 @@ class _ExploreScreenState extends State<ExploreScreen> {
         ]);
         if (!mounted) return;
         final batch = results[0] as List<ShiftModel>;
-        final apps = results[1] as List;
+        final apps = results[1];
         setState(() {
           _shifts = batch;
           _appliedShiftIds = apps.map((a) => a.shiftId.toString()).toSet();
