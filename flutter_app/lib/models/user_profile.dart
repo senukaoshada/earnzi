@@ -5,6 +5,9 @@ class UserProfile {
   final String phone;
   final String whatsapp;
   final String city;
+  final int? homeTownId;
+  final double? homeLat;
+  final double? homeLng;
   final String role; // 'worker', 'employer', 'admin'
   final String bio;
   final String experienceSummary;
@@ -39,6 +42,9 @@ class UserProfile {
     this.phone = '',
     this.whatsapp = '',
     this.city = 'Colombo',
+    this.homeTownId,
+    this.homeLat,
+    this.homeLng,
     this.role = 'worker',
     this.bio = '',
     this.experienceSummary = '',
@@ -65,6 +71,7 @@ class UserProfile {
 
   bool get isEmployer => role == 'employer';
   bool get isAdmin => role == 'admin';
+  bool get hasSavedHomeCoords => homeLat != null && homeLng != null;
 
   factory UserProfile.fromMap(Map<String, dynamic> map) {
     final rawSkills = map['skills'];
@@ -79,6 +86,9 @@ class UserProfile {
       phone: (map['phone'] ?? '').toString(),
       whatsapp: (map['whatsapp'] ?? map['phone'] ?? '').toString(),
       city: (map['city'] ?? 'Colombo').toString(),
+      homeTownId: (map['home_town_id'] as num?)?.toInt(),
+      homeLat: (map['home_lat'] as num?)?.toDouble(),
+      homeLng: (map['home_lng'] as num?)?.toDouble(),
       role: (map['role'] ?? 'worker').toString(),
       bio: (map['bio'] ?? '').toString(),
       experienceSummary: (map['experience_summary'] ?? '').toString(),
@@ -110,6 +120,9 @@ class UserProfile {
     String? phone,
     String? whatsapp,
     String? city,
+    int? homeTownId,
+    double? homeLat,
+    double? homeLng,
     String? role,
     String? bio,
     String? experienceSummary,
@@ -132,6 +145,9 @@ class UserProfile {
       phone: phone ?? this.phone,
       whatsapp: whatsapp ?? this.whatsapp,
       city: city ?? this.city,
+      homeTownId: homeTownId ?? this.homeTownId,
+      homeLat: homeLat ?? this.homeLat,
+      homeLng: homeLng ?? this.homeLng,
       role: role ?? this.role,
       bio: bio ?? this.bio,
       experienceSummary: experienceSummary ?? this.experienceSummary,
