@@ -1,11 +1,19 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_map/flutter_map.dart';
+import 'package:latlong2/latlong.dart';
 import '../../config/app_config.dart';
+import '../../models/town_model.dart';
 import '../../models/user_profile.dart';
+import '../../services/location_service.dart';
 import '../../services/supabase_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/earnzi_logo.dart';
 
-/// Employer "Post a Shift" Screen matching Mockup 1 (Left Phone).
+/// Employer "Post a Shift" Screen.
+/// Enforces exact workplace destination coordinates (NO generic town-center posting):
+/// 1. One-tap "Use Current Location" GPS button when posting from the workplace.
+/// 2. Town selector ONLY quick-zooms OpenStreetMap — employer must tap/drag pin
+///    onto the exact workplace destination (+ optional street address / landmark).
 class PostShiftScreen extends StatefulWidget {
   final UserProfile profile;
   final VoidCallback onShiftPosted;
@@ -35,8 +43,11 @@ class _PostShiftScreenState extends State<PostShiftScreen> {
   String _selectedRole = 'Cafe Barista';
   String _selectedCategory = 'Cafe';
   String _workMode = 'physical';
+  String _payRateType = 'daily'; // 'daily' or 'hourly'
 
   DateTime _shiftDate = DateTime.now();
+  TimeOfDay _startTod = const TimeOfDay(hour: 8, minute: 0);
+  TimeOfDay _endTod = const TimeOfDay(hour: 16, minute: 0);
   String _startTime = '08:00 AM';
   String _endTime = '04:00 PM';
   double _durationHours = 8.0;
@@ -44,10 +55,19 @@ class _PostShiftScreenState extends State<PostShiftScreen> {
   final _customTitleCtrl = TextEditingController();
   final _payCtrl = TextEditingController(text: '3200');
   final _slotsCtrl = TextEditingController(text: '3');
-  final _cityCtrl = TextEditingController(text: 'Nugegoda, Colombo');
   final _venueCtrl = TextEditingController();
+  final _landmarkCtrl = TextEditingController();
   final _descCtrl = TextEditingController();
   final _reqCtrl = TextEditingController();
+
+  // Exact workplace coordinates state (town only quick-zooms the map!)
+  List<SriLankaTown> _towns = SriLankaTown.builtInFallbackTowns;
+  SriLankaTown _zoomTown = SriLankaTown.defaultColombo;
+  final _mapCtrl = MapController();
+  LatLng? _exactWorkplacePin;
+  bool _hasExactWorkplacePin = false;
+  bool _pinFromGps = false;
+  bool _fetchingGps = false;
 
   bool _mealsIncluded = true;
   bool _transportAllowance = true;
@@ -56,12 +76,24 @@ class _PostShiftScreenState extends State<PostShiftScreen> {
   bool _submitting = false;
 
   @override
+  void initState() {
+    super.initState();
+    _loadTowns();
+  }
+
+  Future<void> _loadTowns() async {
+    final towns = await EarnziService.instance.fetchSriLankaTowns();
+    if (!mounted) return;
+    setState(() => _towns = towns);
+  }
+
+  @override
   void dispose() {
     _customTitleCtrl.dispose();
     _payCtrl.dispose();
     _slotsCtrl.dispose();
-    _cityCtrl.dispose();
     _venueCtrl.dispose();
+    _landmarkCtrl.dispose();
     _descCtrl.dispose();
     _reqCtrl.dispose();
     super.dispose();
@@ -118,40 +150,233 @@ class _PostShiftScreenState extends State<PostShiftScreen> {
   Future<void> _pickTime(bool isStart) async {
     final picked = await showTimePicker(
       context: context,
-      initialTime: isStart
-          ? const TimeOfDay(hour: 8, minute: 0)
-          : const TimeOfDay(hour: 16, minute: 0),
+      initialTime: isStart ? _startTod : _endTod,
     );
     if (picked != null && mounted) {
       setState(() {
         final formatted = picked.format(context);
         if (isStart) {
+          _startTod = picked;
           _startTime = formatted;
         } else {
+          _endTod = picked;
           _endTime = formatted;
         }
+        final startMins = _startTod.hour * 60 + _startTod.minute;
+        var endMins = _endTod.hour * 60 + _endTod.minute;
+        if (endMins <= startMins) endMins += 24 * 60;
+        _durationHours = ((endMins - startMins) / 60.0).clamp(1.0, 24.0);
       });
     }
   }
 
-  Future<void> _submit() async {
-    final pay = double.tryParse(_payCtrl.text.replaceAll(',', '').trim()) ?? 0;
-    final slots = int.tryParse(_slotsCtrl.text.trim()) ?? 1;
-    if (pay <= 0) {
-      _snack('Please enter a valid pay amount in LKR.', isError: true);
-      return;
-    }
-    if (_venueCtrl.text.trim().isEmpty && _workMode == 'physical') {
-      _snack('Please enter the Venue / Business location.', isError: true);
+  /// One-tap foreground GPS for employers posting directly from their workplace.
+  Future<void> _useCurrentGpsForWorkplace() async {
+    setState(() => _fetchingGps = true);
+    final gps = await LocationService.instance.fetchOneTimeForegroundGps(
+      requestPermission: true,
+    );
+    if (!mounted) return;
+    setState(() => _fetchingGps = false);
+
+    if (!gps.isSuccess) {
+      _snack(
+        gps.errorMessage ??
+            'Could not get GPS location. Quick-zoom a town and tap your exact spot on the map.',
+        isError: true,
+      );
       return;
     }
 
-    final cityParts = _cityCtrl.text.trim().split(',');
-    final city = cityParts.first.trim().isEmpty ? 'Colombo' : cityParts.first.trim();
+    final exact = LatLng(gps.lat!, gps.lng!);
+    // Match nearest Sri Lankan town name for city label only (exact pin stays GPS)
+    SriLankaTown nearestTown = _zoomTown;
+    double bestDist = double.infinity;
+    for (final t in _towns) {
+      final d = LocationService.distanceKm(gps.lat!, gps.lng!, t.lat, t.lng);
+      if (d < bestDist) {
+        bestDist = d;
+        nearestTown = t;
+      }
+    }
+
+    setState(() {
+      _zoomTown = nearestTown;
+      _exactWorkplacePin = exact;
+      _hasExactWorkplacePin = true;
+      _pinFromGps = true;
+    });
+    try {
+      _mapCtrl.move(exact, 16.8);
+    } catch (_) {}
+    _snack('Exact workplace GPS coordinates captured!');
+  }
+
+  /// Town selector ONLY quick-zooms the map; does NOT confirm workplace pin!
+  void _pickTownToQuickZoom() {
+    final searchCtrl = TextEditingController();
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: AppColors.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) {
+          final filtered =
+              _towns.where((t) => t.matchesQuery(searchCtrl.text)).toList();
+          return SizedBox(
+            height: MediaQuery.of(ctx).size.height * 0.72,
+            child: Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(18, 16, 18, 10),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Quick-Zoom Map to Town',
+                        style: TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      const Text(
+                        'Selecting a town only zooms the map — you will still tap your exact workplace entrance.',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          color: AppColors.textSecondary,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      TextField(
+                        controller: searchCtrl,
+                        onChanged: (_) => setModalState(() {}),
+                        decoration: const InputDecoration(
+                          hintText: 'Search town (English or සිංහල)...',
+                          prefixIcon: Icon(Icons.search_rounded),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const Divider(height: 1, color: AppColors.border),
+                Expanded(
+                  child: ListView.separated(
+                    itemCount: filtered.length,
+                    separatorBuilder: (_, __) =>
+                        const Divider(height: 1, color: AppColors.border),
+                    itemBuilder: (_, i) {
+                      final t = filtered[i];
+                      return ListTile(
+                        leading: const Icon(
+                          Icons.location_city_rounded,
+                          color: AppColors.primary,
+                        ),
+                        title: Text(
+                          '${t.nameEn} • ${t.nameSi}',
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                        subtitle: Text('${t.district} District'),
+                        onTap: () {
+                          Navigator.pop(ctx);
+                          setState(() {
+                            _zoomTown = t;
+                            // Clear exact confirmation so generic town center can NEVER be posted
+                            _exactWorkplacePin = null;
+                            _hasExactWorkplacePin = false;
+                            _pinFromGps = false;
+                          });
+                          try {
+                            _mapCtrl.move(LatLng(t.lat, t.lng), 14.5);
+                          } catch (_) {}
+                        },
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    ).whenComplete(() {
+      Future<void>.delayed(
+        const Duration(milliseconds: 350),
+        searchCtrl.dispose,
+      );
+    });
+  }
+
+  /// Opens a full-screen interactive OSM pin picker for fine-grained pin placement.
+  Future<void> _openFullScreenPinPicker() async {
+    final startPoint = _exactWorkplacePin ??
+        LatLng(_zoomTown.lat, _zoomTown.lng);
+    final picked = await Navigator.push<LatLng>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => _WorkplacePinPickerScreen(
+          initialCenter: startPoint,
+          hasInitialPin: _hasExactWorkplacePin,
+          townName: _zoomTown.nameEn,
+        ),
+      ),
+    );
+    if (picked != null && mounted) {
+      setState(() {
+        _exactWorkplacePin = picked;
+        _hasExactWorkplacePin = true;
+        _pinFromGps = false;
+      });
+      try {
+        _mapCtrl.move(picked, 16.5);
+      } catch (_) {}
+    }
+  }
+
+  Future<void> _submit() async {
+    final enteredAmount =
+        double.tryParse(_payCtrl.text.replaceAll(',', '').trim()) ?? 0;
+    final slots = int.tryParse(_slotsCtrl.text.trim()) ?? 0;
+
+    if (enteredAmount <= 0) {
+      _snack('Please enter a valid positive pay amount in LKR.', isError: true);
+      return;
+    }
+    if (slots <= 0) {
+      _snack('Please enter at least 1 available crew slot.', isError: true);
+      return;
+    }
+    if (_workMode == 'physical' && _venueCtrl.text.trim().isEmpty) {
+      _snack('Please enter the Venue / Business name.', isError: true);
+      return;
+    }
+    // Strictly block posting without exact workplace destination coordinates!
+    if (_workMode == 'physical' &&
+        (!_hasExactWorkplacePin || _exactWorkplacePin == null)) {
+      _snack(
+        'Exact workplace pin required! Tap "Use Current Location" or place the pin directly on your workplace on the map.',
+        isError: true,
+      );
+      return;
+    }
+
+    final city = _zoomTown.nameEn;
     final title = _customTitleCtrl.text.trim().isNotEmpty
         ? _customTitleCtrl.text.trim()
         : '$_selectedRole - $city';
-    final hourly = _durationHours > 0 ? (pay / _durationHours) : pay;
+
+    final double totalPay;
+    final double hourlyRate;
+    if (_payRateType == 'hourly') {
+      hourlyRate = enteredAmount;
+      totalPay = enteredAmount * _durationHours;
+    } else {
+      totalPay = enteredAmount;
+      hourlyRate = _durationHours > 0 ? (enteredAmount / _durationHours) : enteredAmount;
+    }
 
     setState(() => _submitting = true);
     try {
@@ -163,15 +388,19 @@ class _PostShiftScreenState extends State<PostShiftScreen> {
             ? 'Remote • Work from Home'
             : _venueCtrl.text.trim(),
         city: city,
-        address: _cityCtrl.text.trim(),
+        address: _landmarkCtrl.text.trim().isNotEmpty
+            ? _landmarkCtrl.text.trim()
+            : city,
+        lat: _workMode == 'physical' ? _exactWorkplacePin!.latitude : null,
+        lng: _workMode == 'physical' ? _exactWorkplacePin!.longitude : null,
         shiftDate: _shiftDate,
         startTime: _startTime,
         endTime: _endTime,
         durationHours: _durationHours,
-        payRateType: 'fixed',
-        payAmount: pay,
-        hourlyRate: hourly,
-        slotsTotal: slots < 1 ? 1 : slots,
+        payRateType: _payRateType,
+        payAmount: totalPay,
+        hourlyRate: hourlyRate,
+        slotsTotal: slots,
         mealsIncluded: _mealsIncluded,
         transportAllowance: _transportAllowance,
         instantPayout: _instantPayout,
@@ -198,7 +427,7 @@ class _PostShiftScreenState extends State<PostShiftScreen> {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(msg),
-        backgroundColor: isError ? AppColors.danger : AppColors.primaryDark,
+        backgroundColor: isError ? AppColors.danger : AppColors.emerald,
         behavior: SnackBarBehavior.floating,
       ),
     );
@@ -206,6 +435,8 @@ class _PostShiftScreenState extends State<PostShiftScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final mapCenter = _exactWorkplacePin ?? LatLng(_zoomTown.lat, _zoomTown.lng);
+
     return Scaffold(
       backgroundColor: AppColors.background,
       body: SafeArea(
@@ -217,9 +448,7 @@ class _PostShiftScreenState extends State<PostShiftScreen> {
               fontSize: 21,
               subtitle: AppConfig.appTagline,
             ),
-            const SizedBox(height: 16),
-
-            // Employer Dashboard Badge + Title (Matching Mockup 1 Left!)
+            const SizedBox(height: 14),
             Align(
               alignment: Alignment.centerLeft,
               child: Container(
@@ -249,18 +478,9 @@ class _PostShiftScreenState extends State<PostShiftScreen> {
                 color: AppColors.textPrimary,
               ),
             ),
-            const SizedBox(height: 4),
-            const Text(
-              'Create Shift Details',
-              style: TextStyle(
-                fontSize: 14.5,
-                fontWeight: FontWeight.w700,
-                color: AppColors.textPrimary,
-              ),
-            ),
             const SizedBox(height: 14),
 
-            // Job Role Selector Card
+            // Job Role Selector
             const _FieldLabel('Job Role'),
             InkWell(
               onTap: _pickRole,
@@ -353,7 +573,36 @@ class _PostShiftScreenState extends State<PostShiftScreen> {
             ),
             const SizedBox(height: 14),
 
-            // Pay Rate & Workers Needed
+            // Pay Type Selector (Daily vs Hourly) + LKR Pay + Crew Slots
+            const _FieldLabel('Pay Type (LKR)'),
+            Row(
+              children: [
+                Expanded(
+                  child: ChoiceChip(
+                    label: const Center(child: Text('Daily Shift Pay')),
+                    selected: _payRateType == 'daily',
+                    selectedColor: AppColors.primarySoft,
+                    onSelected: (_) => setState(() {
+                      _payRateType = 'daily';
+                      if (_payCtrl.text == '500') _payCtrl.text = '3200';
+                    }),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: ChoiceChip(
+                    label: const Center(child: Text('Hourly Rate')),
+                    selected: _payRateType == 'hourly',
+                    selectedColor: AppColors.primarySoft,
+                    onSelected: (_) => setState(() {
+                      _payRateType = 'hourly';
+                      if (_payCtrl.text == '3200') _payCtrl.text = '500';
+                    }),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
             Row(
               children: [
                 Expanded(
@@ -361,13 +610,17 @@ class _PostShiftScreenState extends State<PostShiftScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const _FieldLabel('Total Shift Pay (LKR)'),
+                      _FieldLabel(
+                        _payRateType == 'hourly'
+                            ? 'Hourly Pay (LKR / hr)'
+                            : 'Daily Pay (LKR)',
+                      ),
                       TextField(
                         controller: _payCtrl,
                         keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(
+                        decoration: InputDecoration(
                           prefixText: 'Rs. ',
-                          hintText: '2500',
+                          hintText: _payRateType == 'hourly' ? '500' : '3200',
                         ),
                       ),
                     ],
@@ -378,7 +631,7 @@ class _PostShiftScreenState extends State<PostShiftScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const _FieldLabel('Crew Needed'),
+                      const _FieldLabel('Slots Needed'),
                       TextField(
                         controller: _slotsCtrl,
                         keyboardType: TextInputType.number,
@@ -389,30 +642,204 @@ class _PostShiftScreenState extends State<PostShiftScreen> {
                 ),
               ],
             ),
-            const SizedBox(height: 14),
+            const SizedBox(height: 16),
 
-            // Location
-            const _FieldLabel('Location'),
-            TextField(
-              controller: _cityCtrl,
-              decoration: const InputDecoration(
-                prefixIcon: Icon(Icons.location_on_outlined),
-                hintText: 'Nugegoda, Colombo',
-              ),
-            ),
+            // EXACT WORKPLACE LOCATION PICKER (Required for Physical Shifts)
             if (_workMode == 'physical') ...[
-              const SizedBox(height: 10),
+              const _FieldLabel('Exact Workplace Destination (Required)'),
               TextField(
                 controller: _venueCtrl,
                 decoration: const InputDecoration(
                   prefixIcon: Icon(Icons.storefront_outlined),
-                  hintText: 'Venue / Business Name (e.g. Coffee Bean Nugegoda)',
+                  labelText: 'Venue / Business Name',
+                  hintText: 'e.g. Coffee Bean Nugegoda',
                 ),
               ),
-            ],
-            const SizedBox(height: 14),
+              const SizedBox(height: 10),
 
-            // Toggle Switches Card (Matching Mockup 1 Left!)
+              // Two ways to locate exact destination:
+              // 1) One-tap Use Current Location (GPS)
+              // 2) Town Quick-Zoom -> tap/drag exact pin on OpenStreetMap
+              Row(
+                children: [
+                  Expanded(
+                    child: ElevatedButton.icon(
+                      onPressed:
+                          _fetchingGps ? null : _useCurrentGpsForWorkplace,
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.primary,
+                        padding: const EdgeInsets.symmetric(vertical: 11),
+                      ),
+                      icon: _fetchingGps
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.white,
+                              ),
+                            )
+                          : const Icon(Icons.my_location_rounded, size: 18),
+                      label: const Text(
+                        'Use Current Location',
+                        style: TextStyle(fontSize: 12.5),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: _pickTownToQuickZoom,
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(vertical: 11),
+                        foregroundColor: AppColors.primaryDark,
+                        side: const BorderSide(color: AppColors.primaryBorder),
+                      ),
+                      icon: const Icon(Icons.search_rounded, size: 18),
+                      label: Text(
+                        'Zoom: ${_zoomTown.nameEn}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 12.5),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+
+              // Interactive OpenStreetMap Pin Container
+              Container(
+                decoration: BoxDecoration(
+                  color: AppColors.surface,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color: _hasExactWorkplacePin
+                        ? AppColors.emerald
+                        : AppColors.amber,
+                    width: 1.5,
+                  ),
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    // Pin status banner
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 8),
+                      color: _hasExactWorkplacePin
+                          ? AppColors.emeraldSoft
+                          : AppColors.amberSoft,
+                      child: Row(
+                        children: [
+                          Icon(
+                            _hasExactWorkplacePin
+                                ? Icons.check_circle_rounded
+                                : Icons.pin_drop_outlined,
+                            size: 17,
+                            color: _hasExactWorkplacePin
+                                ? const Color(0xFF047857)
+                                : AppColors.urgentText,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              _hasExactWorkplacePin && _exactWorkplacePin != null
+                                  ? '${_pinFromGps ? 'GPS workplace pin set' : 'Exact workplace pin set'} (${_exactWorkplacePin!.latitude.toStringAsFixed(5)}, ${_exactWorkplacePin!.longitude.toStringAsFixed(5)})'
+                                  : 'Tap the map (or Full-Screen Pin) to place the pin on your exact workplace — town center alone is not allowed.',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: _hasExactWorkplacePin
+                                    ? const Color(0xFF047857)
+                                    : AppColors.urgentText,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    SizedBox(
+                      height: 205,
+                      child: Stack(
+                        children: [
+                          FlutterMap(
+                            mapController: _mapCtrl,
+                            options: MapOptions(
+                              initialCenter: mapCenter,
+                              initialZoom: _hasExactWorkplacePin ? 16.2 : 14.2,
+                              onTap: (_, latLng) {
+                                setState(() {
+                                  _exactWorkplacePin = latLng;
+                                  _hasExactWorkplacePin = true;
+                                  _pinFromGps = false;
+                                });
+                              },
+                            ),
+                            children: [
+                              TileLayer(
+                                urlTemplate:
+                                    'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                                userAgentPackageName: 'com.earnzi.earnzi',
+                              ),
+                              if (_exactWorkplacePin != null)
+                                MarkerLayer(
+                                  markers: [
+                                    Marker(
+                                      point: _exactWorkplacePin!,
+                                      width: 44,
+                                      height: 44,
+                                      alignment: Alignment.topCenter,
+                                      child: const Icon(
+                                        Icons.location_pin,
+                                        size: 42,
+                                        color: AppColors.primary,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                            ],
+                          ),
+                          Positioned(
+                            right: 10,
+                            bottom: 10,
+                            child: ElevatedButton.icon(
+                              onPressed: _openFullScreenPinPicker,
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: AppColors.surface,
+                                foregroundColor: AppColors.primaryDark,
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 10, vertical: 7),
+                                elevation: 2,
+                              ),
+                              icon: const Icon(Icons.open_in_full_rounded,
+                                  size: 15),
+                              label: const Text(
+                                'Expand & Drag Pin',
+                                style: TextStyle(fontSize: 12),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: _landmarkCtrl,
+                decoration: const InputDecoration(
+                  prefixIcon: Icon(Icons.signpost_outlined),
+                  labelText: 'Street Address / Landmark (Optional)',
+                  hintText: 'e.g. No. 45, High Level Rd, near Bo Tree',
+                ),
+              ),
+              const SizedBox(height: 14),
+            ],
+
+            // Perks & Allowances
             _ToggleTile(
               icon: Icons.restaurant_rounded,
               label: 'Meals Included',
@@ -461,7 +888,6 @@ class _PostShiftScreenState extends State<PostShiftScreen> {
             ),
             const SizedBox(height: 22),
 
-            // Primary CTA matching Mockup 1 Left ("Post Shift Now >")
             SizedBox(
               height: 54,
               child: ElevatedButton(
@@ -489,6 +915,130 @@ class _PostShiftScreenState extends State<PostShiftScreen> {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// Full-screen interactive OpenStreetMap pin-drag screen so employers can
+/// move the map under a centered crosshair pin or tap any exact building.
+class _WorkplacePinPickerScreen extends StatefulWidget {
+  final LatLng initialCenter;
+  final bool hasInitialPin;
+  final String townName;
+
+  const _WorkplacePinPickerScreen({
+    required this.initialCenter,
+    required this.hasInitialPin,
+    required this.townName,
+  });
+
+  @override
+  State<_WorkplacePinPickerScreen> createState() =>
+      _WorkplacePinPickerScreenState();
+}
+
+class _WorkplacePinPickerScreenState extends State<_WorkplacePinPickerScreen> {
+  final _mapCtrl = MapController();
+  late LatLng _center;
+  late bool _movedOrTapped;
+
+  @override
+  void initState() {
+    super.initState();
+    _center = widget.initialCenter;
+    _movedOrTapped = widget.hasInitialPin;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: Text('Pin Exact Workplace (${widget.townName})')),
+      body: Stack(
+        children: [
+          FlutterMap(
+            mapController: _mapCtrl,
+            options: MapOptions(
+              initialCenter: _center,
+              initialZoom: widget.hasInitialPin ? 16.5 : 15.0,
+              onPositionChanged: (camera, hasGesture) {
+                if (hasGesture) {
+                  setState(() {
+                    _center = camera.center;
+                    _movedOrTapped = true;
+                  });
+                }
+              },
+              onTap: (_, latLng) {
+                setState(() {
+                  _center = latLng;
+                  _movedOrTapped = true;
+                });
+                _mapCtrl.move(latLng, _mapCtrl.camera.zoom);
+              },
+            ),
+            children: [
+              TileLayer(
+                urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                userAgentPackageName: 'com.earnzi.earnzi',
+              ),
+            ],
+          ),
+          // Fixed center crosshair pin (drag map smoothly beneath it)
+          const IgnorePointer(
+            child: Center(
+              child: Padding(
+                padding: EdgeInsets.only(bottom: 36),
+                child: Icon(
+                  Icons.location_pin,
+                  size: 48,
+                  color: AppColors.primary,
+                ),
+              ),
+            ),
+          ),
+          Positioned(
+            top: 12,
+            left: 16,
+            right: 16,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              decoration: BoxDecoration(
+                color: AppColors.surface.withAlpha(242),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: AppColors.border),
+              ),
+              child: Text(
+                'Drag the map or tap directly on your exact shop/venue entrance.\nCoordinates: ${_center.latitude.toStringAsFixed(5)}, ${_center.longitude.toStringAsFixed(5)}',
+                style: const TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ),
+          Positioned(
+            bottom: 24,
+            left: 16,
+            right: 16,
+            child: SafeArea(
+              child: SizedBox(
+                height: 52,
+                child: ElevatedButton.icon(
+                  onPressed: _movedOrTapped
+                      ? () => Navigator.pop(context, _center)
+                      : null,
+                  icon: const Icon(Icons.check_circle_rounded),
+                  label: Text(
+                    _movedOrTapped
+                        ? 'Confirm Exact Workplace Pin'
+                        : 'Move Map or Tap Exact Workplace First',
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
