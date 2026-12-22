@@ -20,8 +20,8 @@ dependencies:
   path_provider: ^2.1.5
   open_filex: ^4.7.0
   geolocator: ^13.0.2
-  flutter_map: ^8.0.0
-  flutter_map_marker_cluster: ^8.0.0
+  flutter_map: 8.2.2
+  flutter_map_marker_cluster: 8.2.2
   latlong2: ^0.9.1
 
 dev_dependencies:
