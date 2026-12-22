@@ -1,11 +1,15 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_map/flutter_map.dart';
+import 'package:latlong2/latlong.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../models/shift_model.dart';
 import '../../services/supabase_service.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/shift_card.dart';
 import '../../widgets/verified_badge.dart';
 
-/// Shift Details Screen matching Mockup 2 (Center Phone).
+/// Shift Details Screen with exact OpenStreetMap destination preview,
+/// free "Open in Maps / Get Directions" action, and atomic slot booking.
 class ShiftDetailScreen extends StatefulWidget {
   final ShiftModel shift;
   final bool alreadyApplied;
@@ -21,6 +25,7 @@ class ShiftDetailScreen extends StatefulWidget {
 }
 
 class _ShiftDetailScreenState extends State<ShiftDetailScreen> {
+  late ShiftModel _shift;
   late bool _applied;
   bool _saved = false;
   bool _submitting = false;
@@ -28,23 +33,29 @@ class _ShiftDetailScreenState extends State<ShiftDetailScreen> {
   @override
   void initState() {
     super.initState();
+    _shift = widget.shift;
     _applied = widget.alreadyApplied;
-    _saved = EarnziService.instance.isShiftSaved(widget.shift.id);
+    _saved = EarnziService.instance.isShiftSaved(_shift.id);
   }
 
   Future<void> _apply() async {
     setState(() => _submitting = true);
     try {
-      await EarnziService.instance.applyToShift(widget.shift.id);
+      final res = await EarnziService.instance.bookShiftSlot(_shift.id);
       if (!mounted) return;
+      final nextFilled = (res['slots_filled'] as num?)?.toInt() ??
+          (_shift.slotsFilled + 1);
+      final nextStatus = res['status']?.toString() ??
+          (nextFilled >= _shift.slotsTotal ? 'filled' : _shift.status);
       setState(() {
+        _shift = _shift.copyWith(slotsFilled: nextFilled, status: nextStatus);
         _applied = true;
         _submitting = false;
       });
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Application sent! You will be notified once accepted.'),
-          backgroundColor: AppColors.primaryDark,
+          content: Text('Slot reserved! You will be notified once confirmed.'),
+          backgroundColor: AppColors.emerald,
           behavior: SnackBarBehavior.floating,
         ),
       );
@@ -56,26 +67,43 @@ class _ShiftDetailScreenState extends State<ShiftDetailScreen> {
         SnackBar(
           content: Text(e.toString().replaceFirst('Exception: ', '')),
           backgroundColor: AppColors.danger,
+          behavior: SnackBarBehavior.floating,
         ),
       );
     }
   }
 
-  Future<void> _openMaps() async {
-    final query = Uri.encodeComponent(
-        '${widget.shift.venueName}, ${widget.shift.address}, ${widget.shift.city}, Sri Lanka');
-    final url = widget.shift.mapUrl?.isNotEmpty == true
-        ? widget.shift.mapUrl!
-        : 'https://www.google.com/maps/search/?api=1&query=$query';
-    final uri = Uri.parse(url);
+  /// Launches the device's native maps app directly to exact `lat, lng` coordinates
+  /// with zero paid API keys required.
+  Future<void> _openInMapsGetDirections() async {
+    final Uri uri;
+    if (_shift.hasCoordinates) {
+      uri = Uri.parse(
+        'https://www.google.com/maps/dir/?api=1&destination=${_shift.lat},${_shift.lng}',
+      );
+    } else if (_shift.mapUrl?.isNotEmpty == true) {
+      uri = Uri.parse(_shift.mapUrl!);
+    } else {
+      final query = Uri.encodeComponent(
+        '${_shift.venueName}, ${_shift.address}, ${_shift.city}, Sri Lanka',
+      );
+      uri = Uri.parse('https://www.google.com/maps/search/?api=1&query=$query');
+    }
+
     if (await canLaunchUrl(uri)) {
       await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } else if (_shift.hasCoordinates) {
+      // Fallback to OpenStreetMap directions URL
+      final osm = Uri.parse(
+        'https://www.openstreetmap.org/?mlat=${_shift.lat}&mlon=${_shift.lng}#map=16/${_shift.lat}/${_shift.lng}',
+      );
+      await launchUrl(osm, mode: LaunchMode.externalApplication);
     }
   }
 
   void _reportShiftDialog() {
     final reasonCtrl = TextEditingController();
-    showDialog(
+    showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Report Suspicious Shift'),
@@ -108,11 +136,13 @@ class _ShiftDetailScreenState extends State<ShiftDetailScreen> {
               if (reasonCtrl.text.trim().isEmpty) return;
               Navigator.pop(ctx);
               await EarnziService.instance
-                  .reportShift(widget.shift.id, reasonCtrl.text);
+                  .reportShift(_shift.id, reasonCtrl.text);
               if (mounted) {
                 ScaffoldMessenger.of(context).showSnackBar(
                   const SnackBar(
-                    content: Text('Report submitted. Thank you for keeping EarnZI safe!'),
+                    content: Text(
+                      'Report submitted. Thank you for keeping EarnZI safe!',
+                    ),
                   ),
                 );
               }
@@ -121,12 +151,17 @@ class _ShiftDetailScreenState extends State<ShiftDetailScreen> {
           ),
         ],
       ),
-    );
+    ).whenComplete(() {
+      Future<void>.delayed(
+        const Duration(milliseconds: 350),
+        reasonCtrl.dispose,
+      );
+    });
   }
 
   @override
   Widget build(BuildContext context) {
-    final s = widget.shift;
+    final s = _shift;
 
     return Scaffold(
       backgroundColor: AppColors.surface,
@@ -137,13 +172,14 @@ class _ShiftDetailScreenState extends State<ShiftDetailScreen> {
           IconButton(
             tooltip: 'Report Scam',
             onPressed: _reportShiftDialog,
-            icon: const Icon(Icons.flag_outlined, color: AppColors.textSecondary),
+            icon:
+                const Icon(Icons.flag_outlined, color: AppColors.textSecondary),
           ),
           IconButton(
             tooltip: 'Save Shift',
             onPressed: () async {
               await EarnziService.instance.toggleSaveShift(s.id);
-              setState(() => _saved = !_saved);
+              if (mounted) setState(() => _saved = !_saved);
             },
             icon: Icon(
               _saved ? Icons.bookmark_rounded : Icons.bookmark_border_rounded,
@@ -174,28 +210,55 @@ class _ShiftDetailScreenState extends State<ShiftDetailScreen> {
               ),
             ),
             const SizedBox(height: 8),
-            if (s.employerVerified)
-              VerifiedPartnerLabel(label: 'Verified Partner • ${s.employerName}'),
-
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                if (s.employerVerified)
+                  VerifiedPartnerLabel(
+                    label: 'Verified Partner • ${s.employerName}',
+                  ),
+                if (s.distanceKm != null)
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: ShiftCard.distanceStyle(s.distanceKm!).bg,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      '${ShiftCard.formatDistance(s.distanceKm!)} away',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: ShiftCard.distanceStyle(s.distanceKm!).fg,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
             const SizedBox(height: 18),
 
-            // Big Pay Section
+            // Big LKR Pay & Live Slots
             Text(
               Formatters.lkr(s.payAmount),
               style: const TextStyle(
                 fontSize: 28,
                 fontWeight: FontWeight.w900,
-                color: AppColors.textPrimary,
+                color: AppColors.primaryDark,
                 letterSpacing: -0.5,
               ),
             ),
             const SizedBox(height: 2),
             Text(
-              '${s.durationHours.toStringAsFixed(s.durationHours % 1 == 0 ? 0 : 1)} Hours (${Formatters.lkr(s.hourlyRate)}/hr) • ${s.slotsFilled}/${s.slotsTotal} Filled',
-              style: const TextStyle(
+              '${s.durationHours.toStringAsFixed(s.durationHours % 1 == 0 ? 0 : 1)} Hours (${Formatters.lkr(s.hourlyRate)}/hr) • ${s.isFull ? 'FULL' : '${s.slotsRemaining} of ${s.slotsTotal} slots remaining'}',
+              style: TextStyle(
                 fontSize: 13.5,
-                color: AppColors.textSecondary,
-                fontWeight: FontWeight.w500,
+                color: s.isFull || s.isLowSlots
+                    ? AppColors.danger
+                    : AppColors.textSecondary,
+                fontWeight: FontWeight.w600,
               ),
             ),
             const SizedBox(height: 12),
@@ -223,7 +286,7 @@ class _ShiftDetailScreenState extends State<ShiftDetailScreen> {
 
             const SizedBox(height: 16),
 
-            // Perks List (Matching Mockup 2 Center)
+            // Perks & Allowances (only when available)
             if (s.mealsIncluded)
               const _PerkRow(
                   icon: Icons.restaurant_rounded, label: 'Meals Provided'),
@@ -240,55 +303,99 @@ class _ShiftDetailScreenState extends State<ShiftDetailScreen> {
 
             const SizedBox(height: 16),
 
-            // Location Map Preview Card
-            if (s.workMode == 'physical')
-              InkWell(
-                onTap: _openMaps,
-                borderRadius: BorderRadius.circular(14),
-                child: Container(
-                  height: 118,
-                  width: double.infinity,
-                  decoration: BoxDecoration(
-                    gradient: const LinearGradient(
-                      colors: [Color(0xFFEAF2FF), Color(0xFFDCEBFF)],
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                    ),
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: AppColors.border),
-                  ),
-                  child: Stack(
-                    alignment: Alignment.center,
-                    children: [
-                      Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.all(10),
-                            decoration: const BoxDecoration(
-                              color: AppColors.primary,
-                              shape: BoxShape.circle,
+            // Exact Destination OSM Map Preview + Free "Open in Maps / Get Directions"
+            if (s.workMode == 'physical') ...[
+              const Text(
+                'Exact Workplace Location',
+                style: TextStyle(
+                  fontSize: 15.5,
+                  fontWeight: FontWeight.w800,
+                  color: AppColors.textPrimary,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Container(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: AppColors.border),
+                  color: AppColors.background,
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (s.hasCoordinates)
+                      SizedBox(
+                        height: 165,
+                        child: FlutterMap(
+                          options: MapOptions(
+                            initialCenter: LatLng(s.lat!, s.lng!),
+                            initialZoom: 15.8,
+                            interactionOptions: const InteractionOptions(
+                              flags: InteractiveFlag.none,
                             ),
-                            child: const Icon(Icons.location_on_rounded,
-                                color: Colors.white, size: 24),
+                            onTap: (_, __) => _openInMapsGetDirections(),
                           ),
-                          const SizedBox(height: 6),
-                          Text(
-                            'Open ${s.city} Location in Google Maps',
-                            style: const TextStyle(
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w700,
-                              color: AppColors.textPrimary,
+                          children: [
+                            TileLayer(
+                              urlTemplate:
+                                  'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                              userAgentPackageName: 'com.earnzi.earnzi',
                             ),
+                            MarkerLayer(
+                              markers: [
+                                Marker(
+                                  point: LatLng(s.lat!, s.lng!),
+                                  width: 44,
+                                  height: 44,
+                                  alignment: Alignment.topCenter,
+                                  child: const Icon(
+                                    Icons.location_pin,
+                                    size: 42,
+                                    color: AppColors.primary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (s.hasCoordinates)
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 8),
+                              child: Text(
+                                '${s.venueName} (${s.lat!.toStringAsFixed(5)}, ${s.lng!.toStringAsFixed(5)})',
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  color: AppColors.textSecondary,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          OutlinedButton.icon(
+                            onPressed: _openInMapsGetDirections,
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: AppColors.primaryDark,
+                              side: const BorderSide(
+                                  color: AppColors.primaryBorder),
+                              backgroundColor: AppColors.primarySoft,
+                            ),
+                            icon: const Icon(Icons.directions_rounded, size: 19),
+                            label: const Text('Open in Maps / Get Directions'),
                           ),
                         ],
                       ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
               ),
-
-            const SizedBox(height: 22),
+              const SizedBox(height: 22),
+            ],
 
             const Text(
               'Job Description',
@@ -309,7 +416,6 @@ class _ShiftDetailScreenState extends State<ShiftDetailScreen> {
                 color: AppColors.textSecondary,
               ),
             ),
-
             const SizedBox(height: 18),
 
             const Text(
@@ -344,7 +450,13 @@ class _ShiftDetailScreenState extends State<ShiftDetailScreen> {
           child: SizedBox(
             height: 52,
             child: ElevatedButton(
-              onPressed: (_applied || _submitting) ? null : _apply,
+              onPressed: (_applied || s.isFull || _submitting) ? null : _apply,
+              style: s.isFull && !_applied
+                  ? ElevatedButton.styleFrom(
+                      disabledBackgroundColor: AppColors.dangerSoft,
+                      disabledForegroundColor: AppColors.danger,
+                    )
+                  : null,
               child: _submitting
                   ? const SizedBox(
                       width: 22,
@@ -353,7 +465,9 @@ class _ShiftDetailScreenState extends State<ShiftDetailScreen> {
                           color: Colors.white, strokeWidth: 2.5),
                     )
                   : Text(
-                      _applied ? 'Already Applied ✓' : 'One-Tap Apply',
+                      _applied
+                          ? 'Slot Reserved ✓'
+                          : (s.isFull ? 'Shift FULL' : 'One-Tap Apply'),
                       style: const TextStyle(
                         fontSize: 16,
                         fontWeight: FontWeight.w700,

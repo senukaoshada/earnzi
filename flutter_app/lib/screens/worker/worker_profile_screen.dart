@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import '../../models/application_model.dart';
+import '../../models/town_model.dart';
 import '../../models/user_profile.dart';
 import '../../services/r2_storage_service.dart';
 import '../../services/supabase_service.dart';
@@ -86,6 +87,100 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
     }
   }
 
+  Future<void> _changeHomeTown() async {
+    final List<SriLankaTown> towns =
+        await EarnziService.instance.fetchSriLankaTowns();
+    if (!mounted) return;
+    final searchCtrl = TextEditingController();
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: AppColors.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) {
+          final filtered =
+              towns.where((t) => t.matchesQuery(searchCtrl.text)).toList();
+          return SizedBox(
+            height: MediaQuery.of(ctx).size.height * 0.72,
+            child: Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(18, 16, 18, 10),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Set Saved Home Town',
+                        style: TextStyle(
+                            fontSize: 17, fontWeight: FontWeight.w800),
+                      ),
+                      const SizedBox(height: 4),
+                      const Text(
+                        'Used automatically as your fallback location whenever GPS is off.',
+                        style: TextStyle(
+                            fontSize: 12.5, color: AppColors.textSecondary),
+                      ),
+                      const SizedBox(height: 10),
+                      TextField(
+                        controller: searchCtrl,
+                        onChanged: (_) => setModalState(() {}),
+                        decoration: const InputDecoration(
+                          hintText: 'Search town (English or සිංහල)...',
+                          prefixIcon: Icon(Icons.search_rounded),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const Divider(height: 1, color: AppColors.border),
+                Expanded(
+                  child: ListView.separated(
+                    itemCount: filtered.length,
+                    separatorBuilder: (_, __) =>
+                        const Divider(height: 1, color: AppColors.border),
+                    itemBuilder: (_, i) {
+                      final t = filtered[i];
+                      return ListTile(
+                        leading: const Icon(Icons.home_outlined,
+                            color: AppColors.primary),
+                        title: Text(
+                          '${t.nameEn} • ${t.nameSi}',
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                        subtitle: Text('${t.district} District'),
+                        onTap: () async {
+                          Navigator.pop(ctx);
+                          await EarnziService.instance.saveHomeTown(t);
+                          widget.onProfileChanged();
+                          if (mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text('Home Town saved as ${t.nameEn}!'),
+                                backgroundColor: AppColors.emerald,
+                                behavior: SnackBarBehavior.floating,
+                              ),
+                            );
+                          }
+                        },
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+    Future<void>.delayed(
+      const Duration(milliseconds: 350),
+      searchCtrl.dispose,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = widget.profile;
@@ -107,6 +202,8 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
                   ),
                 );
                 widget.onProfileChanged();
+              } else if (value == 'home_town') {
+                await _changeHomeTown();
               } else if (value == 'switch_role' &&
                   widget.onSwitchDemoRole != null) {
                 widget.onSwitchDemoRole!();
@@ -119,6 +216,10 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
               const PopupMenuItem(
                 value: 'verify',
                 child: Text('NIC & Student Verification'),
+              ),
+              const PopupMenuItem(
+                value: 'home_town',
+                child: Text('Change Saved Home Town'),
               ),
               if (widget.onSwitchDemoRole != null)
                 const PopupMenuItem(

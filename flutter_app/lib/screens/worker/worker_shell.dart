@@ -35,6 +35,7 @@ class _WorkerShellState extends State<WorkerShell> {
       ExploreScreen(
         profile: widget.profile,
         onOpenProfile: () => setState(() => _index = 3),
+        onProfileChanged: widget.onProfileChanged,
       ),
       MyShiftsScreen(profile: widget.profile),
       EarningsScreen(profile: widget.profile),

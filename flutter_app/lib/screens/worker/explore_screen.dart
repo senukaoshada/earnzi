@@ -1,21 +1,32 @@
 import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../models/shift_model.dart';
+import '../../models/town_model.dart';
 import '../../models/user_profile.dart';
+import '../../services/location_service.dart';
 import '../../services/supabase_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/earnzi_logo.dart';
+import '../../widgets/location_picker_sheet.dart';
 import '../../widgets/shift_card.dart';
+import '../../widgets/shift_map_view.dart';
 import 'shift_detail_screen.dart';
 
-/// Worker Explore Home Screen matching Mockup 2 (Left Phone).
+/// Worker Smart Shift Discovery & Location Filter Screen.
+/// - Defaults to fast, low-data List View with a toggle to OpenStreetMap Map View.
+/// - 3-tier location priority: Manual Session -> One-Time Foreground GPS -> Saved Home Town.
+/// - Hybrid nearest-first PostGIS feed with 20-item infinite scroll & 15 km distance divider.
+/// - Live Supabase Realtime slot & FULL status updates.
 class ExploreScreen extends StatefulWidget {
   final UserProfile profile;
   final VoidCallback onOpenProfile;
+  final VoidCallback? onProfileChanged;
 
   const ExploreScreen({
     super.key,
     required this.profile,
     required this.onOpenProfile,
+    this.onProfileChanged,
   });
 
   @override
@@ -23,6 +34,7 @@ class ExploreScreen extends StatefulWidget {
 }
 
 class _ExploreScreenState extends State<ExploreScreen> {
+  static const _pageSize = 20;
   static const _categories = [
     'All',
     'Events',
@@ -33,83 +45,309 @@ class _ExploreScreenState extends State<ExploreScreen> {
     'Tutoring',
     'Online',
   ];
+  static const _radiusOptions = <double?>[null, 3, 5, 10, 20];
 
-  static const _cities = [
-    'All Sri Lanka',
-    'Colombo',
-    'Nugegoda',
-    'Maharagama',
-    'Kandy',
-    'Galle',
-    'Gampaha',
-    'Negombo',
-    'Kurunegala',
-  ];
+  // View mode (List View default for fast loading & low data)
+  bool _showMap = false;
 
-  String _selectedCity = 'Colombo';
-  String _selectedCategory = 'All';
+  // Location state (3-tier priority)
+  List<SriLankaTown> _towns = SriLankaTown.builtInFallbackTowns;
+  ActiveLocation? _manualOverride; // Temporary session-only manual selection
+  ActiveLocation _activeLocation = const ActiveLocation(
+    lat: 6.9271,
+    lng: 79.8612,
+    label: 'Colombo',
+    source: LocationSource.defaultFallback,
+  );
+  bool _dismissedHomeBanner = false;
+
+  // Filters
+  double? _radiusKm; // null = All (no cutoff, hybrid nearest-first)
+  bool _mealsOnly = false;
+  bool _transportOnly = false;
   bool _urgentOnly = false;
-  String? _workMode; // null = both, 'physical', 'online'
+  String _selectedCategory = 'All';
+  String? _workMode;
+  double? _minPay;
   final _searchCtrl = TextEditingController();
 
+  // Feed & Pagination state
+  final _scrollCtrl = ScrollController();
   List<ShiftModel> _shifts = [];
   Set<String> _appliedShiftIds = {};
   bool _loading = true;
+  bool _loadingMore = false;
+  bool _hasMore = true;
+
+  // Realtime channel
+  RealtimeChannel? _shiftsChannel;
 
   @override
   void initState() {
     super.initState();
-    _selectedCity = _cities.contains(widget.profile.city)
-        ? widget.profile.city
-        : 'All Sri Lanka';
-    _loadData();
+    _scrollCtrl.addListener(_onScroll);
+    _initLocationAndFeed();
+    _subscribeRealtime();
   }
 
   @override
   void dispose() {
+    _scrollCtrl.dispose();
     _searchCtrl.dispose();
+    EarnziService.instance.unsubscribeChannel(_shiftsChannel);
     super.dispose();
   }
 
-  Future<void> _loadData() async {
-    setState(() => _loading = true);
-    try {
-      final results = await Future.wait([
-        EarnziService.instance.fetchExploreShifts(
-          category: _selectedCategory,
-          search: _searchCtrl.text,
-          city: _selectedCity,
-          urgentOnly: _urgentOnly,
-          workMode: _workMode,
-        ),
-        EarnziService.instance.fetchMyApplications(),
-      ]);
+  void _subscribeRealtime() {
+    _shiftsChannel = EarnziService.instance.subscribeToShiftsRealtime((row) {
       if (!mounted) return;
-      final shifts = results[0] as List<ShiftModel>;
-      final apps = results[1] as List;
+      final shiftId = row['id']?.toString();
+      if (shiftId == null) return;
+      final idx = _shifts.indexWhere((s) => s.id == shiftId);
+      if (idx == -1) return;
+
+      final newFilled = (row['slots_filled'] as num?)?.toInt();
+      final newTotal = (row['slots_total'] as num?)?.toInt();
+      final newStatus = row['status']?.toString();
+
       setState(() {
-        _shifts = shifts;
-        _appliedShiftIds = apps.map((a) => a.shiftId.toString()).toSet();
-        _loading = false;
+        _shifts[idx] = _shifts[idx].copyWith(
+          slotsFilled: newFilled ?? _shifts[idx].slotsFilled,
+          slotsTotal: newTotal ?? _shifts[idx].slotsTotal,
+          status: newStatus ?? _shifts[idx].status,
+        );
       });
+    });
+  }
+
+  Future<void> _initLocationAndFeed({bool requestPermission = true}) async {
+    setState(() => _loading = true);
+    final towns = await EarnziService.instance.fetchSriLankaTowns();
+    final resolved = await LocationService.instance.resolveFeedLocation(
+      profile: widget.profile,
+      manualOverride: _manualOverride,
+      towns: towns,
+      tryGps: _manualOverride == null,
+      requestPermission: requestPermission,
+    );
+    if (!mounted) return;
+    setState(() {
+      _towns = towns;
+      _activeLocation = resolved;
+    });
+    await _loadFeed(reset: true);
+  }
+
+  Future<void> _refreshFeed() async {
+    // Re-fetch one-time foreground GPS on pull-to-refresh if no manual override
+    if (_manualOverride == null) {
+      final resolved = await LocationService.instance.resolveFeedLocation(
+        profile: widget.profile,
+        manualOverride: null,
+        towns: _towns,
+        tryGps: true,
+        requestPermission: false,
+      );
+      if (mounted) {
+        setState(() => _activeLocation = resolved);
+      }
+    }
+    await _loadFeed(reset: true);
+  }
+
+  Future<void> _loadFeed({required bool reset}) async {
+    if (reset) {
+      setState(() {
+        _loading = true;
+        _hasMore = true;
+      });
+    } else {
+      if (_loadingMore || !_hasMore) return;
+      setState(() => _loadingMore = true);
+    }
+
+    final offset = reset ? 0 : _shifts.length;
+
+    try {
+      final shiftsFuture = EarnziService.instance.discoverShifts(
+        lat: _activeLocation.lat,
+        lng: _activeLocation.lng,
+        radiusKm: _radiusKm,
+        category: _selectedCategory,
+        search: _searchCtrl.text,
+        minPay: _minPay,
+        mealsOnly: _mealsOnly,
+        transportOnly: _transportOnly,
+        urgentOnly: _urgentOnly,
+        workMode: _workMode,
+        limit: _pageSize,
+        offset: offset,
+      );
+
+      if (reset) {
+        final results = await Future.wait([
+          shiftsFuture,
+          EarnziService.instance.fetchMyApplications(),
+        ]);
+        if (!mounted) return;
+        final batch = results[0] as List<ShiftModel>;
+        final apps = results[1] as List;
+        setState(() {
+          _shifts = batch;
+          _appliedShiftIds = apps.map((a) => a.shiftId.toString()).toSet();
+          _hasMore = batch.length >= _pageSize;
+          _loading = false;
+        });
+      } else {
+        final batch = await shiftsFuture;
+        if (!mounted) return;
+        setState(() {
+          final existingIds = _shifts.map((s) => s.id).toSet();
+          _shifts.addAll(batch.where((s) => !existingIds.contains(s.id)));
+          _hasMore = batch.length >= _pageSize;
+          _loadingMore = false;
+        });
+      }
     } catch (e) {
       if (!mounted) return;
-      setState(() => _loading = false);
+      setState(() {
+        _loading = false;
+        _loadingMore = false;
+      });
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Failed to load shifts: $e')),
+        SnackBar(
+          content: Text('Could not load shifts: $e'),
+          backgroundColor: AppColors.danger,
+          behavior: SnackBarBehavior.floating,
+        ),
       );
+    }
+  }
+
+  void _onScroll() {
+    if (!_hasMore || _loading || _loadingMore) return;
+    if (_scrollCtrl.position.pixels >=
+        _scrollCtrl.position.maxScrollExtent - 280) {
+      _loadFeed(reset: false);
+    }
+  }
+
+  Future<void> _useCurrentLocation() async {
+    setState(() {
+      _manualOverride = null;
+      _loading = true;
+    });
+    final gps = await LocationService.instance.fetchOneTimeForegroundGps(
+      requestPermission: true,
+    );
+    if (!mounted) return;
+    if (gps.isSuccess) {
+      setState(() {
+        _activeLocation = ActiveLocation(
+          lat: gps.lat!,
+          lng: gps.lng!,
+          label: 'Current Location (GPS)',
+          source: LocationSource.gps,
+        );
+      });
+    } else {
+      final fallback = LocationService.instance.resolveSavedHomeTown(
+        profile: widget.profile,
+        towns: _towns,
+      );
+      setState(() => _activeLocation = fallback);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            gps.errorMessage ?? 'GPS unavailable. Using ${fallback.label}.',
+          ),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
+    await _loadFeed(reset: true);
+  }
+
+  Future<void> _openLocationPicker() async {
+    final result = await showModalBottomSheet<LocationPickerResult>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => LocationPickerSheet(
+        towns: _towns,
+        activeLocation: _activeLocation,
+        savedHomeCity: widget.profile.city,
+      ),
+    );
+    if (result == null || !mounted) return;
+
+    if (result.useCurrentGps) {
+      await _useCurrentLocation();
+      return;
+    }
+
+    if (result.savedHomeTown != null) {
+      try {
+        await EarnziService.instance.saveHomeTown(result.savedHomeTown!);
+        widget.onProfileChanged?.call();
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                'Home Town saved as ${result.savedHomeTown!.nameEn}!',
+              ),
+              backgroundColor: AppColors.emerald,
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
+        }
+      } catch (_) {}
+      setState(() {
+        _manualOverride = null;
+        _dismissedHomeBanner = true;
+        _activeLocation = ActiveLocation(
+          lat: result.savedHomeTown!.lat,
+          lng: result.savedHomeTown!.lng,
+          label: result.savedHomeTown!.nameEn,
+          source: LocationSource.homeTown,
+        );
+      });
+      await _loadFeed(reset: true);
+      return;
+    }
+
+    if (result.manualLocation != null) {
+      // Temporary session-only override (never modifies saved Home Town)
+      setState(() {
+        _manualOverride = result.manualLocation;
+        _activeLocation = result.manualLocation!;
+      });
+      await _loadFeed(reset: true);
     }
   }
 
   Future<void> _quickApply(ShiftModel shift) async {
     try {
-      await EarnziService.instance.applyToShift(shift.id);
+      final res = await EarnziService.instance.bookShiftSlot(shift.id);
       if (!mounted) return;
-      setState(() => _appliedShiftIds.add(shift.id));
+      final idx = _shifts.indexWhere((s) => s.id == shift.id);
+      setState(() {
+        _appliedShiftIds.add(shift.id);
+        if (idx != -1) {
+          final filled = (res['slots_filled'] as num?)?.toInt() ??
+              (_shifts[idx].slotsFilled + 1);
+          final status = res['status']?.toString() ??
+              (filled >= _shifts[idx].slotsTotal ? 'filled' : 'open');
+          _shifts[idx] = _shifts[idx].copyWith(
+            slotsFilled: filled,
+            status: status,
+          );
+        }
+      });
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Applied to "${shift.title}"! Check My Shifts.'),
-          backgroundColor: AppColors.primaryDark,
+          content: Text('Slot reserved for "${shift.title}"! Check My Shifts.'),
+          backgroundColor: AppColors.emerald,
           behavior: SnackBarBehavior.floating,
         ),
       );
@@ -119,125 +357,181 @@ class _ExploreScreenState extends State<ExploreScreen> {
         SnackBar(
           content: Text(e.toString().replaceFirst('Exception: ', '')),
           backgroundColor: AppColors.danger,
+          behavior: SnackBarBehavior.floating,
         ),
       );
     }
   }
 
-  void _pickCity() {
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: AppColors.surface,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (ctx) => SafeArea(
-        child: ListView(
-          shrinkWrap: true,
-          padding: const EdgeInsets.all(16),
-          children: [
-            const Text(
-              'Select Area / District',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-            ),
-            const SizedBox(height: 10),
-            for (final c in _cities)
-              ListTile(
-                leading: Icon(
-                  Icons.location_on_outlined,
-                  color: c == _selectedCity
-                      ? AppColors.primary
-                      : AppColors.textSecondary,
-                ),
-                title: Text(
-                  c,
-                  style: TextStyle(
-                    fontWeight: c == _selectedCity
-                        ? FontWeight.w700
-                        : FontWeight.w500,
-                  ),
-                ),
-                trailing: c == _selectedCity
-                    ? const Icon(Icons.check_circle, color: AppColors.primary)
-                    : null,
-                onTap: () {
-                  Navigator.pop(ctx);
-                  setState(() => _selectedCity = c);
-                  _loadData();
-                },
-              ),
-          ],
+  Future<void> _openShiftDetails(ShiftModel shift) async {
+    final applied = _appliedShiftIds.contains(shift.id);
+    final didApply = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ShiftDetailScreen(
+          shift: shift,
+          alreadyApplied: applied,
         ),
       ),
     );
+    if (didApply == true && mounted) {
+      setState(() => _appliedShiftIds.add(shift.id));
+      _loadFeed(reset: true);
+    }
   }
 
   void _openFilterSheet() {
-    showModalBottomSheet(
+    final minPayCtrl = TextEditingController(
+      text: _minPay != null && _minPay! > 0 ? _minPay!.round().toString() : '',
+    );
+    String tempCat = _selectedCategory;
+    String? tempMode = _workMode;
+    bool tempUrgent = _urgentOnly;
+
+    showModalBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
       backgroundColor: AppColors.surface,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
       ),
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setModalState) => SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.all(20),
+        builder: (ctx, setModalState) => Padding(
+          padding: EdgeInsets.fromLTRB(
+            20,
+            20,
+            20,
+            20 + MediaQuery.of(ctx).viewInsets.bottom,
+          ),
+          child: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                Row(
+                  children: [
+                    const Expanded(
+                      child: Text(
+                        'More Filters',
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: () {
+                        minPayCtrl.clear();
+                        setModalState(() {
+                          tempCat = 'All';
+                          tempMode = null;
+                          tempUrgent = false;
+                        });
+                      },
+                      child: const Text('Reset'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+
+                // Minimum Pay (LKR)
                 const Text(
-                  'Filter Shifts',
-                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+                  'Minimum Pay (LKR)',
+                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
                 ),
-                const SizedBox(height: 16),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  activeTrackColor: AppColors.primary,
-                  thumbColor: const WidgetStatePropertyAll(Colors.white),
-                  title: const Text('Urgent Shifts Only',
-                      style: TextStyle(fontWeight: FontWeight.w600)),
-                  subtitle: const Text('Shifts needing immediate crew'),
-                  value: _urgentOnly,
-                  onChanged: (v) => setModalState(() => _urgentOnly = v),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: minPayCtrl,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    prefixText: 'Rs. ',
+                    hintText: 'e.g. 2000',
+                  ),
                 ),
-                const SizedBox(height: 10),
-                const Text('Work Mode',
-                    style: TextStyle(fontWeight: FontWeight.w600)),
+                const SizedBox(height: 14),
+
+                // Category
+                const Text(
+                  'Category',
+                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: _categories.map((cat) {
+                    return ChoiceChip(
+                      label: Text(cat),
+                      selected: tempCat == cat,
+                      selectedColor: AppColors.primarySoft,
+                      onSelected: (_) => setModalState(() => tempCat = cat),
+                    );
+                  }).toList(),
+                ),
+                const SizedBox(height: 14),
+
+                // Work Mode
+                const Text(
+                  'Work Mode',
+                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+                ),
                 const SizedBox(height: 8),
                 Wrap(
                   spacing: 8,
                   children: [
                     ChoiceChip(
                       label: const Text('All'),
-                      selected: _workMode == null,
+                      selected: tempMode == null,
                       selectedColor: AppColors.primarySoft,
-                      onSelected: (_) => setModalState(() => _workMode = null),
+                      onSelected: (_) => setModalState(() => tempMode = null),
                     ),
                     ChoiceChip(
                       label: const Text('Physical / On-site'),
-                      selected: _workMode == 'physical',
+                      selected: tempMode == 'physical',
                       selectedColor: AppColors.primarySoft,
                       onSelected: (_) =>
-                          setModalState(() => _workMode = 'physical'),
+                          setModalState(() => tempMode = 'physical'),
                     ),
                     ChoiceChip(
                       label: const Text('Online / Remote'),
-                      selected: _workMode == 'online',
+                      selected: tempMode == 'online',
                       selectedColor: AppColors.primarySoft,
                       onSelected: (_) =>
-                          setModalState(() => _workMode = 'online'),
+                          setModalState(() => tempMode = 'online'),
                     ),
                   ],
                 ),
-                const SizedBox(height: 20),
+                const SizedBox(height: 10),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  activeTrackColor: AppColors.primary,
+                  thumbColor: const WidgetStatePropertyAll(Colors.white),
+                  title: const Text(
+                    'Urgent Shifts Only',
+                    style: TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                  value: tempUrgent,
+                  onChanged: (v) => setModalState(() => tempUrgent = v),
+                ),
+                const SizedBox(height: 16),
                 SizedBox(
                   width: double.infinity,
+                  height: 48,
                   child: ElevatedButton(
                     onPressed: () {
+                      final parsedPay = double.tryParse(
+                        minPayCtrl.text.replaceAll(',', '').trim(),
+                      );
                       Navigator.pop(ctx);
-                      _loadData();
+                      setState(() {
+                        _selectedCategory = tempCat;
+                        _workMode = tempMode;
+                        _urgentOnly = tempUrgent;
+                        _minPay = (parsedPay != null && parsedPay > 0)
+                            ? parsedPay
+                            : null;
+                      });
+                      _loadFeed(reset: true);
                     },
                     child: const Text('Apply Filters'),
                   ),
@@ -247,264 +541,585 @@ class _ExploreScreenState extends State<ExploreScreen> {
           ),
         ),
       ),
-    );
+    ).whenComplete(() {
+      Future<void>.delayed(
+        const Duration(milliseconds: 350),
+        minPayCtrl.dispose,
+      );
+    });
   }
+
+  bool get _hasAdvancedFilters =>
+      _urgentOnly ||
+      _workMode != null ||
+      _selectedCategory != 'All' ||
+      (_minPay != null && _minPay! > 0);
 
   @override
   Widget build(BuildContext context) {
+    // Calculate where jobs cross the 15 km threshold for the subtle distance divider
+    int? beyond15Index;
+    bool sawWithin15 = false;
+    for (int i = 0; i < _shifts.length; i++) {
+      final d = _shifts[i].distanceKm;
+      if (d != null && d <= 15.0) {
+        sawWithin15 = true;
+      } else if (d != null && d > 15.0) {
+        if (sawWithin15) {
+          beyond15Index = i;
+        }
+        break;
+      }
+    }
+
     return Scaffold(
       backgroundColor: AppColors.background,
       body: SafeArea(
-        child: RefreshIndicator(
-          color: AppColors.primary,
-          onRefresh: _loadData,
-          child: CustomScrollView(
-            slivers: [
-              // Top Bar: EarnZI logo + Avatar + Bell
-              SliverToBoxAdapter(
-                child: Container(
-                  color: AppColors.surface,
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+        child: Column(
+          children: [
+            // Fixed Top Header: Brand + Map/List Toggle + Active Location Chip + Quick Filter Chips
+            Container(
+              color: AppColors.surface,
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
                     children: [
-                      Row(
-                        children: [
-                          const EarnziLogo(iconSize: 32, fontSize: 20),
-                          const Spacer(),
-                          GestureDetector(
-                            onTap: widget.onOpenProfile,
-                            child: CircleAvatar(
-                              radius: 17,
-                              backgroundColor: AppColors.primarySoft,
-                              backgroundImage: widget.profile.avatarUrl != null
-                                  ? NetworkImage(widget.profile.avatarUrl!)
-                                  : null,
-                              child: widget.profile.avatarUrl == null
-                                  ? Text(
-                                      widget.profile.fullName.isNotEmpty
-                                          ? widget.profile.fullName[0]
-                                              .toUpperCase()
-                                          : 'E',
-                                      style: const TextStyle(
-                                        color: AppColors.primaryDark,
-                                        fontWeight: FontWeight.w700,
-                                      ),
-                                    )
-                                  : null,
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          IconButton(
-                            onPressed: () {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(
-                                  content: Text(
-                                      'Urgent shift alerts are active for your area!'),
-                                  behavior: SnackBarBehavior.floating,
-                                ),
-                              );
-                            },
-                            icon: const Icon(Icons.notifications_none_rounded),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 10),
-
-                      // Location Selector Pill (Colombo, LK v)
+                      const EarnziLogo(iconSize: 30, fontSize: 19),
+                      const Spacer(),
+                      // List / Map Toggle Button
                       InkWell(
-                        onTap: _pickCity,
+                        onTap: () => setState(() => _showMap = !_showMap),
                         borderRadius: BorderRadius.circular(20),
                         child: Container(
                           padding: const EdgeInsets.symmetric(
-                              horizontal: 12, vertical: 7),
+                            horizontal: 12,
+                            vertical: 6,
+                          ),
                           decoration: BoxDecoration(
-                            color: AppColors.background,
+                            color: _showMap
+                                ? AppColors.primary
+                                : AppColors.primarySoft,
                             borderRadius: BorderRadius.circular(20),
-                            border: Border.all(color: AppColors.border),
+                            border: Border.all(
+                              color: _showMap
+                                  ? AppColors.primary
+                                  : AppColors.primaryBorder,
+                            ),
                           ),
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              const Icon(Icons.location_on_outlined,
-                                  size: 16, color: AppColors.primary),
+                              Icon(
+                                _showMap
+                                    ? Icons.view_list_rounded
+                                    : Icons.map_outlined,
+                                size: 16,
+                                color: _showMap
+                                    ? Colors.white
+                                    : AppColors.primaryDark,
+                              ),
                               const SizedBox(width: 5),
                               Text(
-                                _selectedCity == 'All Sri Lanka'
-                                    ? 'All Sri Lanka'
-                                    : '$_selectedCity, LK',
-                                style: const TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w600,
-                                  color: AppColors.textPrimary,
+                                _showMap ? 'List View' : 'Map View',
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: _showMap
+                                      ? Colors.white
+                                      : AppColors.primaryDark,
                                 ),
                               ),
-                              const SizedBox(width: 4),
-                              const Icon(Icons.keyboard_arrow_down_rounded,
-                                  size: 18, color: AppColors.textSecondary),
                             ],
                           ),
                         ),
                       ),
-                      const SizedBox(height: 12),
-
-                      // Search Bar + Filter Button
-                      Row(
-                        children: [
-                          Expanded(
-                            child: TextField(
-                              controller: _searchCtrl,
-                              onSubmitted: (_) => _loadData(),
-                              onChanged: (v) {
-                                if (v.isEmpty) _loadData();
-                              },
-                              decoration: InputDecoration(
-                                hintText: 'Search shifts, roles...',
-                                prefixIcon: const Icon(Icons.search_rounded,
-                                    color: AppColors.textSecondary),
-                                suffixIcon: IconButton(
-                                  icon: Icon(
-                                    Icons.tune_rounded,
-                                    color: (_urgentOnly || _workMode != null)
-                                        ? AppColors.primary
-                                        : AppColors.textSecondary,
+                      const SizedBox(width: 8),
+                      GestureDetector(
+                        onTap: widget.onOpenProfile,
+                        child: CircleAvatar(
+                          radius: 17,
+                          backgroundColor: AppColors.primarySoft,
+                          backgroundImage: widget.profile.avatarUrl != null
+                              ? NetworkImage(widget.profile.avatarUrl!)
+                              : null,
+                          child: widget.profile.avatarUrl == null
+                              ? Text(
+                                  widget.profile.fullName.isNotEmpty
+                                      ? widget.profile.fullName[0].toUpperCase()
+                                      : 'E',
+                                  style: const TextStyle(
+                                    color: AppColors.primaryDark,
+                                    fontWeight: FontWeight.w700,
                                   ),
-                                  onPressed: _openFilterSheet,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-
-                      // Category Pills (All, Events, Retail, Cafe, Delivery...)
-                      SizedBox(
-                        height: 36,
-                        child: ListView.separated(
-                          scrollDirection: Axis.horizontal,
-                          itemCount: _categories.length,
-                          separatorBuilder: (_, __) => const SizedBox(width: 8),
-                          itemBuilder: (_, i) {
-                            final cat = _categories[i];
-                            final selected = cat == _selectedCategory;
-                            return GestureDetector(
-                              onTap: () {
-                                setState(() => _selectedCategory = cat);
-                                _loadData();
-                              },
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 16, vertical: 8),
-                                decoration: BoxDecoration(
-                                  color: selected
-                                      ? AppColors.primary
-                                      : AppColors.surface,
-                                  borderRadius: BorderRadius.circular(20),
-                                  border: Border.all(
-                                    color: selected
-                                        ? AppColors.primary
-                                        : AppColors.border,
-                                  ),
-                                ),
-                                child: Text(
-                                  cat,
-                                  style: TextStyle(
-                                    color: selected
-                                        ? Colors.white
-                                        : AppColors.textPrimary,
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                              ),
-                            );
-                          },
+                                )
+                              : null,
                         ),
                       ),
                     ],
                   ),
-                ),
-              ),
+                  const SizedBox(height: 10),
 
-              // Shift Feed List
-              if (_loading)
-                const SliverFillRemaining(
-                  child: Center(
-                    child: CircularProgressIndicator(color: AppColors.primary),
-                  ),
-                )
-              else if (_shifts.isEmpty)
-                SliverFillRemaining(
-                  child: Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(32),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(Icons.work_off_outlined,
-                              size: 48, color: AppColors.textMuted),
-                          const SizedBox(height: 12),
-                          const Text(
-                            'No shifts match your filters right now',
-                            style: TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w700,
+                  // Active Location Chip + One-Tap "Use Current Location" reset
+                  Row(
+                    children: [
+                      Flexible(
+                        child: InkWell(
+                          onTap: _openLocationPicker,
+                          borderRadius: BorderRadius.circular(20),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 7,
+                            ),
+                            decoration: BoxDecoration(
+                              color: _activeLocation.isGps
+                                  ? AppColors.emeraldSoft
+                                  : AppColors.primarySoft,
+                              borderRadius: BorderRadius.circular(20),
+                              border: Border.all(
+                                color: _activeLocation.isGps
+                                    ? const Color(0xFFA7F3D0)
+                                    : AppColors.primaryBorder,
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  _activeLocation.isGps
+                                      ? Icons.my_location_rounded
+                                      : Icons.location_on_rounded,
+                                  size: 15,
+                                  color: _activeLocation.isGps
+                                      ? AppColors.emerald
+                                      : AppColors.primary,
+                                ),
+                                const SizedBox(width: 5),
+                                Flexible(
+                                  child: Text(
+                                    _activeLocation.chipText,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: _activeLocation.isGps
+                                          ? const Color(0xFF047857)
+                                          : AppColors.primaryDark,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 2),
+                                Icon(
+                                  Icons.keyboard_arrow_down_rounded,
+                                  size: 16,
+                                  color: _activeLocation.isGps
+                                      ? const Color(0xFF047857)
+                                      : AppColors.primaryDark,
+                                ),
+                              ],
                             ),
                           ),
-                          const SizedBox(height: 6),
-                          TextButton(
-                            onPressed: () {
-                              setState(() {
-                                _selectedCity = 'All Sri Lanka';
-                                _selectedCategory = 'All';
-                                _urgentOnly = false;
-                                _workMode = null;
-                                _searchCtrl.clear();
-                              });
-                              _loadData();
-                            },
-                            child: const Text('Show All Sri Lanka Shifts'),
+                        ),
+                      ),
+                      if (_activeLocation.isManual) ...[
+                        const SizedBox(width: 6),
+                        InkWell(
+                          onTap: _useCurrentLocation,
+                          borderRadius: BorderRadius.circular(18),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 7,
+                            ),
+                            decoration: BoxDecoration(
+                              color: AppColors.surface,
+                              borderRadius: BorderRadius.circular(18),
+                              border: Border.all(color: AppColors.border),
+                            ),
+                            child: const Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.gps_fixed_rounded,
+                                  size: 14,
+                                  color: AppColors.primary,
+                                ),
+                                SizedBox(width: 4),
+                                Text(
+                                  'Use GPS',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                    color: AppColors.primaryDark,
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
-                        ],
+                        ),
+                      ],
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+
+                  // Search Bar + Advanced Filter Button
+                  TextField(
+                    controller: _searchCtrl,
+                    onSubmitted: (_) => _loadFeed(reset: true),
+                    onChanged: (v) {
+                      if (v.isEmpty) _loadFeed(reset: true);
+                    },
+                    decoration: InputDecoration(
+                      isDense: true,
+                      hintText: 'Search shifts, roles, venues...',
+                      prefixIcon: const Icon(
+                        Icons.search_rounded,
+                        color: AppColors.textSecondary,
+                      ),
+                      suffixIcon: IconButton(
+                        tooltip: 'More Filters',
+                        icon: Stack(
+                          clipBehavior: Clip.none,
+                          children: [
+                            Icon(
+                              Icons.tune_rounded,
+                              color: _hasAdvancedFilters
+                                  ? AppColors.primary
+                                  : AppColors.textSecondary,
+                            ),
+                            if (_hasAdvancedFilters)
+                              const Positioned(
+                                right: -2,
+                                top: -2,
+                                child: CircleAvatar(
+                                  radius: 4,
+                                  backgroundColor: AppColors.primary,
+                                ),
+                              ),
+                          ],
+                        ),
+                        onPressed: _openFilterSheet,
                       ),
                     ),
                   ),
-                )
-              else
-                SliverPadding(
-                  padding: const EdgeInsets.all(16),
-                  sliver: SliverList.separated(
-                    itemCount: _shifts.length,
-                    separatorBuilder: (_, __) => const SizedBox(height: 12),
-                    itemBuilder: (_, i) {
-                      final shift = _shifts[i];
-                      final applied = _appliedShiftIds.contains(shift.id);
-                      return ShiftCard(
-                        shift: shift,
-                        alreadyApplied: applied,
-                        onApply: () => _quickApply(shift),
-                        onTap: () async {
-                          final didApply = await Navigator.push<bool>(
-                            context,
-                            MaterialPageRoute(
-                              builder: (_) => ShiftDetailScreen(
-                                shift: shift,
-                                alreadyApplied: applied,
-                              ),
-                            ),
-                          );
-                          if (didApply == true) {
-                            setState(() => _appliedShiftIds.add(shift.id));
-                          }
-                        },
-                      );
-                    },
+                  const SizedBox(height: 10),
+
+                  // Quick Horizontal Filter Chips: All, 3 km, 5 km, 10 km, 20 km, Meals, Transport
+                  SizedBox(
+                    height: 36,
+                    child: ListView(
+                      scrollDirection: Axis.horizontal,
+                      children: [
+                        for (final r in _radiusOptions) ...[
+                          _QuickFilterChip(
+                            label: r == null ? 'All' : '${r.round()} km',
+                            selected: _radiusKm == r,
+                            onTap: () {
+                              setState(() => _radiusKm = r);
+                              _loadFeed(reset: true);
+                            },
+                          ),
+                          const SizedBox(width: 8),
+                        ],
+                        _QuickFilterChip(
+                          label: 'Meals',
+                          icon: Icons.restaurant_rounded,
+                          selected: _mealsOnly,
+                          onTap: () {
+                            setState(() => _mealsOnly = !_mealsOnly);
+                            _loadFeed(reset: true);
+                          },
+                        ),
+                        const SizedBox(width: 8),
+                        _QuickFilterChip(
+                          label: 'Transport',
+                          icon: Icons.directions_car_rounded,
+                          selected: _transportOnly,
+                          onTap: () {
+                            setState(() => _transportOnly = !_transportOnly);
+                            _loadFeed(reset: true);
+                          },
+                        ),
+                      ],
+                    ),
                   ),
+                ],
+              ),
+            ),
+
+            // Non-blocking prompt when GPS is unavailable & Home Town isn't saved yet
+            if (_activeLocation.needsHomeTownPrompt && !_dismissedHomeBanner)
+              Container(
+                color: AppColors.primarySoft,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                child: Row(
+                  children: [
+                    const Icon(
+                      Icons.home_outlined,
+                      size: 18,
+                      color: AppColors.primaryDark,
+                    ),
+                    const SizedBox(width: 8),
+                    const Expanded(
+                      child: Text(
+                        'Set your Home Town for accurate nearby shift distances.',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.primaryDark,
+                        ),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: _openLocationPicker,
+                      style: TextButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      child: const Text('Pick Town'),
+                    ),
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      icon: const Icon(Icons.close, size: 16),
+                      onPressed: () =>
+                          setState(() => _dismissedHomeBanner = true),
+                    ),
+                  ],
                 ),
+              ),
+
+            const Divider(height: 1, color: AppColors.border),
+
+            // Body: Default List View OR OpenStreetMap Map View
+            Expanded(
+              child: _showMap
+                  ? ShiftMapView(
+                      activeLocation: _activeLocation,
+                      shifts: _shifts,
+                      appliedShiftIds: _appliedShiftIds,
+                      onMapPanned: (lat, lng) {
+                        setState(() {
+                          _manualOverride = ActiveLocation(
+                            lat: lat,
+                            lng: lng,
+                            label: 'Map Area',
+                            source: LocationSource.manualPin,
+                          );
+                          _activeLocation = _manualOverride!;
+                        });
+                        _loadFeed(reset: true);
+                      },
+                      onOpenShift: _openShiftDetails,
+                      onApplyShift: _quickApply,
+                    )
+                  : _buildListView(beyond15Index),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildListView(int? beyond15Index) {
+    if (_loading) {
+      return const Center(
+        child: CircularProgressIndicator(color: AppColors.primary),
+      );
+    }
+
+    if (_shifts.isEmpty) {
+      return RefreshIndicator(
+        color: AppColors.primary,
+        onRefresh: _refreshFeed,
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.all(32),
+          children: [
+            const SizedBox(height: 60),
+            const Icon(
+              Icons.location_searching_rounded,
+              size: 48,
+              color: AppColors.textMuted,
+            ),
+            const SizedBox(height: 12),
+            Text(
+              _radiusKm != null
+                  ? 'No open shifts within ${_radiusKm!.round()} km right now'
+                  : 'No open shifts match your filters right now',
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontSize: 15.5,
+                fontWeight: FontWeight.w700,
+                color: AppColors.textPrimary,
+              ),
+            ),
+            const SizedBox(height: 6),
+            const Text(
+              'Try expanding your radius to All to see the nearest shifts across Sri Lanka.',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 13, color: AppColors.textSecondary),
+            ),
+            const SizedBox(height: 14),
+            Center(
+              child: ElevatedButton(
+                onPressed: () {
+                  setState(() {
+                    _radiusKm = null;
+                    _mealsOnly = false;
+                    _transportOnly = false;
+                    _urgentOnly = false;
+                    _selectedCategory = 'All';
+                    _workMode = null;
+                    _minPay = null;
+                    _searchCtrl.clear();
+                  });
+                  _loadFeed(reset: true);
+                },
+                child: const Text('Show Nearest Shifts (All)'),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return RefreshIndicator(
+      color: AppColors.primary,
+      onRefresh: _refreshFeed,
+      child: ListView.builder(
+        controller: _scrollCtrl,
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 28),
+        itemCount: _shifts.length + (_loadingMore ? 1 : 0),
+        itemBuilder: (_, i) {
+          if (i >= _shifts.length) {
+            return const Padding(
+              padding: EdgeInsets.symmetric(vertical: 18),
+              child: Center(
+                child: CircularProgressIndicator(color: AppColors.primary),
+              ),
+            );
+          }
+
+          final shift = _shifts[i];
+          final applied = _appliedShiftIds.contains(shift.id);
+
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (beyond15Index == i) const _DistanceSectionDivider(),
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: ShiftCard(
+                  shift: shift,
+                  alreadyApplied: applied,
+                  onApply: () => _quickApply(shift),
+                  onTap: () => _openShiftDetails(shift),
+                ),
+              ),
             ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _QuickFilterChip extends StatelessWidget {
+  final String label;
+  final IconData? icon;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _QuickFilterChip({
+    required this.label,
+    this.icon,
+    required this.selected,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 7),
+        decoration: BoxDecoration(
+          color: selected ? AppColors.primary : AppColors.surface,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(
+            color: selected ? AppColors.primary : AppColors.border,
           ),
         ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (icon != null) ...[
+              Icon(
+                icon,
+                size: 14,
+                color: selected ? Colors.white : AppColors.textSecondary,
+              ),
+              const SizedBox(width: 5),
+            ],
+            Text(
+              label,
+              style: TextStyle(
+                color: selected ? Colors.white : AppColors.textPrimary,
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _DistanceSectionDivider extends StatelessWidget {
+  const _DistanceSectionDivider();
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(0, 6, 0, 14),
+      child: Row(
+        children: [
+          const Expanded(child: Divider(color: AppColors.border, thickness: 1)),
+          Container(
+            margin: const EdgeInsets.symmetric(horizontal: 10),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+            decoration: BoxDecoration(
+              color: AppColors.amberSoft,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: const Color(0xFFFDE68A)),
+            ),
+            child: const Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.alt_route_rounded,
+                  size: 13,
+                  color: AppColors.urgentText,
+                ),
+                SizedBox(width: 5),
+                Text(
+                  'Jobs further from your area (15+ km)',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.urgentText,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const Expanded(child: Divider(color: AppColors.border, thickness: 1)),
+        ],
       ),
     );
   }
