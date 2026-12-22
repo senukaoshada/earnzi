@@ -45,7 +45,7 @@ class _ExploreScreenState extends State<ExploreScreen> {
     'Tutoring',
     'Online',
   ];
-  static const _radiusOptions = <double?>[null, 3, 5, 10, 20];
+  static const _radiusOptions = <double?>[null];
 
   // View mode (List View default for fast loading & low data)
   bool _showMap = false;
