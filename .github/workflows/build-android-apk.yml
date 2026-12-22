@@ -59,6 +59,11 @@ jobs:
               perms.append('    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>')
           if "android.permission.REQUEST_INSTALL_PACKAGES" not in txt:
               perms.append('    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>')
+          # Foreground-only location permissions (strictly NO ACCESS_BACKGROUND_LOCATION)
+          if "android.permission.ACCESS_FINE_LOCATION" not in txt:
+              perms.append('    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>')
+          if "android.permission.ACCESS_COARSE_LOCATION" not in txt:
+              perms.append('    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>')
           if perms:
               txt = txt.replace("<application", "\n".join(perms) + "\n    <application", 1)
           manifest.write_text(txt)
