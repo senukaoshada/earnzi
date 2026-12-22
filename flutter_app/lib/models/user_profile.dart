@@ -12,6 +12,11 @@ class UserProfile {
   final String bio;
   final String experienceSummary;
   final List<String> skills;
+  final List<String> languages;
+  final bool hasBike;
+  final bool hasLicense;
+  final List<String> availability;
+  final bool onboardingCompleted;
   final String? avatarUrl;
 
   final bool isUniStudent;
@@ -49,6 +54,11 @@ class UserProfile {
     this.bio = '',
     this.experienceSummary = '',
     this.skills = const [],
+    this.languages = const [],
+    this.hasBike = false,
+    this.hasLicense = false,
+    this.availability = const [],
+    this.onboardingCompleted = false,
     this.avatarUrl,
     this.isUniStudent = false,
     this.universityName,
@@ -71,34 +81,78 @@ class UserProfile {
 
   bool get isEmployer => role == 'employer';
   bool get isAdmin => role == 'admin';
+  bool get isWorker => !isEmployer && !isAdmin;
   bool get hasSavedHomeCoords => homeLat != null && homeLng != null;
+  bool get hasAvatar => avatarUrl != null && avatarUrl!.trim().isNotEmpty;
+  bool get hasNicSubmitted => isVerified || verificationStatus == 'pending';
+
+  /// Base completed onboarding = 70%, Profile Photo = +15%, NIC Verified/Pending = +15%.
+  int get completionPercent {
+    int score = onboardingCompleted ? 70 : 30;
+    if (hasAvatar) score += 15;
+    if (hasNicSubmitted) score += 15;
+    return score.clamp(0, 100);
+  }
+
+  /// Compact list of quick badges for Profile & Employer Applicant cards.
+  List<String> get quickBadges {
+    final badges = <String>[];
+    if (hasBike) badges.add('Has Bike');
+    if (hasLicense) badges.add('Has License');
+    badges.addAll(languages);
+    badges.addAll(availability);
+    return badges;
+  }
+
+  static List<String> _parseStringList(dynamic raw) {
+    if (raw is List) {
+      return raw
+          .map((e) => e.toString().trim())
+          .where((e) => e.isNotEmpty)
+          .toList();
+    }
+    return const [];
+  }
 
   factory UserProfile.fromMap(Map<String, dynamic> map) {
-    final rawSkills = map['skills'];
-    final List<String> parsedSkills = rawSkills is List
-        ? rawSkills.map((e) => e.toString()).toList()
-        : const [];
+    final role = (map['role'] ?? 'worker').toString();
+    final fullName = (map['full_name'] ?? '').toString();
+    final phone = (map['phone'] ?? '').toString();
+    final whatsapp =
+        (map['whatsapp'] ?? map['contact_whatsapp'] ?? map['phone'] ?? '')
+            .toString();
+
+    final bool onboarded = map['onboarding_completed'] is bool
+        ? map['onboarding_completed'] as bool
+        : (role != 'worker' ||
+            (fullName.trim().isNotEmpty && phone.trim().isNotEmpty));
 
     return UserProfile(
-      id: (map['id'] ?? '').toString(),
-      fullName: (map['full_name'] ?? 'EarnZI User').toString(),
+      id: (map['id'] ?? map['worker_id'] ?? '').toString(),
+      fullName: fullName.isEmpty ? 'EarnZI User' : fullName,
       email: (map['email'] ?? '').toString(),
-      phone: (map['phone'] ?? '').toString(),
-      whatsapp: (map['whatsapp'] ?? map['phone'] ?? '').toString(),
+      phone: phone,
+      whatsapp: whatsapp,
       city: (map['city'] ?? 'Colombo').toString(),
       homeTownId: (map['home_town_id'] as num?)?.toInt(),
       homeLat: (map['home_lat'] as num?)?.toDouble(),
       homeLng: (map['home_lng'] as num?)?.toDouble(),
-      role: (map['role'] ?? 'worker').toString(),
+      role: role,
       bio: (map['bio'] ?? '').toString(),
       experienceSummary: (map['experience_summary'] ?? '').toString(),
-      skills: parsedSkills,
+      skills: _parseStringList(map['skills']),
+      languages: _parseStringList(map['languages']),
+      hasBike: map['has_bike'] == true,
+      hasLicense: map['has_license'] == true,
+      availability: _parseStringList(map['availability']),
+      onboardingCompleted: onboarded,
       avatarUrl: map['avatar_url']?.toString(),
       isUniStudent: map['is_uni_student'] == true,
       universityName: map['university_name']?.toString(),
       employerType: map['employer_type']?.toString(),
       businessName: map['business_name']?.toString(),
-      verificationStatus: (map['verification_status'] ?? 'unverified').toString(),
+      verificationStatus:
+          (map['verification_status'] ?? 'unverified').toString(),
       isVerified: map['is_verified'] == true,
       verificationNote: map['verification_note']?.toString(),
       nicFrontKey: map['nic_front_key']?.toString(),
@@ -126,6 +180,12 @@ class UserProfile {
     String? role,
     String? bio,
     String? experienceSummary,
+    List<String>? skills,
+    List<String>? languages,
+    bool? hasBike,
+    bool? hasLicense,
+    List<String>? availability,
+    bool? onboardingCompleted,
     String? avatarUrl,
     bool? isUniStudent,
     String? universityName,
@@ -151,7 +211,12 @@ class UserProfile {
       role: role ?? this.role,
       bio: bio ?? this.bio,
       experienceSummary: experienceSummary ?? this.experienceSummary,
-      skills: skills,
+      skills: skills ?? this.skills,
+      languages: languages ?? this.languages,
+      hasBike: hasBike ?? this.hasBike,
+      hasLicense: hasLicense ?? this.hasLicense,
+      availability: availability ?? this.availability,
+      onboardingCompleted: onboardingCompleted ?? this.onboardingCompleted,
       avatarUrl: avatarUrl ?? this.avatarUrl,
       isUniStudent: isUniStudent ?? this.isUniStudent,
       universityName: universityName ?? this.universityName,

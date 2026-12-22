@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
+import '../../config/worker_skills.dart';
 import '../../models/application_model.dart';
 import '../../models/town_model.dart';
 import '../../models/user_profile.dart';
 import '../../services/r2_storage_service.dart';
 import '../../services/supabase_service.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/skill_tags_selector.dart';
 import '../../widgets/verified_badge.dart';
 import 'verification_screen.dart';
 
@@ -31,6 +33,7 @@ class WorkerProfileScreen extends StatefulWidget {
 class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
   List<ApplicationModel> _completed = [];
   bool _uploadingAvatar = false;
+  bool _nudgeDismissed = false;
 
   @override
   void initState() {
@@ -181,6 +184,190 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
     );
   }
 
+  Future<void> _editSkillsAndBadges() async {
+    final p = widget.profile;
+    final selectedSkills = p.skills.take(WorkerSkillCatalog.maxSkills).toSet();
+    final selectedLangs = p.languages.toSet();
+    bool hasBike = p.hasBike;
+    bool hasLicense = p.hasLicense;
+    final selectedAvail = p.availability.toSet();
+    bool saving = false;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: AppColors.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) => SizedBox(
+          height: MediaQuery.of(ctx).size.height * 0.84,
+          child: Column(
+            children: [
+              const SizedBox(height: 10),
+              Container(
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: AppColors.border,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(18, 14, 12, 10),
+                child: Row(
+                  children: [
+                    const Expanded(
+                      child: Text(
+                        'Edit Skill Tags & Quick Badges',
+                        style: TextStyle(
+                          fontSize: 17.5,
+                          fontWeight: FontWeight.w800,
+                          color: AppColors.textPrimary,
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      onPressed: saving ? null : () => Navigator.pop(ctx),
+                      icon: const Icon(Icons.close_rounded),
+                    ),
+                  ],
+                ),
+              ),
+              const Divider(height: 1, color: AppColors.border),
+              Expanded(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.all(18),
+                  child: SkillTagsSelector(
+                    selectedSkills: selectedSkills,
+                    selectedLanguages: selectedLangs,
+                    hasBike: hasBike,
+                    hasLicense: hasLicense,
+                    selectedAvailability: selectedAvail,
+                    onToggleSkill: (skill) {
+                      setModalState(() {
+                        if (selectedSkills.contains(skill)) {
+                          selectedSkills.remove(skill);
+                        } else if (selectedSkills.length <
+                            WorkerSkillCatalog.maxSkills) {
+                          selectedSkills.add(skill);
+                        }
+                      });
+                    },
+                    onToggleLanguage: (lang) => setModalState(() {
+                      if (selectedLangs.contains(lang)) {
+                        selectedLangs.remove(lang);
+                      } else {
+                        selectedLangs.add(lang);
+                      }
+                    }),
+                    onChangedBike: (v) => setModalState(() => hasBike = v),
+                    onChangedLicense: (v) => setModalState(() => hasLicense = v),
+                    onToggleAvailability: (opt) => setModalState(() {
+                      if (selectedAvail.contains(opt)) {
+                        selectedAvail.remove(opt);
+                      } else {
+                        selectedAvail.add(opt);
+                      }
+                    }),
+                  ),
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.fromLTRB(18, 12, 18, 16),
+                decoration: const BoxDecoration(
+                  color: AppColors.surface,
+                  border: Border(top: BorderSide(color: AppColors.border)),
+                ),
+                child: SafeArea(
+                  top: false,
+                  child: SizedBox(
+                    width: double.infinity,
+                    height: 48,
+                    child: ElevatedButton(
+                      onPressed: (saving || selectedSkills.isEmpty)
+                          ? null
+                          : () async {
+                              setModalState(() => saving = true);
+                              try {
+                                await EarnziService.instance.updateProfile({
+                                  'skills': selectedSkills.toList(),
+                                  'languages': selectedLangs.toList(),
+                                  'has_bike': hasBike,
+                                  'has_license': hasLicense,
+                                  'availability': selectedAvail.toList(),
+                                });
+                                widget.onProfileChanged();
+                                if (ctx.mounted) Navigator.pop(ctx);
+                                if (mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(
+                                      content: Text('Skills & badges updated!'),
+                                      backgroundColor: AppColors.emerald,
+                                      behavior: SnackBarBehavior.floating,
+                                    ),
+                                  );
+                                }
+                              } catch (e) {
+                                if (ctx.mounted) {
+                                  setModalState(() => saving = false);
+                                }
+                                if (mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text('Could not save: $e'),
+                                      backgroundColor: AppColors.danger,
+                                    ),
+                                  );
+                                }
+                              }
+                            },
+                      child: saving
+                          ? const SizedBox(
+                              width: 20,
+                              height: 20,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2.2,
+                                color: Colors.white,
+                              ),
+                            )
+                          : const Text('Save Changes'),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _handleCompleteProfileNow(UserProfile p) async {
+    if (!p.hasAvatar) {
+      await _pickAndUploadAvatar();
+      return;
+    }
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => VerificationScreen(profile: p),
+      ),
+    );
+    widget.onProfileChanged();
+  }
+
+  String _nudgeSubtitle(UserProfile p) {
+    if (!p.hasAvatar && !p.hasNicSubmitted) {
+      return 'Add Photo & NIC to get hired 2x faster';
+    }
+    if (!p.hasAvatar) {
+      return 'Add a Profile Photo to get hired 2x faster';
+    }
+    return 'Verify your NIC to get hired 2x faster';
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = widget.profile;
@@ -320,51 +507,117 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
           ),
           const SizedBox(height: 18),
 
-          // Verification Status Banner (if not approved)
-          if (!p.isVerified)
+          // Non-Blocking Progressive Profile-Strength Nudge
+          if (p.completionPercent < 100 && !_nudgeDismissed)
+            Container(
+              margin: const EdgeInsets.only(bottom: 14),
+              padding: const EdgeInsets.all(15),
+              decoration: BoxDecoration(
+                color: AppColors.primarySoft,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: AppColors.primaryBorder),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(
+                        Icons.auto_awesome_rounded,
+                        color: AppColors.primary,
+                        size: 20,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Profile ${p.completionPercent}% Complete',
+                          style: const TextStyle(
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w800,
+                            color: AppColors.textPrimary,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(6),
+                    child: LinearProgressIndicator(
+                      value: p.completionPercent / 100.0,
+                      minHeight: 6,
+                      backgroundColor: Colors.white,
+                      color: AppColors.primary,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    _nudgeSubtitle(p),
+                    style: const TextStyle(
+                      fontSize: 13,
+                      color: AppColors.textSecondary,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      TextButton(
+                        onPressed: () => setState(() => _nudgeDismissed = true),
+                        style: TextButton.styleFrom(
+                          foregroundColor: AppColors.textSecondary,
+                        ),
+                        child: const Text('Verify Later'),
+                      ),
+                      const SizedBox(width: 8),
+                      ElevatedButton(
+                        onPressed: () => _handleCompleteProfileNow(p),
+                        style: ElevatedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 10,
+                          ),
+                        ),
+                        child: const Text('Complete Now'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            )
+          else if (!p.isVerified && p.verificationStatus == 'pending')
             Container(
               margin: const EdgeInsets.only(bottom: 14),
               padding: const EdgeInsets.all(14),
               decoration: BoxDecoration(
-                color: p.verificationStatus == 'pending'
-                    ? AppColors.urgentBg
-                    : AppColors.primarySoft,
+                color: AppColors.urgentBg,
                 borderRadius: BorderRadius.circular(14),
                 border: Border.all(
-                  color: p.verificationStatus == 'pending'
-                      ? AppColors.urgentText.withAlpha(70)
-                      : AppColors.primaryBorder,
+                  color: AppColors.urgentText.withAlpha(70),
                 ),
               ),
-              child: Row(
+              child: const Row(
                 children: [
                   Icon(
-                    p.verificationStatus == 'pending'
-                        ? Icons.hourglass_top_rounded
-                        : Icons.verified_user_outlined,
-                    color: p.verificationStatus == 'pending'
-                        ? AppColors.urgentText
-                        : AppColors.primaryDark,
+                    Icons.hourglass_top_rounded,
+                    color: AppColors.urgentText,
                   ),
-                  const SizedBox(width: 12),
+                  SizedBox(width: 12),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          p.verificationStatus == 'pending'
-                              ? 'Verification Pending Review'
-                              : 'Verify Your NIC to Get Hired Faster',
-                          style: const TextStyle(
+                          'Verification Pending Review',
+                          style: TextStyle(
                             fontWeight: FontWeight.w700,
                             fontSize: 13.5,
                           ),
                         ),
                         Text(
-                          p.verificationStatus == 'pending'
-                              ? 'Admin is reviewing your NIC documents.'
-                              : 'Upload NIC Front & Back (no selfie needed).',
-                          style: const TextStyle(
+                          'Admin is reviewing your NIC documents.',
+                          style: TextStyle(
                             fontSize: 12,
                             color: AppColors.textSecondary,
                           ),
@@ -372,26 +625,136 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
                       ],
                     ),
                   ),
-                  if (p.verificationStatus != 'pending')
-                    ElevatedButton(
-                      onPressed: () async {
-                        await Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) => VerificationScreen(profile: p),
-                          ),
-                        );
-                        widget.onProfileChanged();
-                      },
-                      style: ElevatedButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 14, vertical: 8),
-                      ),
-                      child: const Text('Verify'),
-                    ),
                 ],
               ),
             ),
+
+          // Skill Tags & Quick Badges Card
+          Container(
+            margin: const EdgeInsets.only(bottom: 14),
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: AppColors.surface,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: AppColors.border),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Expanded(
+                      child: Text(
+                        'Skill Tags & Quick Badges',
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w800,
+                          color: AppColors.textPrimary,
+                        ),
+                      ),
+                    ),
+                    TextButton.icon(
+                      onPressed: _editSkillsAndBadges,
+                      style: TextButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        foregroundColor: AppColors.primary,
+                      ),
+                      icon: const Icon(Icons.edit_outlined, size: 16),
+                      label: const Text('Edit'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                InkWell(
+                  onTap: _changeHomeTown,
+                  borderRadius: BorderRadius.circular(10),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 7,
+                    ),
+                    decoration: BoxDecoration(
+                      color: AppColors.background,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: AppColors.border),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(
+                          Icons.home_outlined,
+                          size: 16,
+                          color: AppColors.primary,
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          'Home Town: ${p.city}',
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.textPrimary,
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        const Icon(
+                          Icons.chevron_right_rounded,
+                          size: 16,
+                          color: AppColors.textSecondary,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                if (p.skills.isEmpty)
+                  TextButton.icon(
+                    onPressed: _editSkillsAndBadges,
+                    icon: const Icon(Icons.add_circle_outline_rounded, size: 18),
+                    label: const Text('Tap to add your Skill Tags'),
+                  )
+                else
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: p.skills
+                        .map((skill) => SoftPill(text: skill))
+                        .toList(),
+                  ),
+                if (p.quickBadges.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: p.quickBadges
+                        .map(
+                          (badge) => Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 9,
+                              vertical: 4,
+                            ),
+                            decoration: BoxDecoration(
+                              color: AppColors.emeraldSoft,
+                              borderRadius: BorderRadius.circular(20),
+                              border: Border.all(
+                                color: const Color(0xFFA7F3D0),
+                              ),
+                            ),
+                            child: Text(
+                              badge,
+                              style: const TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFF047857),
+                              ),
+                            ),
+                          ),
+                        )
+                        .toList(),
+                  ),
+                ],
+              ],
+            ),
+          ),
 
           // 3-Column Stats Card (Matching Mockup 2 Right!)
           Container(

@@ -3,21 +3,30 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../models/shift_model.dart';
+import '../../models/user_profile.dart';
 import '../../services/supabase_service.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/quick_signup_sheet.dart';
 import '../../widgets/shift_card.dart';
 import '../../widgets/verified_badge.dart';
 
 /// Shift Details Screen with exact OpenStreetMap destination preview,
-/// free "Open in Maps / Get Directions" action, and atomic slot booking.
+/// free "Open in Maps / Get Directions" action, guest quick sign-up prompt,
+/// and atomic slot booking.
 class ShiftDetailScreen extends StatefulWidget {
   final ShiftModel shift;
   final bool alreadyApplied;
+  final bool isGuest;
+  final void Function({bool signUp})? onOpenAuth;
+  final ValueChanged<UserProfile>? onAuthenticated;
 
   const ShiftDetailScreen({
     super.key,
     required this.shift,
     this.alreadyApplied = false,
+    this.isGuest = false,
+    this.onOpenAuth,
+    this.onAuthenticated,
   });
 
   @override
@@ -38,7 +47,31 @@ class _ShiftDetailScreenState extends State<ShiftDetailScreen> {
     _saved = EarnziService.instance.isShiftSaved(_shift.id);
   }
 
+  Future<void> _promptGuestAuth() async {
+    await showQuickSignUpSheet(
+      context: context,
+      shift: _shift,
+      onChooseEmailSignUp: () {
+        Navigator.of(context).popUntil((route) => route.isFirst);
+        widget.onOpenAuth?.call(signUp: true);
+      },
+      onChooseSignIn: () {
+        Navigator.of(context).popUntil((route) => route.isFirst);
+        widget.onOpenAuth?.call(signUp: false);
+      },
+      onDemoAuthenticated: (profile) {
+        Navigator.of(context).popUntil((route) => route.isFirst);
+        widget.onAuthenticated?.call(profile);
+      },
+    );
+  }
+
   Future<void> _apply() async {
+    if (widget.isGuest || !EarnziService.instance.isLoggedIn) {
+      await _promptGuestAuth();
+      return;
+    }
+
     setState(() => _submitting = true);
     try {
       final res = await EarnziService.instance.bookShiftSlot(_shift.id);
@@ -171,13 +204,23 @@ class _ShiftDetailScreenState extends State<ShiftDetailScreen> {
         actions: [
           IconButton(
             tooltip: 'Report Scam',
-            onPressed: _reportShiftDialog,
+            onPressed: () {
+              if (widget.isGuest || !EarnziService.instance.isLoggedIn) {
+                _promptGuestAuth();
+                return;
+              }
+              _reportShiftDialog();
+            },
             icon:
                 const Icon(Icons.flag_outlined, color: AppColors.textSecondary),
           ),
           IconButton(
             tooltip: 'Save Shift',
             onPressed: () async {
+              if (widget.isGuest || !EarnziService.instance.isLoggedIn) {
+                await _promptGuestAuth();
+                return;
+              }
               await EarnziService.instance.toggleSaveShift(s.id);
               if (mounted) setState(() => _saved = !_saved);
             },

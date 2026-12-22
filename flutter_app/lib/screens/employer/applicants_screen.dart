@@ -341,7 +341,27 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
                               size: 18, color: AppColors.starGold),
                         ],
                       ),
-                      const SizedBox(height: 5),
+                      const SizedBox(height: 3),
+                      if (w?.city.isNotEmpty == true)
+                        Row(
+                          children: [
+                            const Icon(
+                              Icons.location_on_outlined,
+                              size: 13.5,
+                              color: AppColors.textSecondary,
+                            ),
+                            const SizedBox(width: 3),
+                            Text(
+                              w!.city,
+                              style: const TextStyle(
+                                fontSize: 12.5,
+                                color: AppColors.textSecondary,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
+                        ),
+                      const SizedBox(height: 6),
                       Wrap(
                         spacing: 6,
                         runSpacing: 4,
@@ -352,14 +372,46 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
                             SoftPill.uniStudent('Uni Student'),
                         ],
                       ),
-                      if (w?.experienceSummary.isNotEmpty == true) ...[
-                        const SizedBox(height: 5),
-                        Text(
-                          w!.experienceSummary,
-                          style: const TextStyle(
-                            fontSize: 12.5,
-                            color: AppColors.textSecondary,
-                          ),
+                      if (w != null && w.skills.isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 5,
+                          runSpacing: 5,
+                          children: w.skills
+                              .map((skill) => SoftPill(text: skill))
+                              .toList(),
+                        ),
+                      ],
+                      if (w != null && w.quickBadges.isNotEmpty) ...[
+                        const SizedBox(height: 6),
+                        Wrap(
+                          spacing: 5,
+                          runSpacing: 5,
+                          children: w.quickBadges
+                              .map(
+                                (badge) => Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 3,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: AppColors.emeraldSoft,
+                                    borderRadius: BorderRadius.circular(14),
+                                    border: Border.all(
+                                      color: const Color(0xFFA7F3D0),
+                                    ),
+                                  ),
+                                  child: Text(
+                                    badge,
+                                    style: const TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                      color: Color(0xFF047857),
+                                    ),
+                                  ),
+                                ),
+                              )
+                              .toList(),
                         ),
                       ],
                     ],

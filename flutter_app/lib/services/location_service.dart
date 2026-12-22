@@ -69,7 +69,7 @@ class LocationService {
   /// 2. One-Time Foreground GPS (when allowed and enabled)
   /// 3. Saved Home Town fallback (or Colombo + non-blocking picker hint if unset)
   Future<ActiveLocation> resolveFeedLocation({
-    required UserProfile profile,
+    UserProfile? profile,
     ActiveLocation? manualOverride,
     required List<SriLankaTown> towns,
     bool tryGps = true,
@@ -100,9 +100,18 @@ class LocationService {
   }
 
   ActiveLocation resolveSavedHomeTown({
-    required UserProfile profile,
+    UserProfile? profile,
     required List<SriLankaTown> towns,
   }) {
+    if (profile == null) {
+      return const ActiveLocation(
+        lat: 6.9271,
+        lng: 79.8612,
+        label: 'Colombo',
+        source: LocationSource.defaultFallback,
+      );
+    }
+
     final pool =
         towns.isNotEmpty ? towns : SriLankaTown.builtInFallbackTowns;
 

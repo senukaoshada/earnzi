@@ -7,9 +7,11 @@ import 'config/app_config.dart';
 import 'models/user_profile.dart';
 import 'screens/auth/auth_screen.dart';
 import 'screens/employer/employer_shell.dart';
+import 'screens/worker/worker_onboarding_screen.dart';
 import 'screens/worker/worker_shell.dart';
 import 'services/apk_updater.dart';
 import 'services/notification_service.dart';
+import 'services/pending_shift_service.dart';
 import 'services/supabase_service.dart';
 import 'theme/app_theme.dart';
 
@@ -50,6 +52,8 @@ class _RootGate extends StatefulWidget {
 class _RootGateState extends State<_RootGate> {
   UserProfile? _profile;
   bool _loading = true;
+  bool _showAuthScreen = false;
+  bool _authInitialSignUp = false;
   StreamSubscription<AuthState>? _authSub;
 
   @override
@@ -69,11 +73,30 @@ class _RootGateState extends State<_RootGate> {
     if (!AppConfig.isSupabaseConfigured) return;
     try {
       _authSub = Supabase.instance.client.auth.onAuthStateChange.listen((data) {
-        if (data.event == AuthChangeEvent.passwordRecovery && mounted) {
+        if (!mounted) return;
+        if (data.event == AuthChangeEvent.passwordRecovery) {
           _showSetNewPasswordDialog();
+        } else if (data.event == AuthChangeEvent.signedIn) {
+          _handleOAuthOrSessionSignedIn();
+        } else if (data.event == AuthChangeEvent.signedOut) {
+          setState(() {
+            _profile = null;
+            _showAuthScreen = false;
+          });
         }
       });
     } catch (_) {}
+  }
+
+  Future<void> _handleOAuthOrSessionSignedIn() async {
+    final profile = await EarnziService.instance.getCurrentProfile();
+    if (!mounted || profile == null) return;
+    NotificationService.instance.initialize();
+    setState(() {
+      _profile = profile;
+      _showAuthScreen = false;
+      _loading = false;
+    });
   }
 
   Future<void> _showSetNewPasswordDialog() async {
@@ -259,6 +282,29 @@ class _RootGateState extends State<_RootGate> {
     if (mounted) setState(() => _profile = updated);
   }
 
+  void _openAuth({bool signUp = false}) {
+    setState(() {
+      _showAuthScreen = true;
+      _authInitialSignUp = signUp;
+    });
+  }
+
+  void _handleAuthenticated(UserProfile profile) {
+    setState(() {
+      _profile = profile;
+      _showAuthScreen = false;
+    });
+    NotificationService.instance.initialize();
+  }
+
+  void _handleSignOut() {
+    PendingShiftService.instance.clear();
+    setState(() {
+      _profile = null;
+      _showAuthScreen = false;
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_loading) {
@@ -270,12 +316,32 @@ class _RootGateState extends State<_RootGate> {
       );
     }
 
+    // Guest-First Experience:
+    // Visitors browse shifts freely until they tap Sign In or Apply.
     if (_profile == null) {
-      return AuthScreen(
-        onAuthenticated: (profile) {
-          setState(() => _profile = profile);
-          NotificationService.instance.initialize();
-        },
+      if (_showAuthScreen) {
+        return AuthScreen(
+          initialSignUp: _authInitialSignUp,
+          onBrowseAsGuest: () => setState(() => _showAuthScreen = false),
+          onAuthenticated: _handleAuthenticated,
+        );
+      }
+      return WorkerShell(
+        profile: null,
+        onProfileChanged: _refreshProfile,
+        onSignOut: _handleSignOut,
+        onOpenAuth: _openAuth,
+        onAuthenticated: _handleAuthenticated,
+      );
+    }
+
+    // Mid-Onboarding Enforcement:
+    // Signed-in workers who haven't completed Steps 2 & 3 finish setup before applying.
+    if (_profile!.isWorker && !_profile!.onboardingCompleted) {
+      return WorkerOnboardingScreen(
+        profile: _profile!,
+        onCompleted: _refreshProfile,
+        onSignOut: _handleSignOut,
       );
     }
 
@@ -293,7 +359,7 @@ class _RootGateState extends State<_RootGate> {
       return EmployerShell(
         profile: _profile!,
         onProfileChanged: _refreshProfile,
-        onSignOut: () => setState(() => _profile = null),
+        onSignOut: _handleSignOut,
         onSwitchDemoRole: demoSwitch,
       );
     }
@@ -301,7 +367,9 @@ class _RootGateState extends State<_RootGate> {
     return WorkerShell(
       profile: _profile!,
       onProfileChanged: _refreshProfile,
-      onSignOut: () => setState(() => _profile = null),
+      onSignOut: _handleSignOut,
+      onOpenAuth: _openAuth,
+      onAuthenticated: _handleAuthenticated,
       onSwitchDemoRole: demoSwitch,
     );
   }

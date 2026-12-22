@@ -8,24 +8,30 @@ import '../../services/supabase_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/earnzi_logo.dart';
 import '../../widgets/location_picker_sheet.dart';
+import '../../widgets/quick_signup_sheet.dart';
 import '../../widgets/shift_card.dart';
 import '../../widgets/shift_map_view.dart';
 import 'shift_detail_screen.dart';
 
 /// Worker Smart Shift Discovery & Location Filter Screen.
+/// - Supports Guest Browsing First with a clean header Sign In button.
 /// - Defaults to fast, low-data List View with a toggle to OpenStreetMap Map View.
 /// - 3-tier location priority: Manual Session -> One-Time Foreground GPS -> Saved Home Town.
 /// - Hybrid nearest-first PostGIS feed with 20-item infinite scroll & 15 km distance divider.
 /// - Live Supabase Realtime slot & FULL status updates.
 class ExploreScreen extends StatefulWidget {
-  final UserProfile profile;
+  final UserProfile? profile;
   final VoidCallback onOpenProfile;
   final VoidCallback? onProfileChanged;
+  final void Function({bool signUp}) onOpenAuth;
+  final ValueChanged<UserProfile> onAuthenticated;
 
   const ExploreScreen({
     super.key,
     required this.profile,
     required this.onOpenProfile,
+    required this.onOpenAuth,
+    required this.onAuthenticated,
     this.onProfileChanged,
   });
 
@@ -88,6 +94,20 @@ class _ExploreScreenState extends State<ExploreScreen> {
     _scrollCtrl.addListener(_onScroll);
     _initLocationAndFeed();
     _subscribeRealtime();
+  }
+
+  @override
+  void didUpdateWidget(covariant ExploreScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final oldP = oldWidget.profile;
+    final newP = widget.profile;
+    final profileChanged = oldP?.id != newP?.id ||
+        oldP?.homeTownId != newP?.homeTownId ||
+        oldP?.homeLat != newP?.homeLat ||
+        oldP?.city != newP?.city;
+    if (profileChanged) {
+      _initLocationAndFeed(requestPermission: false);
+    }
   }
 
   @override
@@ -187,7 +207,9 @@ class _ExploreScreenState extends State<ExploreScreen> {
       if (reset) {
         final results = await Future.wait([
           shiftsFuture,
-          EarnziService.instance.fetchMyApplications(),
+          widget.profile != null
+              ? EarnziService.instance.fetchMyApplications()
+              : Future.value(<dynamic>[]),
         ]);
         if (!mounted) return;
         final batch = results[0] as List<ShiftModel>;
@@ -276,7 +298,7 @@ class _ExploreScreenState extends State<ExploreScreen> {
       builder: (_) => LocationPickerSheet(
         towns: _towns,
         activeLocation: _activeLocation,
-        savedHomeCity: widget.profile.city,
+        savedHomeCity: widget.profile?.city ?? 'Colombo',
       ),
     );
     if (result == null || !mounted) return;
@@ -287,21 +309,23 @@ class _ExploreScreenState extends State<ExploreScreen> {
     }
 
     if (result.savedHomeTown != null) {
-      try {
-        await EarnziService.instance.saveHomeTown(result.savedHomeTown!);
-        widget.onProfileChanged?.call();
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(
-                'Home Town saved as ${result.savedHomeTown!.nameEn}!',
+      if (widget.profile != null) {
+        try {
+          await EarnziService.instance.saveHomeTown(result.savedHomeTown!);
+          widget.onProfileChanged?.call();
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(
+                  'Home Town saved as ${result.savedHomeTown!.nameEn}!',
+                ),
+                backgroundColor: AppColors.emerald,
+                behavior: SnackBarBehavior.floating,
               ),
-              backgroundColor: AppColors.emerald,
-              behavior: SnackBarBehavior.floating,
-            ),
-          );
-        }
-      } catch (_) {}
+            );
+          }
+        } catch (_) {}
+      }
       setState(() {
         _manualOverride = null;
         _dismissedHomeBanner = true;
@@ -327,6 +351,17 @@ class _ExploreScreenState extends State<ExploreScreen> {
   }
 
   Future<void> _quickApply(ShiftModel shift) async {
+    if (widget.profile == null) {
+      await showQuickSignUpSheet(
+        context: context,
+        shift: shift,
+        onChooseEmailSignUp: () => widget.onOpenAuth(signUp: true),
+        onChooseSignIn: () => widget.onOpenAuth(signUp: false),
+        onDemoAuthenticated: widget.onAuthenticated,
+      );
+      return;
+    }
+
     try {
       final res = await EarnziService.instance.bookShiftSlot(shift.id);
       if (!mounted) return;
@@ -371,6 +406,9 @@ class _ExploreScreenState extends State<ExploreScreen> {
         builder: (_) => ShiftDetailScreen(
           shift: shift,
           alreadyApplied: applied,
+          isGuest: widget.profile == null,
+          onOpenAuth: widget.onOpenAuth,
+          onAuthenticated: widget.onAuthenticated,
         ),
       ),
     );
@@ -636,27 +674,52 @@ class _ExploreScreenState extends State<ExploreScreen> {
                         ),
                       ),
                       const SizedBox(width: 8),
-                      GestureDetector(
-                        onTap: widget.onOpenProfile,
-                        child: CircleAvatar(
-                          radius: 17,
-                          backgroundColor: AppColors.primarySoft,
-                          backgroundImage: widget.profile.avatarUrl != null
-                              ? NetworkImage(widget.profile.avatarUrl!)
-                              : null,
-                          child: widget.profile.avatarUrl == null
-                              ? Text(
-                                  widget.profile.fullName.isNotEmpty
-                                      ? widget.profile.fullName[0].toUpperCase()
-                                      : 'E',
-                                  style: const TextStyle(
-                                    color: AppColors.primaryDark,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                )
-                              : null,
+                      if (widget.profile == null)
+                        InkWell(
+                          onTap: () => widget.onOpenAuth(signUp: false),
+                          borderRadius: BorderRadius.circular(20),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 6,
+                            ),
+                            decoration: BoxDecoration(
+                              color: AppColors.primary,
+                              borderRadius: BorderRadius.circular(20),
+                            ),
+                            child: const Text(
+                              'Sign In',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w700,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ),
+                        )
+                      else
+                        GestureDetector(
+                          onTap: widget.onOpenProfile,
+                          child: CircleAvatar(
+                            radius: 17,
+                            backgroundColor: AppColors.primarySoft,
+                            backgroundImage: widget.profile!.avatarUrl != null
+                                ? NetworkImage(widget.profile!.avatarUrl!)
+                                : null,
+                            child: widget.profile!.avatarUrl == null
+                                ? Text(
+                                    widget.profile!.fullName.isNotEmpty
+                                        ? widget.profile!.fullName[0]
+                                            .toUpperCase()
+                                        : 'E',
+                                    style: const TextStyle(
+                                      color: AppColors.primaryDark,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  )
+                                : null,
+                          ),
                         ),
-                      ),
                     ],
                   ),
                   const SizedBox(height: 10),
