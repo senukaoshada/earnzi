@@ -4,7 +4,9 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../config/app_config.dart';
 import '../models/application_model.dart';
 import '../models/shift_model.dart';
+import '../models/town_model.dart';
 import '../models/user_profile.dart';
+import 'location_service.dart';
 
 /// Unified data service: uses live Supabase when configured,
 /// and provides a full interactive Demo Mode if Supabase keys aren't set yet.
@@ -18,6 +20,7 @@ class EarnziService {
 
   // Demo mode local state
   UserProfile? _demoUser;
+  List<SriLankaTown>? _cachedTowns;
   final List<ShiftModel> _demoShifts = _seedDemoShifts();
   final List<ApplicationModel> _demoApplications = _seedDemoApplications();
   final Set<String> _demoSavedIds = {};
@@ -165,6 +168,9 @@ class EarnziService {
           phone: fields['phone']?.toString(),
           whatsapp: fields['whatsapp']?.toString(),
           city: fields['city']?.toString(),
+          homeTownId: fields['home_town_id'] as int?,
+          homeLat: (fields['home_lat'] as num?)?.toDouble(),
+          homeLng: (fields['home_lng'] as num?)?.toDouble(),
           bio: fields['bio']?.toString(),
           experienceSummary: fields['experience_summary']?.toString(),
           avatarUrl: fields['avatar_url']?.toString(),
@@ -222,6 +228,156 @@ class EarnziService {
     await _db
         .from('profiles')
         .update({'fcm_token': token}).eq('id', _db.auth.currentUser!.id);
+  }
+
+  // --------------------------------------------------------------------------
+  // SRI LANKA TOWNS & SAVED HOME TOWN (Zero Paid API Cost)
+  // --------------------------------------------------------------------------
+  Future<List<SriLankaTown>> fetchSriLankaTowns() async {
+    if (_cachedTowns != null && _cachedTowns!.isNotEmpty) {
+      return _cachedTowns!;
+    }
+    if (!isLive) {
+      _cachedTowns = SriLankaTown.builtInFallbackTowns;
+      return _cachedTowns!;
+    }
+    try {
+      final rows = await _db
+          .from('sri_lanka_towns')
+          .select('id, name_en, name_si, district, province, lat, lng')
+          .order('name_en', ascending: true);
+      final parsed = (rows as List)
+          .map((e) => SriLankaTown.fromMap(e as Map<String, dynamic>))
+          .toList();
+      _cachedTowns =
+          parsed.isNotEmpty ? parsed : SriLankaTown.builtInFallbackTowns;
+      return _cachedTowns!;
+    } catch (_) {
+      _cachedTowns = SriLankaTown.builtInFallbackTowns;
+      return _cachedTowns!;
+    }
+  }
+
+  Future<void> saveHomeTown(SriLankaTown town) async {
+    await updateProfile({
+      'city': town.nameEn,
+      'home_town_id': town.id > 0 ? town.id : null,
+      'home_lat': town.lat,
+      'home_lng': town.lng,
+    });
+  }
+
+  // --------------------------------------------------------------------------
+  // HYBRID NEAREST-FIRST SHIFT DISCOVERY (PostGIS RPC + Pagination + Realtime)
+  // --------------------------------------------------------------------------
+  Future<List<ShiftModel>> discoverShifts({
+    required double lat,
+    required double lng,
+    double? radiusKm,
+    String category = 'All',
+    String search = '',
+    double? minPay,
+    bool mealsOnly = false,
+    bool transportOnly = false,
+    bool urgentOnly = false,
+    String? workMode,
+    int limit = 20,
+    int offset = 0,
+  }) async {
+    if (!isLive) {
+      final now = DateTime.now();
+      final today = DateTime(now.year, now.month, now.day);
+      final list = <ShiftModel>[];
+      for (final s in _demoShifts) {
+        final d = DateTime(s.shiftDate.year, s.shiftDate.month, s.shiftDate.day);
+        if (s.status != 'open' || d.isBefore(today) || s.slotsFilled >= s.slotsTotal) {
+          continue;
+        }
+        if (category != 'All' && s.category != category) continue;
+        if (workMode != null && workMode.isNotEmpty && s.workMode != workMode) {
+          continue;
+        }
+        if (mealsOnly && !s.mealsIncluded) continue;
+        if (transportOnly && !s.transportAllowance) continue;
+        if (urgentOnly && !s.isUrgent) continue;
+        if (minPay != null && minPay > 0 && s.payAmount < minPay) continue;
+        if (search.trim().isNotEmpty) {
+          final q = search.trim().toLowerCase();
+          final matched = s.title.toLowerCase().contains(q) ||
+              s.venueName.toLowerCase().contains(q) ||
+              s.city.toLowerCase().contains(q) ||
+              s.category.toLowerCase().contains(q) ||
+              s.address.toLowerCase().contains(q);
+          if (!matched) continue;
+        }
+        final dist = s.hasCoordinates
+            ? LocationService.distanceKm(lat, lng, s.lat!, s.lng!)
+            : null;
+        if (radiusKm != null && radiusKm > 0) {
+          if (dist == null || dist > radiusKm) continue;
+        }
+        list.add(s.copyWith(distanceKm: dist));
+      }
+      list.sort((a, b) {
+        if (a.distanceKm == null && b.distanceKm == null) return 0;
+        if (a.distanceKm == null) return 1;
+        if (b.distanceKm == null) return -1;
+        return a.distanceKm!.compareTo(b.distanceKm!);
+      });
+      if (offset >= list.length) return [];
+      final end = (offset + limit).clamp(0, list.length);
+      return list.sublist(offset, end);
+    }
+
+    final rows = await _db.rpc(
+      'discover_shifts',
+      params: {
+        'p_lat': lat,
+        'p_lng': lng,
+        'p_radius_km': radiusKm,
+        'p_category': category,
+        'p_search': search.trim(),
+        'p_min_pay': minPay,
+        'p_meals_only': mealsOnly,
+        'p_transport_only': transportOnly,
+        'p_urgent_only': urgentOnly,
+        'p_work_mode': workMode,
+        'p_limit': limit,
+        'p_offset': offset,
+      },
+    );
+
+    return (rows as List)
+        .map((e) => ShiftModel.fromMap(e as Map<String, dynamic>))
+        .toList();
+  }
+
+  /// Subscribes to live `public.shifts` updates (slots_filled & FULL status).
+  RealtimeChannel? subscribeToShiftsRealtime(
+    void Function(Map<String, dynamic> updatedRow) onShiftChanged,
+  ) {
+    if (!isLive) return null;
+    final channel = _db
+        .channel('earnzi-shifts-live-${DateTime.now().millisecondsSinceEpoch}')
+        .onPostgresChanges(
+          event: PostgresChangeEvent.update,
+          schema: 'public',
+          table: 'shifts',
+          callback: (payload) {
+            if (payload.newRecord.isNotEmpty) {
+              onShiftChanged(Map<String, dynamic>.from(payload.newRecord));
+            }
+          },
+        )
+        .subscribe();
+    return channel;
+  }
+
+  Future<void> unsubscribeChannel(RealtimeChannel? channel) async {
+    if (!isLive || channel == null) return;
+    try {
+      await _db.removeChannel(channel);
+    } catch (_) {}
   }
 
   // --------------------------------------------------------------------------
@@ -321,6 +477,8 @@ class EarnziService {
     required String venueName,
     required String city,
     required String address,
+    double? lat,
+    double? lng,
     required DateTime shiftDate,
     required String startTime,
     required String endTime,
@@ -349,6 +507,8 @@ class EarnziService {
         venueName: venueName,
         city: city,
         address: address,
+        lat: lat,
+        lng: lng,
         shiftDate: shiftDate,
         startTime: startTime,
         endTime: endTime,
@@ -379,6 +539,8 @@ class EarnziService {
       'venue_name': venueName.trim(),
       'city': city.trim(),
       'address': address.trim(),
+      if (lat != null) 'lat': lat,
+      if (lng != null) 'lng': lng,
       'shift_date': shiftDate.toIso8601String().split('T').first,
       'start_time': startTime,
       'end_time': endTime,
@@ -399,9 +561,12 @@ class EarnziService {
   }
 
   // --------------------------------------------------------------------------
-  // APPLICATIONS & FAVORITE CREW
+  // APPLICATIONS (ATOMIC OVERBOOKING-SAFE BOOKING) & FAVORITE CREW
   // --------------------------------------------------------------------------
-  Future<void> applyToShift(String shiftId, {String note = ''}) async {
+  Future<Map<String, dynamic>> bookShiftSlot(
+    String shiftId, {
+    String note = '',
+  }) async {
     if (!isLive) {
       final exists = _demoApplications.any((a) =>
           a.shiftId == shiftId &&
@@ -409,7 +574,19 @@ class EarnziService {
       if (exists) {
         throw Exception('You have already applied for this shift.');
       }
-      final shift = _demoShifts.firstWhere((s) => s.id == shiftId);
+      final idx = _demoShifts.indexWhere((s) => s.id == shiftId);
+      if (idx == -1) throw Exception('Shift not found.');
+      final shift = _demoShifts[idx];
+      if (shift.isFull) {
+        throw Exception('Sorry, this shift is already FULL.');
+      }
+      final nextFilled = shift.slotsFilled + 1;
+      final nextStatus = nextFilled >= shift.slotsTotal ? 'filled' : 'open';
+      final updated = shift.copyWith(
+        slotsFilled: nextFilled,
+        status: nextStatus,
+      );
+      _demoShifts[idx] = updated;
       _demoApplications.insert(
         0,
         ApplicationModel(
@@ -419,19 +596,32 @@ class EarnziService {
           status: 'pending',
           note: note,
           appliedAt: DateTime.now(),
-          shift: shift,
+          shift: updated,
           worker: _demoUser,
         ),
       );
-      return;
+      return {
+        'shift_id': shiftId,
+        'slots_total': updated.slotsTotal,
+        'slots_filled': updated.slotsFilled,
+        'slots_remaining': updated.slotsRemaining,
+        'status': updated.status,
+      };
     }
 
-    final uid = _db.auth.currentUser!.id;
-    await _db.from('applications').insert({
-      'shift_id': shiftId,
-      'worker_id': uid,
-      'note': note.trim(),
-    });
+    final res = await _db.rpc(
+      'book_shift_slot',
+      params: {
+        'p_shift_id': shiftId,
+        'p_note': note.trim(),
+      },
+    );
+    if (res is Map<String, dynamic>) return res;
+    return {'shift_id': shiftId};
+  }
+
+  Future<void> applyToShift(String shiftId, {String note = ''}) async {
+    await bookShiftSlot(shiftId, note: note);
   }
 
   Future<List<ApplicationModel>> fetchMyApplications() async {
@@ -725,6 +915,8 @@ class EarnziService {
         venueName: 'BMICH (Sirimavo Bandaranaike Hall), Colombo 07',
         city: 'Colombo',
         address: 'Bauddhaloka Mawatha, Colombo 07',
+        lat: 6.9016,
+        lng: 79.8732,
         shiftDate: now,
         startTime: '5:00 PM',
         endTime: '10:00 PM',
@@ -756,6 +948,8 @@ class EarnziService {
         venueName: 'Crescat Boulevard, Kollupitiya',
         city: 'Colombo',
         address: 'Galle Road, Colombo 03',
+        lat: 6.9175,
+        lng: 79.8482,
         shiftDate: now.add(const Duration(days: 1)),
         startTime: '10:00 AM',
         endTime: '5:00 PM',
@@ -787,6 +981,8 @@ class EarnziService {
         venueName: 'Coffee Bean & Tea Leaf, Nugegoda',
         city: 'Nugegoda',
         address: 'High Level Road, Nugegoda',
+        lat: 6.8669,
+        lng: 79.8938,
         shiftDate: now,
         startTime: '8:00 AM',
         endTime: '4:00 PM',
@@ -818,6 +1014,8 @@ class EarnziService {
         venueName: 'Kandy City Centre (KCC)',
         city: 'Kandy',
         address: 'Dalada Veediya, Kandy',
+        lat: 7.2918,
+        lng: 80.6373,
         shiftDate: now.add(const Duration(days: 2)),
         startTime: '11:00 AM',
         endTime: '6:00 PM',

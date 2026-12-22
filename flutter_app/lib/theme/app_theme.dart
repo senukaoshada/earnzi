@@ -7,7 +7,7 @@ class AppColors {
   static const Color primarySoft = Color(0xFFEFF6FF); // Soft Blue pill background
   static const Color primaryBorder = Color(0xFFBFDBFE);
 
-  static const Color background = Color(0xFFF6F8FA); // Soft cool gray canvas
+  static const Color background = Color(0xFFF8FAFC); // Crisp cool light background
   static const Color surface = Color(0xFFFFFFFF); // Crisp white cards
   static const Color border = Color(0xFFE5E9EF);
 
@@ -18,6 +18,11 @@ class AppColors {
   static const Color urgentBg = Color(0xFFFEF3C7); // Warm cream pill
   static const Color urgentText = Color(0xFFB45309); // Amber text
   static const Color starGold = Color(0xFFF59E0B);
+
+  static const Color emerald = Color(0xFF10B981); // Nearby < 5 km & confirmed pin
+  static const Color emeraldSoft = Color(0xFFECFDF5);
+  static const Color amber = Color(0xFFF59E0B); // Low slots / > 15 km accent
+  static const Color amberSoft = Color(0xFFFFFBEB);
 
   static const Color danger = Color(0xFFEF4444);
   static const Color dangerSoft = Color(0xFFFEE2E2);

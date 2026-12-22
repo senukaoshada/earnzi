@@ -11,6 +11,9 @@ class ShiftModel {
   final String city;
   final String address;
   final String? mapUrl;
+  final double? lat;
+  final double? lng;
+  final double? distanceKm;
 
   final DateTime shiftDate;
   final String startTime;
@@ -46,6 +49,9 @@ class ShiftModel {
     required this.city,
     this.address = '',
     this.mapUrl,
+    this.lat,
+    this.lng,
+    this.distanceKm,
     required this.shiftDate,
     required this.startTime,
     required this.endTime,
@@ -67,6 +73,58 @@ class ShiftModel {
   double get fillProgress =>
       slotsTotal <= 0 ? 0 : (slotsFilled / slotsTotal).clamp(0.0, 1.0);
 
+  int get slotsRemaining => (slotsTotal - slotsFilled).clamp(0, slotsTotal);
+  bool get isFull => status == 'filled' || slotsRemaining <= 0;
+  bool get isLowSlots => !isFull && slotsRemaining <= 2;
+  bool get hasCoordinates => lat != null && lng != null;
+
+  String get payTypeLabel {
+    if (payRateType == 'hourly') return '/hr';
+    if (payRateType == 'daily') return '/day';
+    return '/shift';
+  }
+
+  ShiftModel copyWith({
+    int? slotsFilled,
+    int? slotsTotal,
+    String? status,
+    double? distanceKm,
+  }) {
+    return ShiftModel(
+      id: id,
+      employerId: employerId,
+      employerName: employerName,
+      employerWhatsapp: employerWhatsapp,
+      employerVerified: employerVerified,
+      title: title,
+      category: category,
+      workMode: workMode,
+      venueName: venueName,
+      city: city,
+      address: address,
+      mapUrl: mapUrl,
+      lat: lat,
+      lng: lng,
+      distanceKm: distanceKm ?? this.distanceKm,
+      shiftDate: shiftDate,
+      startTime: startTime,
+      endTime: endTime,
+      durationHours: durationHours,
+      payRateType: payRateType,
+      payAmount: payAmount,
+      hourlyRate: hourlyRate,
+      slotsTotal: slotsTotal ?? this.slotsTotal,
+      slotsFilled: slotsFilled ?? this.slotsFilled,
+      mealsIncluded: mealsIncluded,
+      transportAllowance: transportAllowance,
+      instantPayout: instantPayout,
+      isUrgent: isUrgent,
+      description: description,
+      requirements: requirements,
+      status: status ?? this.status,
+    );
+  }
+
   factory ShiftModel.fromMap(Map<String, dynamic> map) {
     final emp = map['employer'] is Map<String, dynamic>
         ? map['employer'] as Map<String, dynamic>
@@ -80,7 +138,7 @@ class ShiftModel {
               map['employer_name'] ??
               'EarnZI Partner')
           .toString(),
-      employerWhatsapp: (emp?['whatsapp'] ?? emp?['phone'])?.toString(),
+      employerWhatsapp: (emp?['whatsapp'] ?? emp?['phone'] ?? map['employer_whatsapp'])?.toString(),
       employerVerified: emp?['is_verified'] == true || map['employer_verified'] == true,
       title: (map['title'] ?? '').toString(),
       category: (map['category'] ?? 'Events').toString(),
@@ -89,6 +147,9 @@ class ShiftModel {
       city: (map['city'] ?? 'Colombo').toString(),
       address: (map['address'] ?? '').toString(),
       mapUrl: map['map_url']?.toString(),
+      lat: (map['lat'] as num?)?.toDouble(),
+      lng: (map['lng'] as num?)?.toDouble(),
+      distanceKm: (map['distance_km'] as num?)?.toDouble(),
       shiftDate: DateTime.tryParse((map['shift_date'] ?? '').toString()) ??
           DateTime.now(),
       startTime: (map['start_time'] ?? '09:00 AM').toString(),
