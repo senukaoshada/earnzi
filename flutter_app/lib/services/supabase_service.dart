@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../config/app_config.dart';
 import '../models/application_model.dart';
@@ -66,6 +67,104 @@ class EarnziService {
     return profile;
   }
 
+  Future<UserProfile> signUpWorkerQuick({
+    required String email,
+    required String password,
+  }) async {
+    if (!isLive) {
+      _demoUser = _makeDemoUser(
+        email: email,
+        role: 'worker',
+        fullName: '',
+        phone: '',
+        city: 'Colombo',
+        isUniStudent: false,
+        universityName: null,
+        onboardingCompleted: false,
+        skills: const [],
+      );
+      return _demoUser!;
+    }
+
+    await _db.auth.signUp(
+      email: email.trim(),
+      password: password,
+      data: const {'role': 'worker'},
+    );
+
+    final profile = await getCurrentProfile();
+    if (profile != null) return profile;
+    return UserProfile(
+      id: _db.auth.currentUser?.id ?? '',
+      fullName: '',
+      email: email.trim(),
+      role: 'worker',
+      onboardingCompleted: false,
+      createdAt: DateTime.now(),
+    );
+  }
+
+  Future<UserProfile?> signInWithGoogle() async {
+    if (!isLive) {
+      _demoUser = _makeDemoUser(
+        email: 'student.worker@gmail.com',
+        role: 'worker',
+        fullName: 'Kasun Perera',
+        phone: '',
+        city: 'Colombo',
+        isUniStudent: false,
+        universityName: null,
+        onboardingCompleted: false,
+        skills: const [],
+      );
+      return _demoUser;
+    }
+
+    await _db.auth.signInWithOAuth(
+      OAuthProvider.google,
+      redirectTo: kIsWeb
+          ? AppConfig.oauthWebRedirectUrl
+          : AppConfig.oauthMobileRedirectUrl,
+      authScreenLaunchMode: kIsWeb
+          ? LaunchMode.platformDefault
+          : LaunchMode.externalApplication,
+    );
+    return null;
+  }
+
+  Future<void> completeWorkerOnboarding({
+    required String fullName,
+    required String phone,
+    required SriLankaTown homeTown,
+    required List<String> skills,
+    List<String> languages = const [],
+    bool hasBike = false,
+    bool hasLicense = false,
+    List<String> availability = const [],
+    String? avatarUrl,
+    bool isUniStudent = false,
+  }) async {
+    final fields = <String, dynamic>{
+      'full_name': fullName.trim(),
+      'phone': phone.trim(),
+      'whatsapp': phone.trim(),
+      'city': homeTown.nameEn,
+      'home_town_id': homeTown.id > 0 ? homeTown.id : null,
+      'home_lat': homeTown.lat,
+      'home_lng': homeTown.lng,
+      'skills': skills.take(8).toList(),
+      'languages': languages,
+      'has_bike': hasBike,
+      'has_license': hasLicense,
+      'availability': availability,
+      'is_uni_student': isUniStudent,
+      'onboarding_completed': true,
+      if (avatarUrl != null && avatarUrl.trim().isNotEmpty)
+        'avatar_url': avatarUrl.trim(),
+    };
+    await updateProfile(fields);
+  }
+
   Future<UserProfile> signUp({
     required String fullName,
     required String email,
@@ -114,6 +213,7 @@ class EarnziService {
         'whatsapp': phone.trim(),
         'city': city.trim(),
         'role': role,
+        'onboarding_completed': role == 'employer',
         'is_uni_student': isUniStudent,
         'university_name': universityName?.trim(),
         if (employerType != null) 'employer_type': employerType,
@@ -173,6 +273,20 @@ class EarnziService {
           homeLng: (fields['home_lng'] as num?)?.toDouble(),
           bio: fields['bio']?.toString(),
           experienceSummary: fields['experience_summary']?.toString(),
+          skills: fields['skills'] is List
+              ? (fields['skills'] as List).map((e) => e.toString()).toList()
+              : null,
+          languages: fields['languages'] is List
+              ? (fields['languages'] as List).map((e) => e.toString()).toList()
+              : null,
+          hasBike: fields['has_bike'] as bool?,
+          hasLicense: fields['has_license'] as bool?,
+          availability: fields['availability'] is List
+              ? (fields['availability'] as List)
+                  .map((e) => e.toString())
+                  .toList()
+              : null,
+          onboardingCompleted: fields['onboarding_completed'] as bool?,
           avatarUrl: fields['avatar_url']?.toString(),
           isUniStudent: fields['is_uni_student'] as bool?,
           universityName: fields['university_name']?.toString(),
@@ -624,6 +738,34 @@ class EarnziService {
     await bookShiftSlot(shiftId, note: note);
   }
 
+  Future<ShiftModel?> fetchShiftById(String shiftId) async {
+    if (!isLive) {
+      for (final s in _demoShifts) {
+        if (s.id == shiftId) return s;
+      }
+      return null;
+    }
+    try {
+      final data = await _db.rpc(
+        'get_shift_public',
+        params: {'p_shift_id': shiftId},
+      );
+      if (data is Map<String, dynamic>) {
+        return ShiftModel.fromMap(data);
+      }
+    } catch (_) {
+      try {
+        final row = await _db
+            .from('shifts')
+            .select()
+            .eq('id', shiftId)
+            .maybeSingle();
+        if (row != null) return ShiftModel.fromMap(row);
+      } catch (_) {}
+    }
+    return null;
+  }
+
   Future<List<ApplicationModel>> fetchMyApplications() async {
     if (!isLive) {
       return _demoApplications
@@ -632,30 +774,68 @@ class EarnziService {
     }
     final uid = _db.auth.currentUser?.id;
     if (uid == null) return [];
-    final rows = await _db
-        .from('applications')
-        .select('*, shift:shifts(*, employer:profiles!shifts_employer_id_fkey(full_name, business_name, whatsapp, phone, is_verified))')
-        .eq('worker_id', uid)
-        .order('applied_at', ascending: false);
-
-    return (rows as List)
-        .map((e) => ApplicationModel.fromMap(e as Map<String, dynamic>))
-        .toList();
+    try {
+      final rows = await _db.rpc('get_my_applications_with_shift');
+      if (rows is List) {
+        return rows
+            .map((e) => ApplicationModel.fromMap(e as Map<String, dynamic>))
+            .toList();
+      }
+    } catch (_) {
+      final rows = await _db
+          .from('applications')
+          .select('*, shift:shifts(*)')
+          .eq('worker_id', uid)
+          .order('applied_at', ascending: false);
+      return (rows as List)
+          .map((e) => ApplicationModel.fromMap(e as Map<String, dynamic>))
+          .toList();
+    }
+    return [];
   }
 
   Future<List<ApplicationModel>> fetchShiftApplicants(String shiftId) async {
     if (!isLive) {
       return _demoApplications.where((a) => a.shiftId == shiftId).toList();
     }
-    final rows = await _db
-        .from('applications')
-        .select('*, worker:profiles!applications_worker_id_fkey(*)')
-        .eq('shift_id', shiftId)
-        .order('applied_at', ascending: false);
+    final rows = await _db.rpc(
+      'get_shift_applicants_public',
+      params: {'p_shift_id': shiftId},
+    );
 
-    return (rows as List)
-        .map((e) => ApplicationModel.fromMap(e as Map<String, dynamic>))
-        .toList();
+    return (rows as List).map((raw) {
+      final map = Map<String, dynamic>.from(raw as Map);
+      final worker = UserProfile.fromMap({
+        'id': map['worker_id'],
+        'full_name': map['full_name'],
+        'avatar_url': map['avatar_url'],
+        'city': map['city'],
+        'skills': map['skills'],
+        'languages': map['languages'],
+        'has_bike': map['has_bike'],
+        'has_license': map['has_license'],
+        'availability': map['availability'],
+        'is_uni_student': map['is_uni_student'],
+        'university_name': map['university_name'],
+        'is_verified': map['is_verified'],
+        'reliability_score': map['reliability_score'],
+        'rating_avg': map['rating_avg'],
+        'review_count': map['review_count'],
+        'shifts_completed': map['shifts_completed'],
+        'contact_whatsapp': map['contact_whatsapp'],
+        'onboarding_completed': true,
+      });
+      return ApplicationModel(
+        id: (map['application_id'] ?? '').toString(),
+        shiftId: (map['shift_id'] ?? shiftId).toString(),
+        workerId: (map['worker_id'] ?? '').toString(),
+        status: (map['status'] ?? 'pending').toString(),
+        note: (map['note'] ?? '').toString(),
+        appliedAt: DateTime.tryParse((map['applied_at'] ?? '').toString()) ??
+            DateTime.now(),
+        worker: worker,
+      );
+    }).toList();
   }
 
   Future<void> updateApplicationStatus(String appId, String status) async {
@@ -690,14 +870,9 @@ class EarnziService {
     }
     final uid = _db.auth.currentUser?.id;
     if (uid == null) return [];
-    final rows = await _db
-        .from('favorite_crew')
-        .select('worker:profiles!favorite_crew_worker_id_fkey(*)')
-        .eq('employer_id', uid);
-
+    final rows = await _db.rpc('get_favorite_crew_public');
     return (rows as List)
-        .where((e) => e['worker'] != null)
-        .map((e) => UserProfile.fromMap(e['worker'] as Map<String, dynamic>))
+        .map((e) => UserProfile.fromMap(Map<String, dynamic>.from(e as Map)))
         .toList();
   }
 
@@ -814,6 +989,8 @@ class EarnziService {
     bool isUniStudent = true,
     String? universityName = 'University of Sri Jayewardenepura',
     String? businessName = 'Coffee Bean & Tea Leaf',
+    bool onboardingCompleted = true,
+    List<String> skills = const ['Event Crew', 'Cashier', 'Ushering'],
   }) {
     return UserProfile(
       id: 'worker-demo-self',
@@ -824,12 +1001,18 @@ class EarnziService {
       city: city,
       role: role,
       experienceSummary: '2+ yrs Barista & Events',
+      skills: skills,
+      languages: const ['Sinhala', 'English'],
+      hasBike: true,
+      hasLicense: true,
+      availability: const ['Weekends', 'After Lectures'],
+      onboardingCompleted: onboardingCompleted,
       isUniStudent: isUniStudent,
       universityName: universityName,
       employerType: 'business',
       businessName: businessName,
-      verificationStatus: 'approved',
-      isVerified: true,
+      verificationStatus: 'unverified',
+      isVerified: false,
       reliabilityScore: 98,
       ratingAvg: 4.9,
       reviewCount: 24,
@@ -844,11 +1027,16 @@ class EarnziService {
       UserProfile(
         id: 'worker-demo-1',
         fullName: 'Kasun Perera',
-        email: 'kasun@earnzi.lk',
+        email: '',
         phone: '94771234567',
         whatsapp: '94771234567',
         city: 'Nugegoda',
-        experienceSummary: '2+ yrs Barista',
+        skills: const ['Event Crew', 'Catering / Waiter', 'Ushering'],
+        languages: const ['Sinhala', 'English'],
+        hasBike: true,
+        hasLicense: true,
+        availability: const ['Weekends', 'After Lectures'],
+        onboardingCompleted: true,
         isUniStudent: true,
         universityName: 'University of Sri Jayewardenepura',
         isVerified: true,
@@ -863,11 +1051,14 @@ class EarnziService {
       UserProfile(
         id: 'worker-demo-2',
         fullName: 'Dilini Fernando',
-        email: 'dilini@earnzi.lk',
+        email: '',
         phone: '94712345678',
         whatsapp: '94712345678',
-        city: 'Colombo 07',
-        experienceSummary: '1.5 yrs Barista & Events',
+        city: 'Colombo',
+        skills: const ['Brand Promoter', 'Cashier', 'Data Entry'],
+        languages: const ['Sinhala', 'English', 'Tamil'],
+        availability: const ['Flexible', 'Weekends'],
+        onboardingCompleted: true,
         isUniStudent: true,
         universityName: 'University of Colombo',
         isVerified: true,
@@ -882,11 +1073,16 @@ class EarnziService {
       UserProfile(
         id: 'worker-demo-3',
         fullName: 'Amila Silva',
-        email: 'amila@earnzi.lk',
+        email: '',
         phone: '94763456789',
         whatsapp: '94763456789',
         city: 'Maharagama',
-        experienceSummary: '1 yr Events & Retail',
+        skills: const ['Bike Rider', 'Delivery Helper', 'Packing & Sorting'],
+        languages: const ['Sinhala'],
+        hasBike: true,
+        hasLicense: true,
+        availability: const ['Flexible'],
+        onboardingCompleted: true,
         isUniStudent: false,
         isVerified: true,
         verificationStatus: 'approved',

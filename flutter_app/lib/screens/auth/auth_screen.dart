@@ -4,42 +4,74 @@ import '../../models/user_profile.dart';
 import '../../services/supabase_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/earnzi_logo.dart';
+import '../../widgets/quick_signup_sheet.dart';
 
+/// Step 1 — Free Instant Sign-Up & Sign-In Screen:
+/// - 1-tap Google Sign-In or lightweight Email & Password (zero SMS OTP, zero CV)
+/// - Subtle "Browse shifts first" button to explore as a Guest
+/// - Supports Employer account creation without adding clutter to Worker sign-up
 class AuthScreen extends StatefulWidget {
   final ValueChanged<UserProfile> onAuthenticated;
+  final VoidCallback? onBrowseAsGuest;
+  final bool initialSignUp;
 
-  const AuthScreen({super.key, required this.onAuthenticated});
+  const AuthScreen({
+    super.key,
+    required this.onAuthenticated,
+    this.onBrowseAsGuest,
+    this.initialSignUp = true,
+  });
 
   @override
   State<AuthScreen> createState() => _AuthScreenState();
 }
 
 class _AuthScreenState extends State<AuthScreen> {
-  bool _isSignUp = false;
+  late bool _isSignUp;
   String _selectedRole = 'worker'; // 'worker' or 'employer'
-  bool _isUniStudent = false;
   String _employerType = 'business';
   bool _loading = false;
+  bool _googleLoading = false;
   bool _obscurePassword = true;
 
-  final _nameCtrl = TextEditingController();
   final _emailCtrl = TextEditingController();
   final _passwordCtrl = TextEditingController();
+
+  // Employer-only fields (kept off worker Step 1 for < 60s onboarding)
+  final _nameCtrl = TextEditingController();
   final _phoneCtrl = TextEditingController();
   final _cityCtrl = TextEditingController(text: 'Colombo');
-  final _uniCtrl = TextEditingController();
   final _businessCtrl = TextEditingController();
 
   @override
+  void initState() {
+    super.initState();
+    _isSignUp = widget.initialSignUp;
+  }
+
+  @override
   void dispose() {
-    _nameCtrl.dispose();
     _emailCtrl.dispose();
     _passwordCtrl.dispose();
+    _nameCtrl.dispose();
     _phoneCtrl.dispose();
     _cityCtrl.dispose();
-    _uniCtrl.dispose();
     _businessCtrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _continueWithGoogle() async {
+    setState(() => _googleLoading = true);
+    try {
+      final demoProfile = await EarnziService.instance.signInWithGoogle();
+      if (demoProfile != null && mounted) {
+        widget.onAuthenticated(demoProfile);
+      }
+    } catch (e) {
+      _showError(e.toString().replaceFirst('Exception: ', ''));
+    } finally {
+      if (mounted) setState(() => _googleLoading = false);
+    }
   }
 
   Future<void> _submit() async {
@@ -55,25 +87,33 @@ class _AuthScreenState extends State<AuthScreen> {
         _showError('Password must be at least 6 characters.');
         return;
       }
-      if (_isSignUp && _nameCtrl.text.trim().isEmpty) {
-        _showError('Please enter your full name.');
-        return;
-      }
-      if (_isSignUp && _phoneCtrl.text.trim().length < 9) {
-        _showError('Please enter your active mobile / WhatsApp number.');
-        return;
+      if (_isSignUp && _selectedRole == 'employer') {
+        if (_nameCtrl.text.trim().isEmpty) {
+          _showError('Please enter your full name.');
+          return;
+        }
+        if (_phoneCtrl.text.trim().length < 9) {
+          _showError('Please enter your active mobile / WhatsApp number.');
+          return;
+        }
       }
     }
 
     setState(() => _loading = true);
     try {
       final UserProfile profile;
-      if (_isSignUp) {
+      if (_isSignUp && _selectedRole == 'worker') {
+        // Step 1 instant worker signup -> transitions immediately to Step 2 Quick Setup
+        profile = await EarnziService.instance.signUpWorkerQuick(
+          email: email.isEmpty ? 'kasun@earnzi.lk' : email,
+          password: password.isEmpty ? 'demo1234' : password,
+        );
+      } else if (_isSignUp && _selectedRole == 'employer') {
         profile = await EarnziService.instance.signUp(
           fullName: _nameCtrl.text.trim().isEmpty
-              ? 'Kasun Perera'
+              ? 'Employer Partner'
               : _nameCtrl.text.trim(),
-          email: email.isEmpty ? 'kasun@earnzi.lk' : email,
+          email: email.isEmpty ? 'employer@earnzi.lk' : email,
           password: password.isEmpty ? 'demo1234' : password,
           phone: _phoneCtrl.text.trim().isEmpty
               ? '0771234567'
@@ -81,15 +121,9 @@ class _AuthScreenState extends State<AuthScreen> {
           city: _cityCtrl.text.trim().isEmpty
               ? 'Colombo'
               : _cityCtrl.text.trim(),
-          role: _selectedRole,
-          isUniStudent: _selectedRole == 'worker' && _isUniStudent,
-          universityName: _selectedRole == 'worker' && _isUniStudent
-              ? _uniCtrl.text.trim()
-              : null,
-          employerType: _selectedRole == 'employer' ? _employerType : null,
-          businessName: _selectedRole == 'employer'
-              ? _businessCtrl.text.trim()
-              : null,
+          role: 'employer',
+          employerType: _employerType,
+          businessName: _businessCtrl.text.trim(),
         );
       } else {
         profile = await EarnziService.instance.signIn(
@@ -162,10 +196,10 @@ class _AuthScreenState extends State<AuthScreen> {
               }
             } catch (e) {
               final raw = e.toString().replaceFirst('Exception: ', '');
-              final friendly = raw.toLowerCase().contains('rate') ||
-                      raw.contains('429')
-                  ? 'Too many reset requests right now. Please wait a few minutes and try again.'
-                  : raw;
+              final friendly =
+                  raw.toLowerCase().contains('rate') || raw.contains('429')
+                      ? 'Too many reset requests right now. Please wait a few minutes and try again.'
+                      : raw;
               if (ctx.mounted) {
                 setDialogState(() {
                   sending = false;
@@ -279,9 +313,21 @@ class _AuthScreenState extends State<AuthScreen> {
   @override
   Widget build(BuildContext context) {
     final isDemo = !AppConfig.isSupabaseConfigured;
+    final busy = _loading || _googleLoading;
+    final isWorkerSignUp = _isSignUp && _selectedRole == 'worker';
 
     return Scaffold(
       backgroundColor: AppColors.background,
+      appBar: widget.onBrowseAsGuest != null
+          ? AppBar(
+              backgroundColor: Colors.transparent,
+              elevation: 0,
+              leading: IconButton(
+                icon: const Icon(Icons.arrow_back_rounded),
+                onPressed: busy ? null : widget.onBrowseAsGuest,
+              ),
+            )
+          : null,
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
@@ -312,38 +358,47 @@ class _AuthScreenState extends State<AuthScreen> {
                         subtitle: AppConfig.appTagline,
                       ),
                     ),
-                    const SizedBox(height: 18),
-                    if (isDemo)
-                      Container(
-                        padding: const EdgeInsets.all(10),
-                        margin: const EdgeInsets.only(bottom: 16),
-                        decoration: BoxDecoration(
-                          color: AppColors.primarySoft,
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(color: AppColors.primaryBorder),
-                        ),
-                        child: const Text(
-                          'Preview Mode active — choose Worker or Employer below and tap Continue to explore EarnZI!',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            color: AppColors.primaryDark,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
+                    const SizedBox(height: 14),
 
-                    // Role Selector (Always visible on SignUp or Demo Mode)
-                    if (_isSignUp || isDemo) ...[
-                      const Text(
-                        'I want to use EarnZI as:',
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                          color: AppColors.textSecondary,
+                    // Subtle Step 1 indicator for Worker Sign-Up
+                    if (isWorkerSignUp) ...[
+                      Row(
+                        children: [
+                          const Text(
+                            'Step 1 of 3',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w800,
+                              color: AppColors.primary,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          const Expanded(
+                            child: Text(
+                              'Free Instant Sign-Up • Under 60 seconds',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: AppColors.textSecondary,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(6),
+                        child: const LinearProgressIndicator(
+                          value: 1 / 3,
+                          minHeight: 5,
+                          backgroundColor: AppColors.primarySoft,
+                          color: AppColors.primary,
                         ),
                       ),
-                      const SizedBox(height: 8),
+                      const SizedBox(height: 16),
+                    ],
+
+                    // Role Selector on SignUp or Demo Mode
+                    if (_isSignUp || isDemo) ...[
                       Row(
                         children: [
                           Expanded(
@@ -372,7 +427,35 @@ class _AuthScreenState extends State<AuthScreen> {
                       const SizedBox(height: 16),
                     ],
 
-                    if (_isSignUp) ...[
+                    // 1-Tap Google Sign-In for Workers & Returning Users
+                    if (_selectedRole == 'worker' || !_isSignUp) ...[
+                      GoogleSignInButton(
+                        onPressed: busy ? null : _continueWithGoogle,
+                        loading: _googleLoading,
+                      ),
+                      const SizedBox(height: 14),
+                      const Row(
+                        children: [
+                          Expanded(child: Divider(color: AppColors.border)),
+                          Padding(
+                            padding: EdgeInsets.symmetric(horizontal: 10),
+                            child: Text(
+                              'or with email',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: AppColors.textMuted,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                          Expanded(child: Divider(color: AppColors.border)),
+                        ],
+                      ),
+                      const SizedBox(height: 14),
+                    ],
+
+                    // Employer-only signup fields
+                    if (_isSignUp && _selectedRole == 'employer') ...[
                       TextField(
                         controller: _nameCtrl,
                         textCapitalization: TextCapitalization.words,
@@ -401,68 +484,39 @@ class _AuthScreenState extends State<AuthScreen> {
                         ),
                       ),
                       const SizedBox(height: 10),
-                      if (_selectedRole == 'worker') ...[
-                        CheckboxListTile(
-                          value: _isUniStudent,
-                          onChanged: (v) =>
-                              setState(() => _isUniStudent = v ?? false),
-                          activeColor: AppColors.primary,
-                          contentPadding: EdgeInsets.zero,
-                          controlAffinity: ListTileControlAffinity.leading,
-                          title: const Text(
-                            'I am a University Student',
-                            style: TextStyle(
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w600,
+                      Row(
+                        children: [
+                          Expanded(
+                            child: ChoiceChip(
+                              label: const Text('Business / Shop'),
+                              selected: _employerType == 'business',
+                              selectedColor: AppColors.primarySoft,
+                              onSelected: (_) =>
+                                  setState(() => _employerType = 'business'),
                             ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: ChoiceChip(
+                              label: const Text('Individual'),
+                              selected: _employerType == 'individual',
+                              selectedColor: AppColors.primarySoft,
+                              onSelected: (_) =>
+                                  setState(() => _employerType = 'individual'),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      if (_employerType == 'business') ...[
+                        TextField(
+                          controller: _businessCtrl,
+                          decoration: const InputDecoration(
+                            labelText: 'Business / Cafe / Brand Name',
+                            prefixIcon: Icon(Icons.business_outlined),
                           ),
                         ),
-                        if (_isUniStudent) ...[
-                          TextField(
-                            controller: _uniCtrl,
-                            decoration: const InputDecoration(
-                              labelText: 'University Name',
-                              hintText: 'e.g. USJ, UOC, UOM, SLIIT, NSBM',
-                              prefixIcon: Icon(Icons.school_outlined),
-                            ),
-                          ),
-                          const SizedBox(height: 12),
-                        ],
-                      ] else ...[
-                        Row(
-                          children: [
-                            Expanded(
-                              child: ChoiceChip(
-                                label: const Text('Business / Shop'),
-                                selected: _employerType == 'business',
-                                selectedColor: AppColors.primarySoft,
-                                onSelected: (_) =>
-                                    setState(() => _employerType = 'business'),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: ChoiceChip(
-                                label: const Text('Individual'),
-                                selected: _employerType == 'individual',
-                                selectedColor: AppColors.primarySoft,
-                                onSelected: (_) => setState(
-                                    () => _employerType = 'individual'),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 10),
-                        if (_employerType == 'business') ...[
-                          TextField(
-                            controller: _businessCtrl,
-                            decoration: const InputDecoration(
-                              labelText: 'Business / Cafe / Brand Name',
-                              prefixIcon: Icon(Icons.business_outlined),
-                            ),
-                          ),
-                          const SizedBox(height: 12),
-                        ],
+                        const SizedBox(height: 12),
                       ],
                     ],
 
@@ -478,8 +532,12 @@ class _AuthScreenState extends State<AuthScreen> {
                     TextField(
                       controller: _passwordCtrl,
                       obscureText: _obscurePassword,
+                      onSubmitted: (_) {
+                        if (!busy) _submit();
+                      },
                       decoration: InputDecoration(
                         labelText: 'Password',
+                        hintText: _isSignUp ? 'Min. 6 characters' : null,
                         prefixIcon: const Icon(Icons.lock_outline_rounded),
                         suffixIcon: IconButton(
                           tooltip: _obscurePassword
@@ -502,7 +560,7 @@ class _AuthScreenState extends State<AuthScreen> {
                       Align(
                         alignment: Alignment.centerRight,
                         child: TextButton.icon(
-                          onPressed: _loading ? null : _showForgotPasswordDialog,
+                          onPressed: busy ? null : _showForgotPasswordDialog,
                           style: TextButton.styleFrom(
                             foregroundColor: AppColors.primaryDark,
                             padding: const EdgeInsets.symmetric(
@@ -527,7 +585,7 @@ class _AuthScreenState extends State<AuthScreen> {
                     SizedBox(
                       height: 50,
                       child: ElevatedButton(
-                        onPressed: _loading ? null : _submit,
+                        onPressed: busy ? null : _submit,
                         child: _loading
                             ? const SizedBox(
                                 width: 22,
@@ -538,15 +596,19 @@ class _AuthScreenState extends State<AuthScreen> {
                                 ),
                               )
                             : Text(
-                                isDemo
-                                    ? 'Continue to EarnZI (${_selectedRole == 'worker' ? 'Worker' : 'Employer'})'
-                                    : (_isSignUp ? 'Create Account' : 'Sign In'),
+                                isWorkerSignUp
+                                    ? 'Continue'
+                                    : (_isSignUp
+                                        ? 'Create Employer Account'
+                                        : 'Sign In'),
                               ),
                       ),
                     ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 10),
                     TextButton(
-                      onPressed: () => setState(() => _isSignUp = !_isSignUp),
+                      onPressed: busy
+                          ? null
+                          : () => setState(() => _isSignUp = !_isSignUp),
                       child: Text(
                         _isSignUp
                             ? 'Already have an account? Sign In'
@@ -557,6 +619,24 @@ class _AuthScreenState extends State<AuthScreen> {
                         ),
                       ),
                     ),
+                    if (widget.onBrowseAsGuest != null) ...[
+                      const SizedBox(height: 2),
+                      TextButton.icon(
+                        onPressed: busy ? null : widget.onBrowseAsGuest,
+                        style: TextButton.styleFrom(
+                          foregroundColor: AppColors.textSecondary,
+                          visualDensity: VisualDensity.compact,
+                        ),
+                        icon: const Icon(Icons.explore_outlined, size: 17),
+                        label: const Text(
+                          'Browse shifts first',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               ),
