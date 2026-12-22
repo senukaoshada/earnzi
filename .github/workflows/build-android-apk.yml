@@ -67,13 +67,15 @@ jobs:
           if perms:
               txt = txt.replace("<application", "\n".join(perms) + "\n    <application", 1)
           # Deep link intent-filter for Supabase Google OAuth callback (com.earnzi.earnzi://login-callback/)
-          oauth_intent = """            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="com.earnzi.earnzi" android:host="login-callback" />
-            </intent-filter>
-        </activity>"""
+          oauth_intent = "\n".join([
+              "            <intent-filter>",
+              '                <action android:name="android.intent.action.VIEW" />',
+              '                <category android:name="android.intent.category.DEFAULT" />',
+              '                <category android:name="android.intent.category.BROWSABLE" />',
+              '                <data android:scheme="com.earnzi.earnzi" android:host="login-callback" />',
+              "            </intent-filter>",
+              "        </activity>",
+          ])
           if 'android:host="login-callback"' not in txt:
               txt = txt.replace("</activity>", oauth_intent, 1)
           manifest.write_text(txt)
