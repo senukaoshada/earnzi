@@ -1,9 +1,14 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import '../../models/notification_model.dart';
 import '../../models/user_profile.dart';
+import '../../services/notification_service.dart';
 import '../../services/pending_shift_service.dart';
 import '../../services/supabase_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/earnzi_logo.dart';
+import '../../widgets/notifications_sheet.dart';
 import '../../widgets/quick_signup_sheet.dart';
 import 'earnings_screen.dart';
 import 'explore_screen.dart';
@@ -11,7 +16,7 @@ import 'my_shifts_screen.dart';
 import 'shift_detail_screen.dart';
 import 'worker_profile_screen.dart';
 
-/// Worker Bottom Nav Shell supporting Guest Browsing First:
+/// Worker Bottom Nav Shell supporting Guest Browsing First & Realtime Notifications:
 /// Explore | My Shifts | Earnings | Profile
 class WorkerShell extends StatefulWidget {
   final UserProfile? profile;
@@ -38,11 +43,24 @@ class WorkerShell extends StatefulWidget {
 class _WorkerShellState extends State<WorkerShell> {
   int _index = 0;
   bool _checkingPending = false;
+  List<AppNotification> _notifications = [];
+  RealtimeChannel? _notifChannel;
+  StreamSubscription<({String title, String body})>? _fcmSub;
+
+  int get _unreadCount => _notifications.where((n) => !n.isRead).length;
 
   @override
   void initState() {
     super.initState();
     _resumePendingShiftIfNeeded();
+    _setupNotifications();
+  }
+
+  @override
+  void dispose() {
+    EarnziService.instance.unsubscribeChannel(_notifChannel);
+    _fcmSub?.cancel();
+    super.dispose();
   }
 
   @override
@@ -55,6 +73,83 @@ class _WorkerShellState extends State<WorkerShell> {
     if (becameReady) {
       _resumePendingShiftIfNeeded();
     }
+    if (oldWidget.profile?.id != widget.profile?.id) {
+      EarnziService.instance.unsubscribeChannel(_notifChannel);
+      _notifChannel = null;
+      _notifications = [];
+      _setupNotifications();
+    }
+  }
+
+  void _setupNotifications() {
+    final p = widget.profile;
+    if (p == null) return;
+    _loadNotifications();
+    _notifChannel = EarnziService.instance.subscribeToNotificationsRealtime(
+      p.id,
+      (notif) {
+        if (!mounted) return;
+        setState(() {
+          _notifications = [notif, ..._notifications];
+        });
+        _showLiveBanner(notif.title, notif.body);
+      },
+    );
+    _fcmSub ??= NotificationService.instance.foregroundMessages.listen((msg) {
+      if (!mounted) return;
+      _showLiveBanner(msg.title, msg.body);
+    });
+  }
+
+  Future<void> _loadNotifications() async {
+    final list = await EarnziService.instance.fetchNotifications();
+    if (mounted) setState(() => _notifications = list);
+  }
+
+  void _showLiveBanner(String title, String body) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              title,
+              style: const TextStyle(fontWeight: FontWeight.w800),
+            ),
+            if (body.isNotEmpty)
+              Text(
+                body,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 12.5),
+              ),
+          ],
+        ),
+        backgroundColor: AppColors.primaryDark,
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 4),
+        action: SnackBarAction(
+          label: 'View',
+          textColor: Colors.white,
+          onPressed: () {
+            if (mounted) setState(() => _index = 1);
+          },
+        ),
+      ),
+    );
+  }
+
+  void _openNotificationsSheet() {
+    showNotificationsSheet(
+      context: context,
+      initialNotifications: _notifications,
+      onUpdated: _loadNotifications,
+      onSelectNotification: (_) {
+        if (mounted) setState(() => _index = 1);
+      },
+    );
   }
 
   Future<void> _resumePendingShiftIfNeeded() async {
@@ -95,7 +190,11 @@ class _WorkerShellState extends State<WorkerShell> {
         onAuthenticated: widget.onAuthenticated,
       ),
       p != null
-          ? MyShiftsScreen(profile: p)
+          ? MyShiftsScreen(
+              profile: p,
+              unreadNotifications: _unreadCount,
+              onOpenNotifications: _openNotificationsSheet,
+            )
           : _GuestTabPrompt(
               icon: Icons.calendar_today_rounded,
               title: 'Track Your Upcoming Shifts',
@@ -153,23 +252,29 @@ class _WorkerShellState extends State<WorkerShell> {
           unselectedLabelStyle:
               const TextStyle(fontWeight: FontWeight.w500, fontSize: 11.5),
           elevation: 0,
-          items: const [
-            BottomNavigationBarItem(
+          items: [
+            const BottomNavigationBarItem(
               icon: Icon(Icons.explore_outlined),
               activeIcon: Icon(Icons.explore_rounded),
               label: 'Explore',
             ),
             BottomNavigationBarItem(
-              icon: Icon(Icons.calendar_today_outlined),
-              activeIcon: Icon(Icons.calendar_today_rounded),
+              icon: _BadgedIcon(
+                icon: Icons.calendar_today_outlined,
+                count: _unreadCount,
+              ),
+              activeIcon: _BadgedIcon(
+                icon: Icons.calendar_today_rounded,
+                count: _unreadCount,
+              ),
               label: 'My Shifts',
             ),
-            BottomNavigationBarItem(
+            const BottomNavigationBarItem(
               icon: Icon(Icons.payments_outlined),
               activeIcon: Icon(Icons.payments_rounded),
               label: 'Earnings',
             ),
-            BottomNavigationBarItem(
+            const BottomNavigationBarItem(
               icon: Icon(Icons.person_outline_rounded),
               activeIcon: Icon(Icons.person_rounded),
               label: 'Profile',
@@ -177,6 +282,43 @@ class _WorkerShellState extends State<WorkerShell> {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _BadgedIcon extends StatelessWidget {
+  final IconData icon;
+  final int count;
+
+  const _BadgedIcon({required this.icon, required this.count});
+
+  @override
+  Widget build(BuildContext context) {
+    if (count <= 0) return Icon(icon);
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        Icon(icon),
+        Positioned(
+          right: -6,
+          top: -4,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+            decoration: BoxDecoration(
+              color: AppColors.danger,
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Text(
+              count > 9 ? '9+' : '$count',
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 9,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

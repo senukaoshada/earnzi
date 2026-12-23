@@ -139,4 +139,39 @@ class Formatters {
   static String monthYear(DateTime date) {
     return '${_months[date.month - 1]} ${date.year}';
   }
+
+  static String clockTime(DateTime dt) {
+    final local = dt.toLocal();
+    final hour12 = local.hour % 12 == 0 ? 12 : local.hour % 12;
+    final hh = hour12.toString().padLeft(2, '0');
+    final mm = local.minute.toString().padLeft(2, '0');
+    final period = local.hour >= 12 ? 'PM' : 'AM';
+    return '$hh:$mm $period';
+  }
+
+  static String clockTimeWithDate(DateTime dt) {
+    final local = dt.toLocal();
+    final now = DateTime.now();
+    final sameDay = local.year == now.year &&
+        local.month == now.month &&
+        local.day == now.day;
+    if (sameDay) return clockTime(local);
+    return '${local.day} ${_months[local.month - 1]}, ${clockTime(local)}';
+  }
+
+  static String durationMinutes(int minutes) {
+    final safe = minutes < 0 ? 0 : minutes;
+    final h = safe ~/ 60;
+    final m = safe % 60;
+    if (h == 0) return '${m}m';
+    return '${h}h ${m.toString().padLeft(2, '0')}m';
+  }
+
+  static String timeAgo(DateTime dt) {
+    final diff = DateTime.now().difference(dt.toLocal());
+    if (diff.inSeconds < 60) return 'Just now';
+    if (diff.inMinutes < 60) return '${diff.inMinutes}m ago';
+    if (diff.inHours < 24) return '${diff.inHours}h ago';
+    return '${diff.inDays}d ago';
+  }
 }

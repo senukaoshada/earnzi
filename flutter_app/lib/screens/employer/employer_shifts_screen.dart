@@ -3,17 +3,22 @@ import '../../models/shift_model.dart';
 import '../../models/user_profile.dart';
 import '../../services/supabase_service.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/notifications_sheet.dart';
 import '../../widgets/verified_badge.dart';
 import '../worker/verification_screen.dart';
 
 class EmployerShiftsScreen extends StatefulWidget {
   final UserProfile profile;
-  final VoidCallback onOpenApplicants;
+  final ValueChanged<String> onOpenShift;
+  final int unreadNotifications;
+  final VoidCallback? onOpenNotifications;
 
   const EmployerShiftsScreen({
     super.key,
     required this.profile,
-    required this.onOpenApplicants,
+    required this.onOpenShift,
+    this.unreadNotifications = 0,
+    this.onOpenNotifications,
   });
 
   @override
@@ -49,7 +54,16 @@ class _EmployerShiftsScreenState extends State<EmployerShiftsScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppColors.background,
-      appBar: AppBar(title: const Text('Posted Shifts')),
+      appBar: AppBar(
+        title: const Text('Posted Shifts'),
+        actions: [
+          if (widget.onOpenNotifications != null)
+            NotificationBellButton(
+              unreadCount: widget.unreadNotifications,
+              onTap: widget.onOpenNotifications!,
+            ),
+        ],
+      ),
       body: RefreshIndicator(
         color: AppColors.primary,
         onRefresh: _load,
@@ -86,7 +100,7 @@ class _EmployerShiftsScreenState extends State<EmployerShiftsScreen> {
                     itemBuilder: (_, i) {
                       final s = _shifts[i];
                       return InkWell(
-                        onTap: widget.onOpenApplicants,
+                        onTap: () => widget.onOpenShift(s.id),
                         borderRadius: BorderRadius.circular(16),
                         child: Container(
                           padding: const EdgeInsets.all(16),
