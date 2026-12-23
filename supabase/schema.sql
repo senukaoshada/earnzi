@@ -530,3 +530,13 @@ create policy "Admins manage app config"
   to authenticated
   using (public.is_admin())
   with check (public.is_admin());
+
+-- ============================================================================
+-- 11. TABLE & SCHEMA GRANTS (Required on modern Supabase projects alongside RLS)
+-- ============================================================================
+grant usage on schema public to anon, authenticated;
+grant select, insert, update, delete on all tables in schema public to authenticated;
+grant usage, select on all sequences in schema public to authenticated;
+grant execute on all functions in schema public to authenticated;
+grant select on public.shifts, public.app_config to anon;
+alter default privileges in schema public grant select, insert, update, delete on tables to authenticated;

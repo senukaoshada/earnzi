@@ -4,6 +4,8 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../config/app_config.dart';
 import '../models/application_model.dart';
+import '../models/notification_model.dart';
+import '../models/shift_message_model.dart';
 import '../models/shift_model.dart';
 import '../models/town_model.dart';
 import '../models/user_profile.dart';
@@ -24,6 +26,8 @@ class EarnziService {
   List<SriLankaTown>? _cachedTowns;
   final List<ShiftModel> _demoShifts = _seedDemoShifts();
   final List<ApplicationModel> _demoApplications = _seedDemoApplications();
+  final List<AppNotification> _demoNotifications = [];
+  final List<ShiftMessage> _demoMessages = [];
   final Set<String> _demoSavedIds = {};
   final Set<String> _demoFavoriteWorkerIds = {'worker-demo-1', 'worker-demo-2'};
 
@@ -33,6 +37,11 @@ class EarnziService {
   bool get isLoggedIn {
     if (!isLive) return _demoUser != null;
     return _db.auth.currentUser != null;
+  }
+
+  String? get currentUserId {
+    if (!isLive) return _demoUser?.id;
+    return _db.auth.currentUser?.id;
   }
 
   String? get accessToken {
@@ -694,13 +703,6 @@ class EarnziService {
       if (shift.isFull) {
         throw Exception('Sorry, this shift is already FULL.');
       }
-      final nextFilled = shift.slotsFilled + 1;
-      final nextStatus = nextFilled >= shift.slotsTotal ? 'filled' : 'open';
-      final updated = shift.copyWith(
-        slotsFilled: nextFilled,
-        status: nextStatus,
-      );
-      _demoShifts[idx] = updated;
       _demoApplications.insert(
         0,
         ApplicationModel(
@@ -708,18 +710,19 @@ class EarnziService {
           shiftId: shiftId,
           workerId: _demoUser?.id ?? 'worker-demo-self',
           status: 'pending',
+          attendanceStatus: 'not_started',
           note: note,
           appliedAt: DateTime.now(),
-          shift: updated,
+          shift: shift,
           worker: _demoUser,
         ),
       );
       return {
         'shift_id': shiftId,
-        'slots_total': updated.slotsTotal,
-        'slots_filled': updated.slotsFilled,
-        'slots_remaining': updated.slotsRemaining,
-        'status': updated.status,
+        'slots_total': shift.slotsTotal,
+        'slots_filled': shift.slotsFilled,
+        'slots_remaining': shift.slotsRemaining,
+        'status': shift.status,
       };
     }
 
@@ -825,34 +828,23 @@ class EarnziService {
         'contact_whatsapp': map['contact_whatsapp'],
         'onboarding_completed': true,
       });
-      return ApplicationModel(
-        id: (map['application_id'] ?? '').toString(),
-        shiftId: (map['shift_id'] ?? shiftId).toString(),
-        workerId: (map['worker_id'] ?? '').toString(),
-        status: (map['status'] ?? 'pending').toString(),
-        note: (map['note'] ?? '').toString(),
-        appliedAt: DateTime.tryParse((map['applied_at'] ?? '').toString()) ??
-            DateTime.now(),
-        worker: worker,
-      );
+      return ApplicationModel.fromMap({
+        ...map,
+        'id': map['application_id'] ?? map['id'],
+        'shift_id': map['shift_id'] ?? shiftId,
+      }).copyWith(worker: worker);
     }).toList();
   }
 
   Future<void> updateApplicationStatus(String appId, String status) async {
+    if (status == 'accepted') {
+      await employerAcceptApplicant(appId);
+      return;
+    }
     if (!isLive) {
       final idx = _demoApplications.indexWhere((a) => a.id == appId);
       if (idx != -1) {
-        final old = _demoApplications[idx];
-        _demoApplications[idx] = ApplicationModel(
-          id: old.id,
-          shiftId: old.shiftId,
-          workerId: old.workerId,
-          status: status,
-          note: old.note,
-          appliedAt: old.appliedAt,
-          shift: old.shift,
-          worker: old.worker,
-        );
+        _demoApplications[idx] = _demoApplications[idx].copyWith(status: status);
       }
       return;
     }
@@ -860,6 +852,526 @@ class EarnziService {
       'status': status,
       'updated_at': DateTime.now().toIso8601String(),
     }).eq('id', appId);
+  }
+
+  // --------------------------------------------------------------------------
+  // FEATURE 1.3: CHECK-IN / CHECK-OUT, BULK ATTENDANCE & BACKUP REPLACEMENT
+  // --------------------------------------------------------------------------
+  void _syncDemoShiftSlots(String shiftId) {
+    final idx = _demoShifts.indexWhere((s) => s.id == shiftId);
+    if (idx == -1) return;
+    final shift = _demoShifts[idx];
+    final filled = _demoApplications
+        .where((a) =>
+            a.shiftId == shiftId &&
+            (a.status == 'accepted' || a.status == 'completed'))
+        .length;
+    final clamped = filled.clamp(0, shift.slotsTotal);
+    final nextStatus = clamped >= shift.slotsTotal ? 'filled' : 'open';
+    _demoShifts[idx] = shift.copyWith(slotsFilled: clamped, status: nextStatus);
+  }
+
+  Future<Map<String, dynamic>> employerAcceptApplicant(
+    String appId, {
+    bool isBackup = false,
+  }) async {
+    if (!isLive) {
+      final idx = _demoApplications.indexWhere((a) => a.id == appId);
+      if (idx == -1) throw Exception('Application not found.');
+      final app = _demoApplications[idx];
+      _demoApplications[idx] = app.copyWith(
+        status: 'accepted',
+        attendanceStatus: 'not_started',
+      );
+      _syncDemoShiftSlots(app.shiftId);
+      final s = _demoShifts.firstWhere(
+        (sh) => sh.id == app.shiftId,
+        orElse: () => _demoShifts.first,
+      );
+      return {
+        'application_id': appId,
+        'shift_id': app.shiftId,
+        'slots_total': s.slotsTotal,
+        'slots_filled': s.slotsFilled,
+        'slots_remaining': s.slotsRemaining,
+        'shift_status': s.status,
+      };
+    }
+
+    final res = await _db.rpc(
+      'employer_accept_applicant',
+      params: {
+        'p_application_id': appId,
+        'p_is_backup': isBackup,
+      },
+    );
+    if (res is Map<String, dynamic>) return res;
+    return {'application_id': appId};
+  }
+
+  Future<void> workerRequestCheckIn(String appId) async {
+    if (!isLive) {
+      final idx = _demoApplications.indexWhere((a) => a.id == appId);
+      if (idx == -1) throw Exception('Booking not found.');
+      _demoApplications[idx] = _demoApplications[idx].copyWith(
+        attendanceStatus: 'check_in_pending',
+        checkInAt: DateTime.now(),
+        checkInSource: 'worker',
+      );
+      return;
+    }
+    await _db.rpc(
+      'worker_request_check_in',
+      params: {'p_application_id': appId},
+    );
+  }
+
+  Future<void> workerRequestCheckOut(String appId) async {
+    if (!isLive) {
+      final idx = _demoApplications.indexWhere((a) => a.id == appId);
+      if (idx == -1) throw Exception('Booking not found.');
+      final app = _demoApplications[idx];
+      final now = DateTime.now();
+      if (app.checkInAt == null || !now.isAfter(app.checkInAt!)) {
+        throw Exception('Check-out time must be after your check-in time.');
+      }
+      _demoApplications[idx] = app.copyWith(
+        attendanceStatus: 'check_out_pending',
+        checkOutAt: now,
+        checkOutSource: 'worker',
+      );
+      return;
+    }
+    await _db.rpc(
+      'worker_request_check_out',
+      params: {'p_application_id': appId},
+    );
+  }
+
+  Future<int> employerConfirmCheckIn(List<String> appIds) async {
+    if (appIds.isEmpty) return 0;
+    if (!isLive) {
+      int count = 0;
+      for (final id in appIds) {
+        final idx = _demoApplications.indexWhere((a) => a.id == id);
+        if (idx != -1 && _demoApplications[idx].isCheckInPending) {
+          _demoApplications[idx] = _demoApplications[idx].copyWith(
+            attendanceStatus: 'checked_in',
+            checkInConfirmedAt: DateTime.now(),
+          );
+          count++;
+        }
+      }
+      return count;
+    }
+    final res = await _db.rpc(
+      'employer_confirm_check_in',
+      params: {'p_application_ids': appIds},
+    );
+    if (res is Map) {
+      return (res['confirmed_count'] as num?)?.toInt() ?? appIds.length;
+    }
+    return appIds.length;
+  }
+
+  Future<void> employerRejectCheckIn(String appId) async {
+    if (!isLive) {
+      final idx = _demoApplications.indexWhere((a) => a.id == appId);
+      if (idx != -1) {
+        _demoApplications[idx] = _demoApplications[idx].copyWith(
+          attendanceStatus: 'not_started',
+          clearCheckInAt: true,
+          clearCheckInSource: true,
+        );
+      }
+      return;
+    }
+    await _db.rpc(
+      'employer_reject_check_in',
+      params: {'p_application_id': appId},
+    );
+  }
+
+  Future<int> employerConfirmCheckOut(List<String> appIds) async {
+    if (appIds.isEmpty) return 0;
+    if (!isLive) {
+      int count = 0;
+      for (final id in appIds) {
+        final idx = _demoApplications.indexWhere((a) => a.id == id);
+        if (idx != -1 && _demoApplications[idx].isCheckOutPending) {
+          final app = _demoApplications[idx];
+          final mins = (app.checkInAt != null && app.checkOutAt != null)
+              ? app.checkOutAt!.difference(app.checkInAt!).inMinutes.clamp(1, 99999)
+              : 60;
+          _demoApplications[idx] = app.copyWith(
+            status: 'completed',
+            attendanceStatus: 'completed',
+            workedMinutes: mins,
+            checkOutConfirmedAt: DateTime.now(),
+          );
+          count++;
+        }
+      }
+      return count;
+    }
+    final res = await _db.rpc(
+      'employer_confirm_check_out',
+      params: {'p_application_ids': appIds},
+    );
+    if (res is Map) {
+      return (res['confirmed_count'] as num?)?.toInt() ?? appIds.length;
+    }
+    return appIds.length;
+  }
+
+  Future<void> employerRejectCheckOut(String appId) async {
+    if (!isLive) {
+      final idx = _demoApplications.indexWhere((a) => a.id == appId);
+      if (idx != -1) {
+        _demoApplications[idx] = _demoApplications[idx].copyWith(
+          attendanceStatus: 'checked_in',
+          clearCheckOutAt: true,
+          clearCheckOutSource: true,
+        );
+      }
+      return;
+    }
+    await _db.rpc(
+      'employer_reject_check_out',
+      params: {'p_application_id': appId},
+    );
+  }
+
+  Future<int> employerManualCheckIn(
+    List<String> appIds, {
+    DateTime? checkInAt,
+  }) async {
+    if (appIds.isEmpty) return 0;
+    final targetTime = checkInAt ?? DateTime.now();
+    if (!isLive) {
+      int count = 0;
+      for (final id in appIds) {
+        final idx = _demoApplications.indexWhere((a) => a.id == id);
+        if (idx != -1) {
+          _demoApplications[idx] = _demoApplications[idx].copyWith(
+            attendanceStatus: 'checked_in',
+            checkInAt: targetTime,
+            checkInSource: 'employer_manual',
+            checkInConfirmedAt: DateTime.now(),
+          );
+          count++;
+        }
+      }
+      return count;
+    }
+    final res = await _db.rpc(
+      'employer_manual_check_in',
+      params: {
+        'p_application_ids': appIds,
+        'p_check_in_at': checkInAt?.toUtc().toIso8601String(),
+      },
+    );
+    if (res is Map) {
+      return (res['updated_count'] as num?)?.toInt() ?? appIds.length;
+    }
+    return appIds.length;
+  }
+
+  Future<int> employerManualCheckOut(
+    List<String> appIds, {
+    DateTime? checkOutAt,
+  }) async {
+    if (appIds.isEmpty) return 0;
+    final targetTime = checkOutAt ?? DateTime.now();
+    if (!isLive) {
+      // Validate all first
+      for (final id in appIds) {
+        final idx = _demoApplications.indexWhere((a) => a.id == id);
+        if (idx == -1) continue;
+        final app = _demoApplications[idx];
+        if (app.checkInAt == null || !targetTime.isAfter(app.checkInAt!)) {
+          throw Exception(
+            'Check-out time must be strictly after ${app.worker?.fullName ?? 'Worker'}\'s check-in time.',
+          );
+        }
+      }
+      int count = 0;
+      for (final id in appIds) {
+        final idx = _demoApplications.indexWhere((a) => a.id == id);
+        if (idx == -1) continue;
+        final app = _demoApplications[idx];
+        final mins =
+            targetTime.difference(app.checkInAt!).inMinutes.clamp(1, 99999);
+        _demoApplications[idx] = app.copyWith(
+          status: 'completed',
+          attendanceStatus: 'completed',
+          checkOutAt: targetTime,
+          checkOutSource: 'employer_manual',
+          workedMinutes: mins,
+          checkOutConfirmedAt: DateTime.now(),
+        );
+        count++;
+      }
+      return count;
+    }
+    final res = await _db.rpc(
+      'employer_manual_check_out',
+      params: {
+        'p_application_ids': appIds,
+        'p_check_out_at': checkOutAt?.toUtc().toIso8601String(),
+      },
+    );
+    if (res is Map) {
+      return (res['updated_count'] as num?)?.toInt() ?? appIds.length;
+    }
+    return appIds.length;
+  }
+
+  Future<Map<String, dynamic>> employerMarkAbsent(String appId) async {
+    if (!isLive) {
+      final idx = _demoApplications.indexWhere((a) => a.id == appId);
+      if (idx == -1) throw Exception('Booking not found.');
+      final app = _demoApplications[idx];
+      _demoApplications[idx] = app.copyWith(
+        status: 'absent',
+        attendanceStatus: 'absent',
+        absentMarkedAt: DateTime.now(),
+        clearCheckInAt: true,
+        clearCheckInSource: true,
+      );
+      _syncDemoShiftSlots(app.shiftId);
+      final s = _demoShifts.firstWhere(
+        (sh) => sh.id == app.shiftId,
+        orElse: () => _demoShifts.first,
+      );
+      final backups = _demoApplications
+          .where((a) => a.shiftId == app.shiftId && a.status == 'pending')
+          .length;
+      return {
+        'application_id': appId,
+        'shift_id': app.shiftId,
+        'slots_total': s.slotsTotal,
+        'slots_filled': s.slotsFilled,
+        'slots_remaining': s.slotsRemaining,
+        'shift_status': s.status,
+        'backup_applicants_count': backups,
+      };
+    }
+
+    final res = await _db.rpc(
+      'employer_mark_absent',
+      params: {'p_application_id': appId},
+    );
+    if (res is Map<String, dynamic>) return res;
+    return {'application_id': appId};
+  }
+
+  // --------------------------------------------------------------------------
+  // REALTIME SUBSCRIPTIONS (APPLICATIONS, NOTIFICATIONS, IN-APP CHAT)
+  // --------------------------------------------------------------------------
+  RealtimeChannel? subscribeToApplicationsRealtime({
+    String? shiftId,
+    String? workerId,
+    required void Function() onChanged,
+  }) {
+    if (!isLive) return null;
+    PostgresChangeFilter? filter;
+    if (shiftId != null && shiftId.isNotEmpty) {
+      filter = PostgresChangeFilter(
+        type: PostgresChangeFilterType.eq,
+        column: 'shift_id',
+        value: shiftId,
+      );
+    } else if (workerId != null && workerId.isNotEmpty) {
+      filter = PostgresChangeFilter(
+        type: PostgresChangeFilterType.eq,
+        column: 'worker_id',
+        value: workerId,
+      );
+    }
+
+    final channel = _db
+        .channel('earnzi-apps-live-${DateTime.now().millisecondsSinceEpoch}')
+        .onPostgresChanges(
+          event: PostgresChangeEvent.all,
+          schema: 'public',
+          table: 'applications',
+          filter: filter,
+          callback: (_) => onChanged(),
+        )
+        .subscribe();
+    return channel;
+  }
+
+  RealtimeChannel? subscribeToNotificationsRealtime(
+    String userId,
+    void Function(AppNotification notification) onNotification,
+  ) {
+    if (!isLive || userId.isEmpty) return null;
+    final channel = _db
+        .channel('earnzi-notif-live-${DateTime.now().millisecondsSinceEpoch}')
+        .onPostgresChanges(
+          event: PostgresChangeEvent.insert,
+          schema: 'public',
+          table: 'notifications',
+          filter: PostgresChangeFilter(
+            type: PostgresChangeFilterType.eq,
+            column: 'user_id',
+            value: userId,
+          ),
+          callback: (payload) {
+            if (payload.newRecord.isNotEmpty) {
+              onNotification(
+                AppNotification.fromMap(
+                  Map<String, dynamic>.from(payload.newRecord),
+                ),
+              );
+            }
+          },
+        )
+        .subscribe();
+    return channel;
+  }
+
+  Future<List<AppNotification>> fetchNotifications({int limit = 30}) async {
+    if (!isLive) return List<AppNotification>.from(_demoNotifications);
+    final uid = _db.auth.currentUser?.id;
+    if (uid == null) return [];
+    try {
+      final rows = await _db
+          .from('notifications')
+          .select()
+          .eq('user_id', uid)
+          .order('created_at', ascending: false)
+          .limit(limit);
+      return (rows as List)
+          .map((e) => AppNotification.fromMap(Map<String, dynamic>.from(e as Map)))
+          .toList();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  Future<void> markNotificationRead(String notificationId) async {
+    if (!isLive) {
+      final idx = _demoNotifications.indexWhere((n) => n.id == notificationId);
+      if (idx != -1) {
+        _demoNotifications[idx] = _demoNotifications[idx].copyWith(isRead: true);
+      }
+      return;
+    }
+    try {
+      await _db
+          .from('notifications')
+          .update({'is_read': true})
+          .eq('id', notificationId);
+    } catch (_) {}
+  }
+
+  Future<void> markAllNotificationsRead() async {
+    if (!isLive) {
+      for (int i = 0; i < _demoNotifications.length; i++) {
+        _demoNotifications[i] = _demoNotifications[i].copyWith(isRead: true);
+      }
+      return;
+    }
+    final uid = _db.auth.currentUser?.id;
+    if (uid == null) return;
+    try {
+      await _db
+          .from('notifications')
+          .update({'is_read': true})
+          .eq('user_id', uid)
+          .eq('is_read', false);
+    } catch (_) {}
+  }
+
+  // --------------------------------------------------------------------------
+  // 100% IN-APP SHIFT CHAT
+  // --------------------------------------------------------------------------
+  Future<List<ShiftMessage>> fetchShiftMessages(String applicationId) async {
+    if (!isLive) {
+      return _demoMessages
+          .where((m) => m.applicationId == applicationId)
+          .toList();
+    }
+    final rows = await _db
+        .from('shift_messages')
+        .select()
+        .eq('application_id', applicationId)
+        .order('created_at', ascending: true);
+    return (rows as List)
+        .map((e) => ShiftMessage.fromMap(Map<String, dynamic>.from(e as Map)))
+        .toList();
+  }
+
+  Future<ShiftMessage> sendShiftMessage({
+    required String shiftId,
+    required String applicationId,
+    required String recipientId,
+    required String body,
+  }) async {
+    final trimmed = body.trim();
+    if (trimmed.isEmpty) {
+      throw Exception('Message cannot be empty.');
+    }
+    if (!isLive) {
+      final msg = ShiftMessage(
+        id: 'msg-${DateTime.now().millisecondsSinceEpoch}',
+        shiftId: shiftId,
+        applicationId: applicationId,
+        senderId: _demoUser?.id ?? 'demo-self',
+        recipientId: recipientId,
+        body: trimmed,
+        createdAt: DateTime.now(),
+      );
+      _demoMessages.add(msg);
+      return msg;
+    }
+    final uid = _db.auth.currentUser?.id;
+    if (uid == null) throw Exception('Authentication required.');
+    final row = await _db
+        .from('shift_messages')
+        .insert({
+          'shift_id': shiftId,
+          'application_id': applicationId,
+          'sender_id': uid,
+          'recipient_id': recipientId,
+          'body': trimmed,
+        })
+        .select()
+        .single();
+    return ShiftMessage.fromMap(Map<String, dynamic>.from(row));
+  }
+
+  RealtimeChannel? subscribeToShiftMessagesRealtime(
+    String applicationId,
+    void Function(ShiftMessage msg) onMessage,
+  ) {
+    if (!isLive || applicationId.isEmpty) return null;
+    final channel = _db
+        .channel('earnzi-chat-$applicationId-${DateTime.now().millisecondsSinceEpoch}')
+        .onPostgresChanges(
+          event: PostgresChangeEvent.insert,
+          schema: 'public',
+          table: 'shift_messages',
+          filter: PostgresChangeFilter(
+            type: PostgresChangeFilterType.eq,
+            column: 'application_id',
+            value: applicationId,
+          ),
+          callback: (payload) {
+            if (payload.newRecord.isNotEmpty) {
+              onMessage(
+                ShiftMessage.fromMap(
+                  Map<String, dynamic>.from(payload.newRecord),
+                ),
+              );
+            }
+          },
+        )
+        .subscribe();
+    return channel;
   }
 
   Future<List<UserProfile>> fetchFavoriteCrew() async {

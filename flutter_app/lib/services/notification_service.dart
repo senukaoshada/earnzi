@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
@@ -10,6 +11,11 @@ class NotificationService {
   static final NotificationService instance = NotificationService._();
 
   bool _initialized = false;
+  final StreamController<({String title, String body})> _foregroundController =
+      StreamController<({String title, String body})>.broadcast();
+
+  Stream<({String title, String body})> get foregroundMessages =>
+      _foregroundController.stream;
 
   Future<void> initialize() async {
     if (_initialized || kIsWeb) return;
@@ -29,6 +35,14 @@ class NotificationService {
 
       messaging.onTokenRefresh.listen((newToken) {
         EarnziService.instance.saveFcmToken(newToken);
+      });
+
+      FirebaseMessaging.onMessage.listen((RemoteMessage message) {
+        final title = message.notification?.title ?? 'EarnZI Update';
+        final body = message.notification?.body ?? '';
+        if (body.isNotEmpty) {
+          _foregroundController.add((title: title, body: body));
+        }
       });
 
       _initialized = true;

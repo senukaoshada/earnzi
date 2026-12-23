@@ -1,0 +1,662 @@
+import 'package:flutter/material.dart';
+import '../models/application_model.dart';
+import '../services/supabase_service.dart';
+import '../theme/app_theme.dart';
+
+enum ManualAttendanceMode { checkIn, checkOut }
+
+/// Single OR Bulk (All / Multi-Select) Manual Check-in / Check-out Sheet
+/// with Current Time vs Manual Time Picker and strict check-out > check-in validation.
+Future<int?> showManualAttendanceSheet({
+  required BuildContext context,
+  required ManualAttendanceMode mode,
+  required List<ApplicationModel> eligibleApplications,
+  String? singleApplicationId,
+}) {
+  return showModalBottomSheet<int>(
+    context: context,
+    isScrollControlled: true,
+    backgroundColor: Colors.transparent,
+    builder: (ctx) => _ManualAttendanceSheet(
+      mode: mode,
+      eligibleApplications: eligibleApplications,
+      singleApplicationId: singleApplicationId,
+    ),
+  );
+}
+
+class _ManualAttendanceSheet extends StatefulWidget {
+  final ManualAttendanceMode mode;
+  final List<ApplicationModel> eligibleApplications;
+  final String? singleApplicationId;
+
+  const _ManualAttendanceSheet({
+    required this.mode,
+    required this.eligibleApplications,
+    this.singleApplicationId,
+  });
+
+  @override
+  State<_ManualAttendanceSheet> createState() => _ManualAttendanceSheetState();
+}
+
+class _ManualAttendanceSheetState extends State<_ManualAttendanceSheet> {
+  late Set<String> _selectedIds;
+  bool _useCurrentTime = true;
+  late DateTime _customDateTime;
+  bool _submitting = false;
+  String? _serverError;
+
+  bool get _isCheckIn => widget.mode == ManualAttendanceMode.checkIn;
+  bool get _isSingleMode => widget.singleApplicationId != null;
+
+  @override
+  void initState() {
+    super.initState();
+    _customDateTime = DateTime.now();
+    if (_isSingleMode) {
+      _selectedIds = {widget.singleApplicationId!};
+    } else {
+      _selectedIds = widget.eligibleApplications.map((a) => a.id).toSet();
+    }
+  }
+
+  DateTime get _effectiveTime =>
+      _useCurrentTime ? DateTime.now() : _customDateTime;
+
+  /// Validates that Check-out time is strictly after EVERY selected worker's check_in_at.
+  String? _computeValidationError() {
+    if (_selectedIds.isEmpty) {
+      return 'Select at least one worker.';
+    }
+    if (_isCheckIn) return null;
+
+    final target = _effectiveTime;
+    final conflicts = <String>[];
+    for (final app in widget.eligibleApplications) {
+      if (!_selectedIds.contains(app.id)) continue;
+      final name = app.worker?.fullName.isNotEmpty == true
+          ? app.worker!.fullName
+          : 'Worker';
+      if (app.checkInAt == null) {
+        conflicts.add('$name (missing check-in time)');
+      } else if (!target.isAfter(app.checkInAt!)) {
+        conflicts.add('$name (checked in at ${Formatters.clockTimeWithDate(app.checkInAt!)})');
+      }
+    }
+
+    if (conflicts.isEmpty) return null;
+    if (conflicts.length == 1) {
+      return 'Check-out time must be strictly after ${conflicts.first}. Pick a later time or unselect this worker.';
+    }
+    return 'Check-out time is too early for ${conflicts.length} selected workers: ${conflicts.join(', ')}. Pick a later time or unselect them.';
+  }
+
+  Future<void> _pickTime() async {
+    final initial = TimeOfDay.fromDateTime(_customDateTime);
+    final picked = await showTimePicker(
+      context: context,
+      initialTime: initial,
+    );
+    if (picked == null || !mounted) return;
+    setState(() {
+      _useCurrentTime = false;
+      _serverError = null;
+      _customDateTime = DateTime(
+        _customDateTime.year,
+        _customDateTime.month,
+        _customDateTime.day,
+        picked.hour,
+        picked.minute,
+      );
+    });
+  }
+
+  Future<void> _pickDate() async {
+    final now = DateTime.now();
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _customDateTime,
+      firstDate: now.subtract(const Duration(days: 7)),
+      lastDate: now.add(const Duration(days: 2)),
+    );
+    if (picked == null || !mounted) return;
+    setState(() {
+      _useCurrentTime = false;
+      _serverError = null;
+      _customDateTime = DateTime(
+        picked.year,
+        picked.month,
+        picked.day,
+        _customDateTime.hour,
+        _customDateTime.minute,
+      );
+    });
+  }
+
+  Future<void> _submit() async {
+    final err = _computeValidationError();
+    if (err != null) {
+      setState(() => _serverError = err);
+      return;
+    }
+
+    setState(() {
+      _submitting = true;
+      _serverError = null;
+    });
+
+    try {
+      final ids = _selectedIds.toList();
+      final DateTime? manualTime = _useCurrentTime ? null : _customDateTime;
+      final int updatedCount;
+      if (_isCheckIn) {
+        updatedCount = await EarnziService.instance.employerManualCheckIn(
+          ids,
+          checkInAt: manualTime,
+        );
+      } else {
+        updatedCount = await EarnziService.instance.employerManualCheckOut(
+          ids,
+          checkOutAt: manualTime,
+        );
+      }
+      if (!mounted) return;
+      Navigator.pop(context, updatedCount);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _submitting = false;
+        _serverError = e.toString().replaceFirst('Exception: ', '');
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final validationError = _computeValidationError();
+    final allSelected = _selectedIds.length == widget.eligibleApplications.length;
+    final title = _isSingleMode
+        ? (_isCheckIn ? 'Manual Check-in' : 'Manual Check-out')
+        : (_isCheckIn ? 'Bulk Manual Check-in' : 'Bulk Manual Check-out');
+
+    return Container(
+      constraints: BoxConstraints(
+        maxHeight: MediaQuery.of(context).size.height * 0.88,
+      ),
+      decoration: const BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      padding: EdgeInsets.fromLTRB(
+        20,
+        12,
+        20,
+        MediaQuery.of(context).padding.bottom + 18,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Center(
+            child: Container(
+              width: 40,
+              height: 4,
+              decoration: BoxDecoration(
+                color: AppColors.border,
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+          ),
+          const SizedBox(height: 14),
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(9),
+                decoration: BoxDecoration(
+                  color: AppColors.primarySoft,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Icon(
+                  _isCheckIn ? Icons.login_rounded : Icons.logout_rounded,
+                  color: AppColors.primary,
+                  size: 20,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: const TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w800,
+                        color: AppColors.textPrimary,
+                      ),
+                    ),
+                    const Text(
+                      'Tagged as Employer-entered • updates workers live',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: AppColors.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+
+          // Time Mode Toggle: Current Time vs Pick Exact Time
+          Row(
+            children: [
+              Expanded(
+                child: _ChoicePill(
+                  label: 'Use Current Time',
+                  icon: Icons.bolt_rounded,
+                  selected: _useCurrentTime,
+                  onTap: () => setState(() {
+                    _useCurrentTime = true;
+                    _serverError = null;
+                  }),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: _ChoicePill(
+                  label: 'Pick Exact Time',
+                  icon: Icons.access_time_rounded,
+                  selected: !_useCurrentTime,
+                  onTap: () {
+                    setState(() {
+                      _useCurrentTime = false;
+                      _serverError = null;
+                    });
+                    _pickTime();
+                  },
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+
+          // Selected Timestamp Preview Box
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            decoration: BoxDecoration(
+              color: AppColors.background,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: _useCurrentTime ? AppColors.border : AppColors.primaryBorder,
+              ),
+            ),
+            child: Row(
+              children: [
+                const Icon(
+                  Icons.schedule_rounded,
+                  size: 18,
+                  color: AppColors.primary,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        _useCurrentTime
+                            ? 'Recording Current Time'
+                            : 'Manual Time Selected',
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          color: AppColors.textSecondary,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      Text(
+                        Formatters.clockTimeWithDate(_effectiveTime),
+                        style: const TextStyle(
+                          fontSize: 15.5,
+                          fontWeight: FontWeight.w800,
+                          color: AppColors.textPrimary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (!_useCurrentTime) ...[
+                  TextButton(
+                    onPressed: _pickDate,
+                    child: const Text('Date'),
+                  ),
+                  TextButton(
+                    onPressed: _pickTime,
+                    child: const Text('Time'),
+                  ),
+                ],
+              ],
+            ),
+          ),
+
+          // Worker Multi-Select List (when Bulk Mode or >1 worker)
+          if (!_isSingleMode) ...[
+            const SizedBox(height: 14),
+            Row(
+              children: [
+                Text(
+                  'Select Workers (${_selectedIds.length}/${widget.eligibleApplications.length})',
+                  style: const TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.textPrimary,
+                  ),
+                ),
+                const Spacer(),
+                TextButton(
+                  onPressed: () {
+                    setState(() {
+                      _serverError = null;
+                      if (allSelected) {
+                        _selectedIds.clear();
+                      } else {
+                        _selectedIds =
+                            widget.eligibleApplications.map((a) => a.id).toSet();
+                      }
+                    });
+                  },
+                  child: Text(allSelected ? 'Clear All' : 'Select All'),
+                ),
+              ],
+            ),
+            Flexible(
+              child: ListView.separated(
+                shrinkWrap: true,
+                itemCount: widget.eligibleApplications.length,
+                separatorBuilder: (_, __) => const SizedBox(height: 6),
+                itemBuilder: (_, i) {
+                  final app = widget.eligibleApplications[i];
+                  final selected = _selectedIds.contains(app.id);
+                  final workerName = app.worker?.fullName.isNotEmpty == true
+                      ? app.worker!.fullName
+                      : 'Worker';
+                  final hasConflict = !_isCheckIn &&
+                      selected &&
+                      (app.checkInAt == null ||
+                          !_effectiveTime.isAfter(app.checkInAt!));
+
+                  return InkWell(
+                    onTap: () {
+                      setState(() {
+                        _serverError = null;
+                        if (selected) {
+                          _selectedIds.remove(app.id);
+                        } else {
+                          _selectedIds.add(app.id);
+                        }
+                      });
+                    },
+                    borderRadius: BorderRadius.circular(12),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 8,
+                      ),
+                      decoration: BoxDecoration(
+                        color: hasConflict
+                            ? AppColors.dangerSoft
+                            : (selected
+                                ? AppColors.primarySoft
+                                : AppColors.background),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: hasConflict
+                              ? AppColors.danger
+                              : (selected
+                                  ? AppColors.primaryBorder
+                                  : AppColors.border),
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          Checkbox(
+                            value: selected,
+                            activeColor: AppColors.primary,
+                            onChanged: (v) {
+                              setState(() {
+                                _serverError = null;
+                                if (v == true) {
+                                  _selectedIds.add(app.id);
+                                } else {
+                                  _selectedIds.remove(app.id);
+                                }
+                              });
+                            },
+                          ),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  workerName,
+                                  style: const TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w700,
+                                    color: AppColors.textPrimary,
+                                  ),
+                                ),
+                                if (!_isCheckIn && app.checkInAt != null)
+                                  Text(
+                                    'Checked in: ${Formatters.clockTimeWithDate(app.checkInAt!)}',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: hasConflict
+                                          ? AppColors.danger
+                                          : AppColors.textSecondary,
+                                      fontWeight: hasConflict
+                                          ? FontWeight.w700
+                                          : FontWeight.w500,
+                                    ),
+                                  )
+                                else
+                                  Text(
+                                    app.isCheckInPending
+                                        ? 'Check-in pending'
+                                        : 'Booked • Upcoming',
+                                    style: const TextStyle(
+                                      fontSize: 12,
+                                      color: AppColors.textSecondary,
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ] else ...[
+            const SizedBox(height: 12),
+            Builder(
+              builder: (_) {
+                final single = widget.eligibleApplications.firstWhere(
+                  (a) => a.id == widget.singleApplicationId,
+                  orElse: () => widget.eligibleApplications.first,
+                );
+                return Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: AppColors.background,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: AppColors.border),
+                  ),
+                  child: Row(
+                    children: [
+                      CircleAvatar(
+                        radius: 18,
+                        backgroundColor: AppColors.primarySoft,
+                        child: Text(
+                          (single.worker?.fullName.isNotEmpty == true
+                                  ? single.worker!.fullName[0]
+                                  : 'W')
+                              .toUpperCase(),
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w800,
+                            color: AppColors.primaryDark,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              single.worker?.fullName ?? 'Worker',
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w700,
+                                fontSize: 14.5,
+                              ),
+                            ),
+                            if (!_isCheckIn && single.checkInAt != null)
+                              Text(
+                                'Checked in: ${Formatters.clockTimeWithDate(single.checkInAt!)}',
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  color: AppColors.textSecondary,
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+          ],
+
+          // Validation / Conflict Error Banner
+          if (validationError != null || _serverError != null) ...[
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: AppColors.dangerSoft,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: const Color(0xFFFCA5A5)),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Icon(
+                    Icons.error_outline_rounded,
+                    size: 18,
+                    color: AppColors.danger,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      _serverError ?? validationError!,
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        color: AppColors.danger,
+                        fontWeight: FontWeight.w600,
+                        height: 1.35,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+
+          const SizedBox(height: 16),
+          SizedBox(
+            height: 48,
+            child: ElevatedButton(
+              onPressed: (_submitting || validationError != null) ? null : _submit,
+              child: _submitting
+                  ? const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2.2,
+                        color: Colors.white,
+                      ),
+                    )
+                  : Text(
+                      _isSingleMode
+                          ? (_isCheckIn
+                              ? 'Confirm Manual Check-in'
+                              : 'Confirm Manual Check-out')
+                          : (_isCheckIn
+                              ? 'Check In ${_selectedIds.length} Worker${_selectedIds.length == 1 ? '' : 's'}'
+                              : 'Check Out ${_selectedIds.length} Worker${_selectedIds.length == 1 ? '' : 's'}'),
+                    ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ChoicePill extends StatelessWidget {
+  final String label;
+  final IconData icon;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _ChoicePill({
+    required this.label,
+    required this.icon,
+    required this.selected,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(12),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 11),
+        decoration: BoxDecoration(
+          color: selected ? AppColors.primarySoft : AppColors.surface,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: selected ? AppColors.primary : AppColors.border,
+            width: selected ? 1.5 : 1,
+          ),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(
+              icon,
+              size: 16,
+              color: selected ? AppColors.primary : AppColors.textSecondary,
+            ),
+            const SizedBox(width: 6),
+            Flexible(
+              child: Text(
+                label,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
+                  color: selected ? AppColors.primaryDark : AppColors.textSecondary,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

@@ -1,12 +1,18 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import '../../models/notification_model.dart';
 import '../../models/user_profile.dart';
+import '../../services/notification_service.dart';
+import '../../services/supabase_service.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/notifications_sheet.dart';
 import 'applicants_screen.dart';
 import 'employer_shifts_screen.dart';
 import 'post_shift_screen.dart';
 
-/// Employer Bottom Nav Shell matching Mockup 1 (Right Phone):
-/// Shifts | Applicants | Post | Crew | Profile
+/// Employer Bottom Nav Shell with Realtime In-App Notification Listener & Bell:
+/// Shifts | Attendance/Applicants | Post | Crew | Profile
 class EmployerShell extends StatefulWidget {
   final UserProfile profile;
   final VoidCallback onProfileChanged;
@@ -26,8 +32,109 @@ class EmployerShell extends StatefulWidget {
 }
 
 class _EmployerShellState extends State<EmployerShell> {
-  int _index = 1; // Opens directly to Applicants / Active Shift Dashboard
+  int _index = 1; // Opens directly to Attendance & Applicants Dashboard
   int _refreshTick = 0;
+  String? _selectedShiftId;
+
+  List<AppNotification> _notifications = [];
+  RealtimeChannel? _notifChannel;
+  StreamSubscription<({String title, String body})>? _fcmSub;
+
+  int get _unreadCount => _notifications.where((n) => !n.isRead).length;
+
+  @override
+  void initState() {
+    super.initState();
+    _setupNotifications();
+  }
+
+  @override
+  void dispose() {
+    EarnziService.instance.unsubscribeChannel(_notifChannel);
+    _fcmSub?.cancel();
+    super.dispose();
+  }
+
+  void _setupNotifications() {
+    _loadNotifications();
+    _notifChannel = EarnziService.instance.subscribeToNotificationsRealtime(
+      widget.profile.id,
+      (notif) {
+        if (!mounted) return;
+        setState(() {
+          _notifications = [notif, ..._notifications];
+        });
+        _showLiveBanner(notif.title, notif.body, shiftId: notif.shiftId);
+      },
+    );
+    _fcmSub ??= NotificationService.instance.foregroundMessages.listen((msg) {
+      if (!mounted) return;
+      _showLiveBanner(msg.title, msg.body);
+    });
+  }
+
+  Future<void> _loadNotifications() async {
+    final list = await EarnziService.instance.fetchNotifications();
+    if (mounted) setState(() => _notifications = list);
+  }
+
+  void _showLiveBanner(String title, String body, {String? shiftId}) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              title,
+              style: const TextStyle(fontWeight: FontWeight.w800),
+            ),
+            if (body.isNotEmpty)
+              Text(
+                body,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 12.5),
+              ),
+          ],
+        ),
+        backgroundColor: AppColors.primaryDark,
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 4),
+        action: SnackBarAction(
+          label: 'View',
+          textColor: Colors.white,
+          onPressed: () {
+            if (!mounted) return;
+            setState(() {
+              if (shiftId != null && shiftId.isNotEmpty) {
+                _selectedShiftId = shiftId;
+              }
+              _index = 1;
+            });
+          },
+        ),
+      ),
+    );
+  }
+
+  void _openNotificationsSheet() {
+    showNotificationsSheet(
+      context: context,
+      initialNotifications: _notifications,
+      onUpdated: _loadNotifications,
+      onSelectNotification: (notif) {
+        if (!mounted) return;
+        setState(() {
+          if (notif.shiftId != null && notif.shiftId!.isNotEmpty) {
+            _selectedShiftId = notif.shiftId;
+          }
+          _index = 1;
+        });
+      },
+    );
+  }
 
   void _triggerRefresh() {
     setState(() => _refreshTick++);
@@ -39,11 +146,19 @@ class _EmployerShellState extends State<EmployerShell> {
       EmployerShiftsScreen(
         key: ValueKey('shifts-$_refreshTick'),
         profile: widget.profile,
-        onOpenApplicants: () => setState(() => _index = 1),
+        unreadNotifications: _unreadCount,
+        onOpenNotifications: _openNotificationsSheet,
+        onOpenShift: (shiftId) => setState(() {
+          _selectedShiftId = shiftId;
+          _index = 1;
+        }),
       ),
       ApplicantsScreen(
         key: ValueKey('apps-$_refreshTick'),
         initialTab: 0,
+        initialShiftId: _selectedShiftId,
+        unreadNotifications: _unreadCount,
+        onOpenNotifications: _openNotificationsSheet,
       ),
       PostShiftScreen(
         profile: widget.profile,
@@ -55,6 +170,8 @@ class _EmployerShellState extends State<EmployerShell> {
       ApplicantsScreen(
         key: ValueKey('crew-$_refreshTick'),
         initialTab: 1,
+        unreadNotifications: _unreadCount,
+        onOpenNotifications: _openNotificationsSheet,
       ),
       EmployerProfileScreen(
         profile: widget.profile,
@@ -83,28 +200,34 @@ class _EmployerShellState extends State<EmployerShell> {
           unselectedLabelStyle:
               const TextStyle(fontWeight: FontWeight.w500, fontSize: 11),
           elevation: 0,
-          items: const [
-            BottomNavigationBarItem(
+          items: [
+            const BottomNavigationBarItem(
               icon: Icon(Icons.calendar_today_outlined),
               activeIcon: Icon(Icons.calendar_today_rounded),
               label: 'Shifts',
             ),
             BottomNavigationBarItem(
-              icon: Icon(Icons.people_outline_rounded),
-              activeIcon: Icon(Icons.people_rounded),
+              icon: _EmployerBadgedIcon(
+                icon: Icons.people_outline_rounded,
+                count: _unreadCount,
+              ),
+              activeIcon: _EmployerBadgedIcon(
+                icon: Icons.people_rounded,
+                count: _unreadCount,
+              ),
               label: 'Applicants',
             ),
-            BottomNavigationBarItem(
+            const BottomNavigationBarItem(
               icon: Icon(Icons.add_circle_outline_rounded),
               activeIcon: Icon(Icons.add_circle_rounded),
               label: 'Post',
             ),
-            BottomNavigationBarItem(
+            const BottomNavigationBarItem(
               icon: Icon(Icons.groups_outlined),
               activeIcon: Icon(Icons.groups_rounded),
               label: 'Crew',
             ),
-            BottomNavigationBarItem(
+            const BottomNavigationBarItem(
               icon: Icon(Icons.person_outline_rounded),
               activeIcon: Icon(Icons.person_rounded),
               label: 'Profile',
@@ -112,6 +235,43 @@ class _EmployerShellState extends State<EmployerShell> {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _EmployerBadgedIcon extends StatelessWidget {
+  final IconData icon;
+  final int count;
+
+  const _EmployerBadgedIcon({required this.icon, required this.count});
+
+  @override
+  Widget build(BuildContext context) {
+    if (count <= 0) return Icon(icon);
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        Icon(icon),
+        Positioned(
+          right: -6,
+          top: -4,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+            decoration: BoxDecoration(
+              color: AppColors.danger,
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Text(
+              count > 9 ? '9+' : '$count',
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 9,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

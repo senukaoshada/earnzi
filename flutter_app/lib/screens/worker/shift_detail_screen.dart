@@ -87,7 +87,7 @@ class _ShiftDetailScreenState extends State<ShiftDetailScreen> {
       });
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Slot reserved! You will be notified once confirmed.'),
+          content: Text('Application sent! You will be notified once the employer accepts you.'),
           backgroundColor: AppColors.emerald,
           behavior: SnackBarBehavior.floating,
         ),
@@ -509,7 +509,7 @@ class _ShiftDetailScreenState extends State<ShiftDetailScreen> {
                     )
                   : Text(
                       _applied
-                          ? 'Slot Reserved ✓'
+                          ? 'Applied ✓'
                           : (s.isFull ? 'Shift FULL' : 'One-Tap Apply'),
                       style: const TextStyle(
                         fontSize: 16,
