@@ -1,7 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../models/application_model.dart';
+import '../models/earning_model.dart';
+import '../models/shift_model.dart';
 import '../services/supabase_service.dart';
 import '../theme/app_theme.dart';
+import 'checkout_payment_sheet.dart';
 
 enum ManualAttendanceMode { checkIn, checkOut }
 
@@ -11,6 +15,7 @@ Future<int?> showManualAttendanceSheet({
   required BuildContext context,
   required ManualAttendanceMode mode,
   required List<ApplicationModel> eligibleApplications,
+  ShiftModel? shift,
   String? singleApplicationId,
 }) {
   return showModalBottomSheet<int>(
@@ -20,6 +25,7 @@ Future<int?> showManualAttendanceSheet({
     builder: (ctx) => _ManualAttendanceSheet(
       mode: mode,
       eligibleApplications: eligibleApplications,
+      shift: shift,
       singleApplicationId: singleApplicationId,
     ),
   );
@@ -28,11 +34,13 @@ Future<int?> showManualAttendanceSheet({
 class _ManualAttendanceSheet extends StatefulWidget {
   final ManualAttendanceMode mode;
   final List<ApplicationModel> eligibleApplications;
+  final ShiftModel? shift;
   final String? singleApplicationId;
 
   const _ManualAttendanceSheet({
     required this.mode,
     required this.eligibleApplications,
+    this.shift,
     this.singleApplicationId,
   });
 
@@ -44,6 +52,9 @@ class _ManualAttendanceSheetState extends State<_ManualAttendanceSheet> {
   late Set<String> _selectedIds;
   bool _useCurrentTime = true;
   late DateTime _customDateTime;
+  bool _payNow = true;
+  String _paymentMethod = 'cash';
+  final _noteCtrl = TextEditingController();
   bool _submitting = false;
   String? _serverError;
 
@@ -61,8 +72,33 @@ class _ManualAttendanceSheetState extends State<_ManualAttendanceSheet> {
     }
   }
 
+  @override
+  void dispose() {
+    _noteCtrl.dispose();
+    super.dispose();
+  }
+
   DateTime get _effectiveTime =>
       _useCurrentTime ? DateTime.now() : _customDateTime;
+
+  double? _calculatedAmountFor(ApplicationModel app) {
+    final shift = widget.shift ?? app.shift;
+    if (shift == null) return null;
+    int mins = (shift.durationHours * 60).round().clamp(1, 1440);
+    if (app.checkInAt != null && _effectiveTime.isAfter(app.checkInAt!)) {
+      mins = _effectiveTime.difference(app.checkInAt!).inMinutes.clamp(1, 99999);
+    }
+    return EarningModel.calculateAmount(shift: shift, workedMinutes: mins);
+  }
+
+  double get _selectedTotalAmount {
+    double sum = 0;
+    for (final app in widget.eligibleApplications) {
+      if (!_selectedIds.contains(app.id)) continue;
+      sum += _calculatedAmountFor(app) ?? 0;
+    }
+    return sum;
+  }
 
   /// Validates that Check-out time is strictly after EVERY selected worker's check_in_at.
   String? _computeValidationError() {
@@ -159,6 +195,9 @@ class _ManualAttendanceSheetState extends State<_ManualAttendanceSheet> {
         updatedCount = await EarnziService.instance.employerManualCheckOut(
           ids,
           checkOutAt: manualTime,
+          payNow: _payNow,
+          paymentMethod: _payNow ? _paymentMethod : null,
+          paymentNote: _payNow ? _noteCtrl.text.trim() : '',
         );
       }
       if (!mounted) return;
@@ -192,12 +231,15 @@ class _ManualAttendanceSheetState extends State<_ManualAttendanceSheet> {
         20,
         12,
         20,
-        MediaQuery.of(context).padding.bottom + 18,
+        MediaQuery.of(context).viewInsets.bottom +
+            MediaQuery.of(context).padding.bottom +
+            18,
       ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
           Center(
             child: Container(
               width: 40,
@@ -370,7 +412,8 @@ class _ManualAttendanceSheetState extends State<_ManualAttendanceSheet> {
                 ),
               ],
             ),
-            Flexible(
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 200),
               child: ListView.separated(
                 shrinkWrap: true,
                 itemCount: widget.eligibleApplications.length,
@@ -448,7 +491,7 @@ class _ManualAttendanceSheetState extends State<_ManualAttendanceSheet> {
                                 ),
                                 if (!_isCheckIn && app.checkInAt != null)
                                   Text(
-                                    'Checked in: ${Formatters.clockTimeWithDate(app.checkInAt!)}',
+                                    'Checked in: ${Formatters.clockTimeWithDate(app.checkInAt!)}${_calculatedAmountFor(app) != null ? ' • ${Formatters.lkr(_calculatedAmountFor(app)!)}' : ''}',
                                     style: TextStyle(
                                       fontSize: 12,
                                       color: hasConflict
@@ -533,11 +576,155 @@ class _ManualAttendanceSheetState extends State<_ManualAttendanceSheet> {
                           ],
                         ),
                       ),
+                      if (!_isCheckIn && _calculatedAmountFor(single) != null)
+                        Text(
+                          Formatters.lkr(_calculatedAmountFor(single)!),
+                          style: const TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w800,
+                            color: AppColors.primaryDark,
+                          ),
+                        ),
                     ],
                   ),
                 );
               },
             ),
+          ],
+
+          // Combined Payment Option for Manual Check-out
+          if (!_isCheckIn) ...[
+            const SizedBox(height: 14),
+            if (_selectedIds.isNotEmpty && _selectedTotalAmount > 0)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                decoration: BoxDecoration(
+                  color: AppColors.primarySoft,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: AppColors.primaryBorder),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(
+                      Icons.payments_rounded,
+                      size: 18,
+                      color: AppColors.primaryDark,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Calculated Payout (${_selectedIds.length} worker${_selectedIds.length == 1 ? '' : 's'})',
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.primaryDark,
+                        ),
+                      ),
+                    ),
+                    Text(
+                      Formatters.lkr(_selectedTotalAmount),
+                      style: const TextStyle(
+                        fontSize: 15.5,
+                        fontWeight: FontWeight.w900,
+                        color: AppColors.primaryDark,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: _ChoicePill(
+                    label: 'Paid Now',
+                    icon: Icons.check_circle_outline_rounded,
+                    selected: _payNow,
+                    onTap: () => setState(() => _payNow = true),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: _ChoicePill(
+                    label: 'Pay Later (Pending)',
+                    icon: Icons.schedule_rounded,
+                    selected: !_payNow,
+                    onTap: () => setState(() => _payNow = false),
+                  ),
+                ),
+              ],
+            ),
+            if (_payNow) ...[
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: _ChoicePill(
+                      label: 'Cash',
+                      icon: Icons.payments_outlined,
+                      selected: _paymentMethod == 'cash',
+                      onTap: () => setState(() => _paymentMethod = 'cash'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: _ChoicePill(
+                      label: 'Bank Transfer',
+                      icon: Icons.account_balance_rounded,
+                      selected: _paymentMethod == 'bank_transfer',
+                      onTap: () =>
+                          setState(() => _paymentMethod = 'bank_transfer'),
+                    ),
+                  ),
+                ],
+              ),
+              if (_isSingleMode && _paymentMethod == 'bank_transfer') ...[
+                Builder(
+                  builder: (_) {
+                    final single = widget.eligibleApplications.firstWhere(
+                      (a) => a.id == widget.singleApplicationId,
+                      orElse: () => widget.eligibleApplications.first,
+                    );
+                    if (single.worker?.hasBankDetails != true) {
+                      return const SizedBox.shrink();
+                    }
+                    return Padding(
+                      padding: const EdgeInsets.only(top: 10),
+                      child: WorkerBankDetailsCard(
+                        worker: single.worker!,
+                        onCopy: () {
+                          Clipboard.setData(
+                            ClipboardData(
+                              text: single.worker!.formattedBankDetailsForCopy,
+                            ),
+                          );
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text('Worker bank details copied!'),
+                              backgroundColor: AppColors.emerald,
+                              behavior: SnackBarBehavior.floating,
+                              duration: Duration(seconds: 2),
+                            ),
+                          );
+                        },
+                      ),
+                    );
+                  },
+                ),
+              ],
+              const SizedBox(height: 10),
+              TextField(
+                controller: _noteCtrl,
+                maxLength: 200,
+                decoration: InputDecoration(
+                  labelText: 'Reference / Note (Optional)',
+                  hintText: _paymentMethod == 'bank_transfer'
+                      ? 'e.g. Bank Ref #1234'
+                      : 'e.g. Paid in cash at venue',
+                  counterText: '',
+                ),
+              ),
+            ],
           ],
 
           // Validation / Conflict Error Banner
@@ -580,6 +767,10 @@ class _ManualAttendanceSheetState extends State<_ManualAttendanceSheet> {
             height: 48,
             child: ElevatedButton(
               onPressed: (_submitting || validationError != null) ? null : _submit,
+              style: ElevatedButton.styleFrom(
+                backgroundColor:
+                    (!_isCheckIn && _payNow) ? AppColors.emerald : AppColors.primary,
+              ),
               child: _submitting
                   ? const SizedBox(
                       width: 20,
@@ -590,17 +781,18 @@ class _ManualAttendanceSheetState extends State<_ManualAttendanceSheet> {
                       ),
                     )
                   : Text(
-                      _isSingleMode
-                          ? (_isCheckIn
+                      _isCheckIn
+                          ? (_isSingleMode
                               ? 'Confirm Manual Check-in'
-                              : 'Confirm Manual Check-out')
-                          : (_isCheckIn
-                              ? 'Check In ${_selectedIds.length} Worker${_selectedIds.length == 1 ? '' : 's'}'
-                              : 'Check Out ${_selectedIds.length} Worker${_selectedIds.length == 1 ? '' : 's'}'),
+                              : 'Check In ${_selectedIds.length} Worker${_selectedIds.length == 1 ? '' : 's'}')
+                          : (_payNow
+                              ? 'Check Out & Mark Paid (${_paymentMethod == 'cash' ? 'Cash' : 'Bank'})'
+                              : 'Check Out ${_selectedIds.length} Worker${_selectedIds.length == 1 ? '' : 's'} (Pay Later)'),
                     ),
             ),
           ),
         ],
+      ),
       ),
     );
   }

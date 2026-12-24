@@ -134,6 +134,13 @@ class _NotificationsSheetState extends State<_NotificationsSheet> {
       case 'shift_completed':
       case 'manual_check_out':
         return Icons.check_circle_rounded;
+      case 'payment_received':
+      case 'payment_issue_resolved':
+        return Icons.payments_rounded;
+      case 'earning_pending':
+        return Icons.schedule_rounded;
+      case 'payment_issue_reported':
+        return Icons.report_problem_rounded;
       case 'check_in_reverted':
       case 'check_out_reverted':
       case 'marked_absent':
@@ -152,10 +159,15 @@ class _NotificationsSheetState extends State<_NotificationsSheet> {
       case 'check_in_confirmed':
       case 'shift_completed':
       case 'manual_check_out':
+      case 'payment_received':
+      case 'payment_issue_resolved':
         return AppColors.emerald;
+      case 'earning_pending':
+        return AppColors.urgentText;
       case 'check_in_reverted':
       case 'check_out_reverted':
       case 'marked_absent':
+      case 'payment_issue_reported':
         return AppColors.danger;
       default:
         return AppColors.primary;

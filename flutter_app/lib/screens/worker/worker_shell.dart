@@ -7,6 +7,7 @@ import '../../services/notification_service.dart';
 import '../../services/pending_shift_service.dart';
 import '../../services/supabase_service.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/cash_receipt_dialog.dart';
 import '../../widgets/earnzi_logo.dart';
 import '../../widgets/notifications_sheet.dart';
 import '../../widgets/quick_signup_sheet.dart';
@@ -45,6 +46,7 @@ class _WorkerShellState extends State<WorkerShell> {
   bool _checkingPending = false;
   List<AppNotification> _notifications = [];
   RealtimeChannel? _notifChannel;
+  RealtimeChannel? _earningsChannel;
   StreamSubscription<({String title, String body})>? _fcmSub;
 
   int get _unreadCount => _notifications.where((n) => !n.isRead).length;
@@ -59,6 +61,7 @@ class _WorkerShellState extends State<WorkerShell> {
   @override
   void dispose() {
     EarnziService.instance.unsubscribeChannel(_notifChannel);
+    EarnziService.instance.unsubscribeChannel(_earningsChannel);
     _fcmSub?.cancel();
     super.dispose();
   }
@@ -75,8 +78,11 @@ class _WorkerShellState extends State<WorkerShell> {
     }
     if (oldWidget.profile?.id != widget.profile?.id) {
       EarnziService.instance.unsubscribeChannel(_notifChannel);
+      EarnziService.instance.unsubscribeChannel(_earningsChannel);
       _notifChannel = null;
+      _earningsChannel = null;
       _notifications = [];
+      CashReceiptCoordinator.resetSession();
       _setupNotifications();
     }
   }
@@ -85,6 +91,7 @@ class _WorkerShellState extends State<WorkerShell> {
     final p = widget.profile;
     if (p == null) return;
     _loadNotifications();
+    _checkUndismissedCashReceipts();
     _notifChannel = EarnziService.instance.subscribeToNotificationsRealtime(
       p.id,
       (notif) {
@@ -92,7 +99,17 @@ class _WorkerShellState extends State<WorkerShell> {
         setState(() {
           _notifications = [notif, ..._notifications];
         });
-        _showLiveBanner(notif.title, notif.body);
+        _showLiveBanner(notif.title, notif.body, type: notif.type);
+        if (notif.type == 'payment_received') {
+          _checkUndismissedCashReceipts();
+        }
+      },
+    );
+    _earningsChannel = EarnziService.instance.subscribeToEarningsRealtime(
+      workerId: p.id,
+      onChanged: () {
+        _checkUndismissedCashReceipts();
+        widget.onProfileChanged();
       },
     );
     _fcmSub ??= NotificationService.instance.foregroundMessages.listen((msg) {
@@ -101,12 +118,34 @@ class _WorkerShellState extends State<WorkerShell> {
     });
   }
 
+  Future<void> _checkUndismissedCashReceipts() async {
+    final p = widget.profile;
+    if (p == null || !mounted) return;
+    try {
+      final list = await EarnziService.instance.fetchMyEarnings();
+      if (!mounted) return;
+      final changed = await CashReceiptCoordinator.showPendingCashReceipts(
+        context: context,
+        earnings: list,
+      );
+      if (changed && mounted) {
+        widget.onProfileChanged();
+      }
+    } catch (_) {}
+  }
+
+  bool _isPaymentNotif(String? type) {
+    return type == 'payment_received' ||
+        type == 'earning_pending' ||
+        type == 'payment_issue_resolved';
+  }
+
   Future<void> _loadNotifications() async {
     final list = await EarnziService.instance.fetchNotifications();
     if (mounted) setState(() => _notifications = list);
   }
 
-  void _showLiveBanner(String title, String body) {
+  void _showLiveBanner(String title, String body, {String? type}) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -134,7 +173,9 @@ class _WorkerShellState extends State<WorkerShell> {
           label: 'View',
           textColor: Colors.white,
           onPressed: () {
-            if (mounted) setState(() => _index = 1);
+            if (mounted) {
+              setState(() => _index = _isPaymentNotif(type) ? 2 : 1);
+            }
           },
         ),
       ),
@@ -146,8 +187,10 @@ class _WorkerShellState extends State<WorkerShell> {
       context: context,
       initialNotifications: _notifications,
       onUpdated: _loadNotifications,
-      onSelectNotification: (_) {
-        if (mounted) setState(() => _index = 1);
+      onSelectNotification: (notif) {
+        if (mounted) {
+          setState(() => _index = _isPaymentNotif(notif.type) ? 2 : 1);
+        }
       },
     );
   }
@@ -205,7 +248,12 @@ class _WorkerShellState extends State<WorkerShell> {
               onBackToExplore: () => setState(() => _index = 0),
             ),
       p != null
-          ? EarningsScreen(profile: p)
+          ? EarningsScreen(
+              profile: p,
+              onProfileChanged: widget.onProfileChanged,
+              unreadNotifications: _unreadCount,
+              onOpenNotifications: _openNotificationsSheet,
+            )
           : _GuestTabPrompt(
               icon: Icons.payments_rounded,
               title: 'Track Your Part-Time Earnings',

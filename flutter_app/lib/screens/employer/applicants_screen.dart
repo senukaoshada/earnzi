@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../models/application_model.dart';
 import '../../models/shift_model.dart';
 import '../../models/user_profile.dart';
 import '../../services/supabase_service.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/checkout_payment_sheet.dart';
 import '../../widgets/earnzi_logo.dart';
 import '../../widgets/manual_attendance_sheet.dart';
 import '../../widgets/notifications_sheet.dart';
@@ -43,6 +45,7 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
   final Set<String> _busyAppIds = {};
 
   RealtimeChannel? _appsChannel;
+  RealtimeChannel? _earningsChannel;
   RealtimeChannel? _shiftsChannel;
   String? _subscribedShiftId;
 
@@ -73,6 +76,7 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
   @override
   void dispose() {
     EarnziService.instance.unsubscribeChannel(_appsChannel);
+    EarnziService.instance.unsubscribeChannel(_earningsChannel);
     EarnziService.instance.unsubscribeChannel(_shiftsChannel);
     super.dispose();
   }
@@ -80,10 +84,16 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
   void _syncAppsSubscription(String? shiftId) {
     if (shiftId == _subscribedShiftId) return;
     EarnziService.instance.unsubscribeChannel(_appsChannel);
+    EarnziService.instance.unsubscribeChannel(_earningsChannel);
     _appsChannel = null;
+    _earningsChannel = null;
     _subscribedShiftId = shiftId;
     if (shiftId != null && shiftId.isNotEmpty) {
       _appsChannel = EarnziService.instance.subscribeToApplicationsRealtime(
+        shiftId: shiftId,
+        onChanged: _loadSilent,
+      );
+      _earningsChannel = EarnziService.instance.subscribeToEarningsRealtime(
         shiftId: shiftId,
         onChanged: _loadSilent,
       );
@@ -236,31 +246,59 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
   }
 
   Future<void> _confirmCheckOut(List<ApplicationModel> apps) async {
-    if (apps.isEmpty) return;
-    final ids = apps.map((a) => a.id).toList();
-    setState(() {
-      if (ids.length > 1) _bulkBusy = true;
-      _busyAppIds.addAll(ids);
-    });
-    try {
-      final count = await EarnziService.instance.employerConfirmCheckOut(ids);
-      _snack(
-        count == 1
-            ? 'Check-out confirmed! Shift Completed.'
-            : 'Confirmed check-out for $count workers!',
-        isSuccess: true,
-      );
-      await _loadSilent();
-    } catch (e) {
-      _snack(e.toString().replaceFirst('Exception: ', ''), isError: true);
-    } finally {
-      if (mounted) {
-        setState(() {
-          _bulkBusy = false;
-          _busyAppIds.removeAll(ids);
-        });
-      }
-    }
+    final shift = _activeShift;
+    if (apps.isEmpty || shift == null) return;
+    final res = await showCheckoutPaymentSheet(
+      context: context,
+      shift: shift,
+      applications: apps,
+    );
+    if (res == null || !mounted) return;
+    final count = (res['count'] as num?)?.toInt() ?? apps.length;
+    final payNow = res['payNow'] == true;
+    final method = res['paymentMethod'] == 'bank_transfer'
+        ? 'Bank Transfer'
+        : 'Cash';
+    _snack(
+      payNow
+          ? 'Check-out confirmed & marked Paid ($method) for $count worker${count == 1 ? '' : 's'}!'
+          : 'Check-out confirmed for $count worker${count == 1 ? '' : 's'}! Earning saved as Pending.',
+      isSuccess: true,
+    );
+    await _loadSilent();
+  }
+
+  Future<void> _settlePendingPayouts(
+    List<ApplicationModel> apps, {
+    bool isResolvingIssue = false,
+  }) async {
+    final shift = _activeShift;
+    if (apps.isEmpty || shift == null) return;
+    final res = await showSettlePayoutSheet(
+      context: context,
+      shift: shift,
+      applications: apps,
+      isResolvingIssue: isResolvingIssue,
+    );
+    if (res == null || !mounted) return;
+    final count = (res['count'] as num?)?.toInt() ?? apps.length;
+    final method = res['paymentMethod'] == 'bank_transfer'
+        ? 'Bank Transfer'
+        : 'Cash';
+    _snack(
+      isResolvingIssue
+          ? 'Issue resolved & marked Paid ($method)! Worker notified.'
+          : 'Marked Paid ($method) for $count worker${count == 1 ? '' : 's'}!',
+      isSuccess: true,
+    );
+    await _loadSilent();
+  }
+
+  void _copyWorkerBankDetails(UserProfile worker) {
+    final text = worker.formattedBankDetailsForCopy;
+    if (text.isEmpty) return;
+    Clipboard.setData(ClipboardData(text: text));
+    _snack('Copied ${worker.fullName}\'s bank details!', isSuccess: true);
   }
 
   Future<void> _rejectCheckOut(ApplicationModel app) async {
@@ -288,6 +326,7 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
       context: context,
       mode: mode,
       eligibleApplications: eligible,
+      shift: _activeShift,
       singleApplicationId: singleAppId,
     );
     if (updatedCount != null && updatedCount > 0 && mounted) {
@@ -355,13 +394,15 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
   }
 
   int _attendancePriority(ApplicationModel a) {
-    if (a.isCheckInPending) return 0;
-    if (a.isCheckOutPending) return 1;
-    if (a.isCheckedIn) return 2;
-    if (a.isNotStarted) return 3;
-    if (a.isCompleted) return 4;
-    if (a.isAbsent) return 5;
-    return 6;
+    if (a.earning?.isIssueReported == true) return 0;
+    if (a.isCheckInPending) return 1;
+    if (a.isCheckOutPending) return 2;
+    if (a.isCheckedIn) return 3;
+    if (a.isNotStarted) return 4;
+    if (a.isCompleted && a.earning?.isPending == true) return 5;
+    if (a.isCompleted) return 6;
+    if (a.isAbsent) return 7;
+    return 8;
   }
 
   @override
@@ -383,6 +424,12 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
         .toList();
     final manualCheckOutEligible = bookedCrew
         .where((a) => a.isCheckedIn || a.isCheckOutPending)
+        .toList();
+    final pendingPayoutApps = bookedCrew
+        .where((a) => a.isCompleted && a.earning?.isPending == true)
+        .toList();
+    final issueReportedApps = bookedCrew
+        .where((a) => a.isCompleted && a.earning?.isIssueReported == true)
         .toList();
     final hasAbsent = bookedCrew.any((a) => a.isAbsent);
 
@@ -515,6 +562,17 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
                             SoftPill.urgent(
                               '${pendingCheckOuts.length} Check-out Pending',
                             ),
+                          if (issueReportedApps.isNotEmpty)
+                            SoftPill(
+                              text:
+                                  '${issueReportedApps.length} Payment Issue',
+                              bgColor: AppColors.dangerSoft,
+                              textColor: AppColors.danger,
+                            ),
+                          if (pendingPayoutApps.isNotEmpty)
+                            SoftPill.urgent(
+                              '${pendingPayoutApps.length} Pending Payout',
+                            ),
                           SoftPill(
                             text:
                                 '${bookedCrew.where((a) => a.isCheckedIn).length} Working',
@@ -565,11 +623,13 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
                 // BULK ACTIONS PANEL
                 if (pendingCheckIns.length >= 2 ||
                     pendingCheckOuts.length >= 2 ||
+                    pendingPayoutApps.length >= 2 ||
                     manualCheckInEligible.isNotEmpty ||
                     manualCheckOutEligible.isNotEmpty)
                   _buildBulkActionsCard(
                     pendingCheckIns: pendingCheckIns,
                     pendingCheckOuts: pendingCheckOuts,
+                    pendingPayoutApps: pendingPayoutApps,
                     manualCheckInEligible: manualCheckInEligible,
                     manualCheckOutEligible: manualCheckOutEligible,
                   ),
@@ -668,9 +728,14 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
   Widget _buildBulkActionsCard({
     required List<ApplicationModel> pendingCheckIns,
     required List<ApplicationModel> pendingCheckOuts,
+    required List<ApplicationModel> pendingPayoutApps,
     required List<ApplicationModel> manualCheckInEligible,
     required List<ApplicationModel> manualCheckOutEligible,
   }) {
+    final pendingPayoutTotal = pendingPayoutApps.fold<double>(
+      0,
+      (sum, a) => sum + (a.earning?.calculatedAmount ?? 0),
+    );
     return Container(
       margin: const EdgeInsets.only(bottom: 14),
       padding: const EdgeInsets.all(14),
@@ -714,6 +779,21 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
               ),
               icon: const Icon(Icons.task_alt_rounded, size: 18),
               label: Text('Confirm All Check-outs (${pendingCheckOuts.length})'),
+            ),
+          ],
+          if (pendingPayoutApps.length >= 2) ...[
+            const SizedBox(height: 8),
+            ElevatedButton.icon(
+              onPressed: _bulkBusy
+                  ? null
+                  : () => _settlePendingPayouts(pendingPayoutApps),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.primaryDark,
+              ),
+              icon: const Icon(Icons.payments_rounded, size: 18),
+              label: Text(
+                'Mark All as Paid (${pendingPayoutApps.length} • ${Formatters.lkr(pendingPayoutTotal)})',
+              ),
             ),
           ],
           if (manualCheckInEligible.isNotEmpty ||
@@ -806,10 +886,13 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
           color: AppColors.surface,
           borderRadius: BorderRadius.circular(16),
           border: Border.all(
-            color: (app.isCheckInPending || app.isCheckOutPending)
-                ? AppColors.amber
-                : (app.isCheckedIn ? AppColors.emerald : AppColors.border),
-            width: (app.isCheckInPending ||
+            color: app.earning?.isIssueReported == true
+                ? AppColors.danger
+                : ((app.isCheckInPending || app.isCheckOutPending)
+                    ? AppColors.amber
+                    : (app.isCheckedIn ? AppColors.emerald : AppColors.border)),
+            width: (app.earning?.isIssueReported == true ||
+                    app.isCheckInPending ||
                     app.isCheckOutPending ||
                     app.isCheckedIn)
                 ? 1.4
@@ -930,6 +1013,144 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
               ),
             ],
 
+            // Payout status strip on completed bookings
+            if (app.isCompleted && app.earning != null) ...[
+              const SizedBox(height: 8),
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                decoration: BoxDecoration(
+                  color: app.earning!.isPaid
+                      ? AppColors.emeraldSoft
+                      : (app.earning!.isIssueReported
+                          ? AppColors.dangerSoft
+                          : AppColors.amberSoft),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: app.earning!.isPaid
+                        ? const Color(0xFFA7F3D0)
+                        : (app.earning!.isIssueReported
+                            ? const Color(0xFFFCA5A5)
+                            : const Color(0xFFFDE68A)),
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(
+                          app.earning!.isPaid
+                              ? Icons.check_circle_rounded
+                              : (app.earning!.isIssueReported
+                                  ? Icons.report_problem_rounded
+                                  : Icons.schedule_rounded),
+                          size: 16,
+                          color: app.earning!.isPaid
+                              ? const Color(0xFF047857)
+                              : (app.earning!.isIssueReported
+                                  ? AppColors.danger
+                                  : AppColors.urgentText),
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            app.earning!.isPaid
+                                ? 'Paid • ${app.earning!.paymentMethodLabel}'
+                                : (app.earning!.isIssueReported
+                                    ? 'Issue: ${app.earning!.issueReason ?? 'Payment Issue'}'
+                                    : 'Pending Payout'),
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w800,
+                              color: app.earning!.isPaid
+                                  ? const Color(0xFF047857)
+                                  : (app.earning!.isIssueReported
+                                      ? AppColors.danger
+                                      : AppColors.urgentText),
+                            ),
+                          ),
+                        ),
+                        Text(
+                          Formatters.lkr(app.earning!.calculatedAmount),
+                          style: const TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w900,
+                            color: AppColors.textPrimary,
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (app.earning!.isIssueReported &&
+                        app.earning!.issueNote != null &&
+                        app.earning!.issueNote!.trim().isNotEmpty) ...[
+                      const SizedBox(height: 5),
+                      Text(
+                        'Worker note: "${app.earning!.issueNote!.trim()}"',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: AppColors.textPrimary,
+                          fontStyle: FontStyle.italic,
+                        ),
+                      ),
+                    ] else if (app.earning!.paymentNote.trim().isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        app.earning!.paymentNote.trim(),
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          color: AppColors.textSecondary,
+                        ),
+                      ),
+                    ],
+                    if ((app.earning!.isPending ||
+                            app.earning!.isIssueReported) &&
+                        w != null &&
+                        w.hasBankDetails) ...[
+                      const SizedBox(height: 6),
+                      InkWell(
+                        onTap: () => _copyWorkerBankDetails(w),
+                        borderRadius: BorderRadius.circular(8),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: AppColors.surface,
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: AppColors.primaryBorder),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(
+                                Icons.copy_rounded,
+                                size: 13,
+                                color: AppColors.primaryDark,
+                              ),
+                              const SizedBox(width: 5),
+                              Flexible(
+                                child: Text(
+                                  'Copy Bank: ${w.bankName} (${w.maskedAccountNumber})',
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: AppColors.primaryDark,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+
             // Secondary Decline / Revert Action Above Primary Row (matches mockup!)
             if (app.isCheckInPending) ...[
               const SizedBox(height: 10),
@@ -982,6 +1203,41 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
                 ),
               ],
             ),
+
+            // Quick Shift Summary link when primary button is Mark Paid / Resolve Issue
+            if (app.isCompleted &&
+                app.earning != null &&
+                (app.earning!.isPending || app.earning!.isIssueReported)) ...[
+              const SizedBox(height: 6),
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton.icon(
+                  onPressed: () => showShiftSummarySheet(
+                    context: context,
+                    application: app,
+                    shift: _activeShift,
+                    workerName: app.worker?.fullName,
+                  ),
+                  style: TextButton.styleFrom(
+                    foregroundColor: AppColors.textSecondary,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 4,
+                    ),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  icon: const Icon(Icons.receipt_long_outlined, size: 15),
+                  label: const Text(
+                    'View Shift Summary',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ),
+            ],
 
             // Separate "Mark as Absent" button for booked workers who haven't checked in
             if (app.isNotStarted || app.isCheckInPending) ...[
@@ -1061,6 +1317,22 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
       );
     }
     if (app.isCompleted) {
+      if (app.earning?.isIssueReported == true) {
+        return ElevatedButton(
+          onPressed: busy
+              ? null
+              : () => _settlePendingPayouts([app], isResolvingIssue: true),
+          style: ElevatedButton.styleFrom(backgroundColor: AppColors.danger),
+          child: const Text('Resolve & Pay'),
+        );
+      }
+      if (app.earning?.isPending == true) {
+        return ElevatedButton(
+          onPressed: busy ? null : () => _settlePendingPayouts([app]),
+          style: ElevatedButton.styleFrom(backgroundColor: AppColors.primary),
+          child: const Text('Mark Paid'),
+        );
+      }
       return ElevatedButton(
         onPressed: () => showShiftSummarySheet(
           context: context,

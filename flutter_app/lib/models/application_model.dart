@@ -1,3 +1,4 @@
+import 'earning_model.dart';
 import 'shift_model.dart';
 import 'user_profile.dart';
 
@@ -24,6 +25,7 @@ class ApplicationModel {
   final DateTime appliedAt;
   final ShiftModel? shift;
   final UserProfile? worker;
+  final EarningModel? earning;
 
   const ApplicationModel({
     required this.id,
@@ -43,6 +45,7 @@ class ApplicationModel {
     required this.appliedAt,
     this.shift,
     this.worker,
+    this.earning,
   });
 
   bool get isBooked => status == 'accepted';
@@ -111,6 +114,7 @@ class ApplicationModel {
     DateTime? absentMarkedAt,
     ShiftModel? shift,
     UserProfile? worker,
+    EarningModel? earning,
   }) {
     return ApplicationModel(
       id: id,
@@ -133,6 +137,7 @@ class ApplicationModel {
       appliedAt: appliedAt,
       shift: shift ?? this.shift,
       worker: worker ?? this.worker,
+      earning: earning ?? this.earning,
     );
   }
 
@@ -177,6 +182,9 @@ class ApplicationModel {
           : null,
       worker: map['worker'] is Map<String, dynamic>
           ? UserProfile.fromMap(map['worker'] as Map<String, dynamic>)
+          : null,
+      earning: map['earning'] is Map<String, dynamic>
+          ? EarningModel.fromMap(map['earning'] as Map<String, dynamic>)
           : null,
     );
   }
