@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../config/app_config.dart';
 import '../models/application_model.dart';
+import '../models/earning_model.dart';
 import '../models/notification_model.dart';
 import '../models/shift_message_model.dart';
 import '../models/shift_model.dart';
@@ -26,6 +27,7 @@ class EarnziService {
   List<SriLankaTown>? _cachedTowns;
   final List<ShiftModel> _demoShifts = _seedDemoShifts();
   final List<ApplicationModel> _demoApplications = _seedDemoApplications();
+  final List<EarningModel> _demoEarnings = _seedDemoEarnings();
   final List<AppNotification> _demoNotifications = [];
   final List<ShiftMessage> _demoMessages = [];
   final Set<String> _demoSavedIds = {};
@@ -306,6 +308,21 @@ class EarnziService {
           brDocKey: fields['br_doc_key']?.toString(),
           employerType: fields['employer_type']?.toString(),
           businessName: fields['business_name']?.toString(),
+          bankName: fields.containsKey('bank_name')
+              ? fields['bank_name']?.toString()
+              : null,
+          bankBranch: fields.containsKey('bank_branch')
+              ? fields['bank_branch']?.toString()
+              : null,
+          bankAccountNumber: fields.containsKey('bank_account_number')
+              ? fields['bank_account_number']?.toString()
+              : null,
+          bankAccountHolder: fields.containsKey('bank_account_holder')
+              ? fields['bank_account_holder']?.toString()
+              : null,
+          clearBankDetails: fields.containsKey('bank_name') &&
+              fields['bank_name'] == null &&
+              fields['bank_account_number'] == null,
         );
       }
       return;
@@ -314,6 +331,29 @@ class EarnziService {
     if (uid == null) return;
     fields['updated_at'] = DateTime.now().toIso8601String();
     await _db.from('profiles').update(fields).eq('id', uid);
+  }
+
+  Future<void> saveBankDetails({
+    required String bankName,
+    required String bankBranch,
+    required String bankAccountNumber,
+    required String bankAccountHolder,
+  }) async {
+    await updateProfile({
+      'bank_name': bankName.trim(),
+      'bank_branch': bankBranch.trim(),
+      'bank_account_number': bankAccountNumber.trim(),
+      'bank_account_holder': bankAccountHolder.trim(),
+    });
+  }
+
+  Future<void> clearBankDetails() async {
+    await updateProfile({
+      'bank_name': null,
+      'bank_branch': null,
+      'bank_account_number': null,
+      'bank_account_holder': null,
+    });
   }
 
   Future<void> submitVerification({
@@ -799,7 +839,12 @@ class EarnziService {
 
   Future<List<ApplicationModel>> fetchShiftApplicants(String shiftId) async {
     if (!isLive) {
-      return _demoApplications.where((a) => a.shiftId == shiftId).toList();
+      return _demoApplications.where((a) => a.shiftId == shiftId).map((a) {
+        final match = _demoEarnings
+            .where((e) => e.applicationId == a.id)
+            .toList();
+        return match.isNotEmpty ? a.copyWith(earning: match.first) : a;
+      }).toList();
     }
     final rows = await _db.rpc(
       'get_shift_applicants_public',
@@ -826,13 +871,39 @@ class EarnziService {
         'review_count': map['review_count'],
         'shifts_completed': map['shifts_completed'],
         'contact_whatsapp': map['contact_whatsapp'],
+        'bank_name': map['bank_name'],
+        'bank_branch': map['bank_branch'],
+        'bank_account_number': map['bank_account_number'],
+        'bank_account_holder': map['bank_account_holder'],
         'onboarding_completed': true,
       });
+      EarningModel? earning;
+      if (map['earning_id'] != null) {
+        earning = EarningModel.fromMap({
+          'id': map['earning_id'],
+          'application_id': map['application_id'] ?? map['id'],
+          'shift_id': map['shift_id'] ?? shiftId,
+          'worker_id': map['worker_id'],
+          'employer_id': currentUserId ?? '',
+          'worked_minutes': map['worked_minutes'] ?? 0,
+          'calculated_amount': map['calculated_amount'] ?? 0,
+          'payment_status': map['payment_status'] ?? 'pending',
+          'payment_method': map['payment_method'],
+          'payment_note': map['payment_note'] ?? '',
+          'paid_at': map['paid_at'],
+          'cash_receipt_dismissed_at': map['cash_receipt_dismissed_at'],
+          'issue_reason': map['issue_reason'],
+          'issue_note': map['issue_note'],
+          'issue_reported_at': map['issue_reported_at'],
+          'issue_resolved_at': map['issue_resolved_at'],
+          'issue_resolution_note': map['issue_resolution_note'],
+        });
+      }
       return ApplicationModel.fromMap({
         ...map,
         'id': map['application_id'] ?? map['id'],
         'shift_id': map['shift_id'] ?? shiftId,
-      }).copyWith(worker: worker);
+      }).copyWith(worker: worker, earning: earning);
     }).toList();
   }
 
@@ -992,7 +1063,58 @@ class EarnziService {
     );
   }
 
-  Future<int> employerConfirmCheckOut(List<String> appIds) async {
+  void _recordDemoEarning({
+    required ApplicationModel app,
+    required int workedMinutes,
+    required bool payNow,
+    String? paymentMethod,
+    String paymentNote = '',
+  }) {
+    final alreadyExists = _demoEarnings.any((e) => e.applicationId == app.id);
+    if (alreadyExists) return;
+    final shift = app.shift ??
+        _demoShifts.firstWhere(
+          (s) => s.id == app.shiftId,
+          orElse: () => _demoShifts.first,
+        );
+    final amount = EarningModel.calculateAmount(
+      shift: shift,
+      workedMinutes: workedMinutes,
+    );
+    final now = DateTime.now();
+    _demoEarnings.insert(
+      0,
+      EarningModel(
+        id: 'earn-${now.millisecondsSinceEpoch}-${app.id}',
+        applicationId: app.id,
+        shiftId: app.shiftId,
+        workerId: app.workerId,
+        employerId: shift.employerId,
+        payRateType: shift.payRateType,
+        workedMinutes: workedMinutes,
+        calculatedAmount: amount,
+        paymentStatus: payNow ? 'paid' : 'pending',
+        paymentMethod: payNow ? paymentMethod : null,
+        paymentNote: paymentNote.trim(),
+        paidAt: payNow ? now : null,
+        createdAt: now,
+        shiftTitle: shift.title,
+        shiftVenue: shift.venueName,
+        shiftDate: shift.shiftDate,
+        shiftCategory: shift.category,
+        employerName: shift.employerName,
+        checkInAt: app.checkInAt,
+        checkOutAt: app.checkOutAt ?? now,
+      ),
+    );
+  }
+
+  Future<int> employerConfirmCheckOut(
+    List<String> appIds, {
+    bool payNow = false,
+    String? paymentMethod,
+    String paymentNote = '',
+  }) async {
     if (appIds.isEmpty) return 0;
     if (!isLive) {
       int count = 0;
@@ -1003,11 +1125,19 @@ class EarnziService {
           final mins = (app.checkInAt != null && app.checkOutAt != null)
               ? app.checkOutAt!.difference(app.checkInAt!).inMinutes.clamp(1, 99999)
               : 60;
-          _demoApplications[idx] = app.copyWith(
+          final updated = app.copyWith(
             status: 'completed',
             attendanceStatus: 'completed',
             workedMinutes: mins,
             checkOutConfirmedAt: DateTime.now(),
+          );
+          _demoApplications[idx] = updated;
+          _recordDemoEarning(
+            app: updated,
+            workedMinutes: mins,
+            payNow: payNow,
+            paymentMethod: paymentMethod,
+            paymentNote: paymentNote,
           );
           count++;
         }
@@ -1016,7 +1146,12 @@ class EarnziService {
     }
     final res = await _db.rpc(
       'employer_confirm_check_out',
-      params: {'p_application_ids': appIds},
+      params: {
+        'p_application_ids': appIds,
+        'p_pay_now': payNow,
+        'p_payment_method': payNow ? paymentMethod : null,
+        'p_payment_note': paymentNote.trim(),
+      },
     );
     if (res is Map) {
       return (res['confirmed_count'] as num?)?.toInt() ?? appIds.length;
@@ -1080,6 +1215,9 @@ class EarnziService {
   Future<int> employerManualCheckOut(
     List<String> appIds, {
     DateTime? checkOutAt,
+    bool payNow = false,
+    String? paymentMethod,
+    String paymentNote = '',
   }) async {
     if (appIds.isEmpty) return 0;
     final targetTime = checkOutAt ?? DateTime.now();
@@ -1102,13 +1240,21 @@ class EarnziService {
         final app = _demoApplications[idx];
         final mins =
             targetTime.difference(app.checkInAt!).inMinutes.clamp(1, 99999);
-        _demoApplications[idx] = app.copyWith(
+        final updated = app.copyWith(
           status: 'completed',
           attendanceStatus: 'completed',
           checkOutAt: targetTime,
           checkOutSource: 'employer_manual',
           workedMinutes: mins,
           checkOutConfirmedAt: DateTime.now(),
+        );
+        _demoApplications[idx] = updated;
+        _recordDemoEarning(
+          app: updated,
+          workedMinutes: mins,
+          payNow: payNow,
+          paymentMethod: paymentMethod,
+          paymentNote: paymentNote,
         );
         count++;
       }
@@ -1119,12 +1265,170 @@ class EarnziService {
       params: {
         'p_application_ids': appIds,
         'p_check_out_at': checkOutAt?.toUtc().toIso8601String(),
+        'p_pay_now': payNow,
+        'p_payment_method': payNow ? paymentMethod : null,
+        'p_payment_note': paymentNote.trim(),
       },
     );
     if (res is Map) {
       return (res['updated_count'] as num?)?.toInt() ?? appIds.length;
     }
     return appIds.length;
+  }
+
+  // --------------------------------------------------------------------------
+  // FEATURE 1.4: EARNINGS WALLET, DIRECT PAYOUTS & SINGLE-USE ISSUE REPORTING
+  // --------------------------------------------------------------------------
+  Future<List<EarningModel>> fetchMyEarnings() async {
+    if (!isLive) {
+      final uid = _demoUser?.id ?? 'worker-demo-self';
+      return _demoEarnings.where((e) => e.workerId == uid).toList();
+    }
+    final uid = _db.auth.currentUser?.id;
+    if (uid == null) return [];
+    final rows = await _db.rpc('get_my_earnings');
+    if (rows is List) {
+      return rows
+          .map((e) => EarningModel.fromMap(Map<String, dynamic>.from(e as Map)))
+          .toList();
+    }
+    return [];
+  }
+
+  Future<Map<String, dynamic>> employerMarkEarningsPaid({
+    required List<String> earningIds,
+    required String paymentMethod,
+    String paymentNote = '',
+  }) async {
+    if (earningIds.isEmpty) {
+      throw Exception('Select at least one payout to mark as paid.');
+    }
+    if (!isLive) {
+      int paidCount = 0;
+      double totalAmount = 0;
+      final now = DateTime.now();
+      for (int i = 0; i < _demoEarnings.length; i++) {
+        final e = _demoEarnings[i];
+        if (!earningIds.contains(e.id)) continue;
+        if (e.isPending || e.isIssueReported) {
+          final wasIssue = e.isIssueReported;
+          _demoEarnings[i] = e.copyWith(
+            paymentStatus: 'paid',
+            paymentMethod: paymentMethod,
+            paymentNote: paymentNote.trim().isNotEmpty
+                ? paymentNote.trim()
+                : e.paymentNote,
+            paidAt: now,
+            cashReceiptDismissedAt: wasIssue
+                ? (e.cashReceiptDismissedAt ?? now)
+                : null,
+            issueResolvedAt: wasIssue ? now : e.issueResolvedAt,
+            issueResolutionNote:
+                wasIssue ? paymentNote.trim() : e.issueResolutionNote,
+          );
+          paidCount++;
+          totalAmount += e.calculatedAmount;
+        }
+      }
+      return {
+        'paid_count': paidCount,
+        'payment_method': paymentMethod,
+        'total_amount': totalAmount,
+      };
+    }
+
+    final res = await _db.rpc(
+      'employer_mark_earnings_paid',
+      params: {
+        'p_earning_ids': earningIds,
+        'p_payment_method': paymentMethod,
+        'p_payment_note': paymentNote.trim(),
+      },
+    );
+    if (res is Map<String, dynamic>) return res;
+    return {'paid_count': earningIds.length};
+  }
+
+  Future<void> workerDismissCashReceipt(String earningId) async {
+    if (!isLive) {
+      final idx = _demoEarnings.indexWhere((e) => e.id == earningId);
+      if (idx != -1) {
+        _demoEarnings[idx] = _demoEarnings[idx].copyWith(
+          cashReceiptDismissedAt: DateTime.now(),
+        );
+      }
+      return;
+    }
+    await _db.rpc(
+      'worker_dismiss_cash_receipt',
+      params: {'p_earning_id': earningId},
+    );
+  }
+
+  Future<void> workerReportPaymentIssue({
+    required String earningId,
+    required String reason,
+    required String note,
+  }) async {
+    if (!isLive) {
+      final idx = _demoEarnings.indexWhere((e) => e.id == earningId);
+      if (idx == -1) throw Exception('Earning record not found.');
+      final e = _demoEarnings[idx];
+      if (e.hasReportedIssue) {
+        throw Exception('An issue has already been reported for this shift booking.');
+      }
+      final now = DateTime.now();
+      _demoEarnings[idx] = e.copyWith(
+        paymentStatus: 'issue_reported',
+        issueReason: reason.trim(),
+        issueNote: note.trim(),
+        issueReportedAt: now,
+        cashReceiptDismissedAt: e.isCash ? now : e.cashReceiptDismissedAt,
+      );
+      return;
+    }
+    await _db.rpc(
+      'worker_report_payment_issue',
+      params: {
+        'p_earning_id': earningId,
+        'p_reason': reason.trim(),
+        'p_note': note.trim(),
+      },
+    );
+  }
+
+  RealtimeChannel? subscribeToEarningsRealtime({
+    String? workerId,
+    String? shiftId,
+    required void Function() onChanged,
+  }) {
+    if (!isLive) return null;
+    PostgresChangeFilter? filter;
+    if (workerId != null && workerId.isNotEmpty) {
+      filter = PostgresChangeFilter(
+        type: PostgresChangeFilterType.eq,
+        column: 'worker_id',
+        value: workerId,
+      );
+    } else if (shiftId != null && shiftId.isNotEmpty) {
+      filter = PostgresChangeFilter(
+        type: PostgresChangeFilterType.eq,
+        column: 'shift_id',
+        value: shiftId,
+      );
+    }
+
+    final channel = _db
+        .channel('earnzi-earnings-live-${DateTime.now().millisecondsSinceEpoch}')
+        .onPostgresChanges(
+          event: PostgresChangeEvent.all,
+          schema: 'public',
+          table: 'shift_earnings',
+          filter: filter,
+          callback: (_) => onChanged(),
+        )
+        .subscribe();
+    return channel;
   }
 
   Future<Map<String, dynamic>> employerMarkAbsent(String appId) async {
@@ -1823,6 +2127,50 @@ class EarnziService {
         status: 'completed',
         appliedAt: DateTime.now().subtract(const Duration(days: 10)),
         shift: shifts[1],
+      ),
+    ];
+  }
+
+  static List<EarningModel> _seedDemoEarnings() {
+    final shifts = _seedDemoShifts();
+    final now = DateTime.now();
+    return [
+      EarningModel(
+        id: 'earn-demo-1',
+        applicationId: 'app-demo-hist-1',
+        shiftId: shifts[0].id,
+        workerId: 'worker-demo-self',
+        employerId: shifts[0].employerId,
+        payRateType: shifts[0].payRateType,
+        workedMinutes: 300,
+        calculatedAmount: shifts[0].payAmount,
+        paymentStatus: 'paid',
+        paymentMethod: 'bank_transfer',
+        paymentNote: 'Ref #BOC-88412',
+        paidAt: now.subtract(const Duration(hours: 6)),
+        createdAt: now.subtract(const Duration(hours: 6)),
+        shiftTitle: shifts[0].title,
+        shiftVenue: shifts[0].venueName,
+        shiftDate: shifts[0].shiftDate,
+        shiftCategory: shifts[0].category,
+        employerName: shifts[0].employerName,
+      ),
+      EarningModel(
+        id: 'earn-demo-2',
+        applicationId: 'app-demo-hist-2',
+        shiftId: shifts[1].id,
+        workerId: 'worker-demo-self',
+        employerId: shifts[1].employerId,
+        payRateType: shifts[1].payRateType,
+        workedMinutes: 420,
+        calculatedAmount: shifts[1].payAmount,
+        paymentStatus: 'pending',
+        createdAt: now.subtract(const Duration(days: 1)),
+        shiftTitle: shifts[1].title,
+        shiftVenue: shifts[1].venueName,
+        shiftDate: shifts[1].shiftDate,
+        shiftCategory: shifts[1].category,
+        employerName: shifts[1].employerName,
       ),
     ];
   }

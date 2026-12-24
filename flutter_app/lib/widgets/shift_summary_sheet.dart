@@ -173,7 +173,7 @@ class _ShiftSummarySheet extends StatelessWidget {
                     ),
                   ],
                 ),
-                if (shift != null) ...[
+                if (shift != null || application.earning != null) ...[
                   const SizedBox(height: 12),
                   Row(
                     children: [
@@ -187,7 +187,11 @@ class _ShiftSummarySheet extends StatelessWidget {
                       ),
                       const Spacer(),
                       Text(
-                        Formatters.lkr(shift!.payAmount),
+                        Formatters.lkr(
+                          application.earning?.calculatedAmount ??
+                              shift?.payAmount ??
+                              0,
+                        ),
                         style: const TextStyle(
                           fontSize: 18,
                           fontWeight: FontWeight.w900,
@@ -196,6 +200,63 @@ class _ShiftSummarySheet extends StatelessWidget {
                       ),
                     ],
                   ),
+                ],
+                if (application.earning != null) ...[
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      const Text(
+                        'Payout Status',
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.textSecondary,
+                        ),
+                      ),
+                      const Spacer(),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 9,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: application.earning!.isPaid
+                              ? AppColors.emeraldSoft
+                              : (application.earning!.isIssueReported
+                                  ? AppColors.dangerSoft
+                                  : AppColors.amberSoft),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          application.earning!.isPaid
+                              ? 'Paid • ${application.earning!.paymentMethodLabel}'
+                              : application.earning!.statusLabel,
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: application.earning!.isPaid
+                                ? const Color(0xFF047857)
+                                : (application.earning!.isIssueReported
+                                    ? AppColors.danger
+                                    : AppColors.urgentText),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (application.earning!.paymentNote.trim().isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: Text(
+                        application.earning!.paymentNote.trim(),
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: AppColors.textSecondary,
+                        ),
+                      ),
+                    ),
+                  ],
                 ],
               ],
             ),

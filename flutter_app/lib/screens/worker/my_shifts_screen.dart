@@ -29,6 +29,7 @@ class _MyShiftsScreenState extends State<MyShiftsScreen> {
   bool _loading = true;
   final Set<String> _busyAppIds = {};
   RealtimeChannel? _appsChannel;
+  RealtimeChannel? _earningsChannel;
 
   @override
   void initState() {
@@ -38,11 +39,16 @@ class _MyShiftsScreenState extends State<MyShiftsScreen> {
       workerId: widget.profile.id,
       onChanged: _loadSilent,
     );
+    _earningsChannel = EarnziService.instance.subscribeToEarningsRealtime(
+      workerId: widget.profile.id,
+      onChanged: _loadSilent,
+    );
   }
 
   @override
   void dispose() {
     EarnziService.instance.unsubscribeChannel(_appsChannel);
+    EarnziService.instance.unsubscribeChannel(_earningsChannel);
     super.dispose();
   }
 
@@ -340,7 +346,9 @@ class _MyShiftsScreenState extends State<MyShiftsScreen> {
               ),
               const SizedBox(width: 8),
               Text(
-                s != null ? Formatters.lkr(s.payAmount) : '',
+                app.earning != null
+                    ? Formatters.lkr(app.earning!.calculatedAmount)
+                    : (s != null ? Formatters.lkr(s.payAmount) : ''),
                 style: const TextStyle(
                   fontSize: 15,
                   fontWeight: FontWeight.w800,
@@ -394,6 +402,33 @@ class _MyShiftsScreenState extends State<MyShiftsScreen> {
                     'Employer-entered',
                     style: TextStyle(
                       color: AppColors.urgentText,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              if (app.isCompleted && app.earning != null)
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: app.earning!.isPaid
+                        ? AppColors.emeraldSoft
+                        : (app.earning!.isIssueReported
+                            ? AppColors.dangerSoft
+                            : AppColors.amberSoft),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    app.earning!.isPaid
+                        ? 'Paid • ${app.earning!.paymentMethodLabel}'
+                        : app.earning!.statusLabel,
+                    style: TextStyle(
+                      color: app.earning!.isPaid
+                          ? const Color(0xFF047857)
+                          : (app.earning!.isIssueReported
+                              ? AppColors.danger
+                              : AppColors.urgentText),
                       fontSize: 11,
                       fontWeight: FontWeight.w700,
                     ),

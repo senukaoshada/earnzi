@@ -40,6 +40,12 @@ class UserProfile {
   final double totalEarned;
   final DateTime createdAt;
 
+  // Optional Bank Details for direct Bank Transfer payouts
+  final String? bankName;
+  final String? bankBranch;
+  final String? bankAccountNumber;
+  final String? bankAccountHolder;
+
   const UserProfile({
     required this.id,
     required this.fullName,
@@ -77,6 +83,10 @@ class UserProfile {
     this.shiftsCompleted = 0,
     this.totalEarned = 0,
     required this.createdAt,
+    this.bankName,
+    this.bankBranch,
+    this.bankAccountNumber,
+    this.bankAccountHolder,
   });
 
   bool get isEmployer => role == 'employer';
@@ -85,6 +95,35 @@ class UserProfile {
   bool get hasSavedHomeCoords => homeLat != null && homeLng != null;
   bool get hasAvatar => avatarUrl != null && avatarUrl!.trim().isNotEmpty;
   bool get hasNicSubmitted => isVerified || verificationStatus == 'pending';
+  bool get hasBankDetails =>
+      (bankName != null && bankName!.trim().isNotEmpty) &&
+      (bankAccountNumber != null && bankAccountNumber!.trim().isNotEmpty);
+
+  String get maskedAccountNumber {
+    final acc = bankAccountNumber?.trim() ?? '';
+    if (acc.isEmpty) return '';
+    if (acc.length <= 4) return acc;
+    return '•••• ${acc.substring(acc.length - 4)}';
+  }
+
+  String get formattedBankDetailsForCopy {
+    final lines = <String>[];
+    if (bankAccountHolder != null && bankAccountHolder!.trim().isNotEmpty) {
+      lines.add('Account Holder: ${bankAccountHolder!.trim()}');
+    } else if (fullName.trim().isNotEmpty) {
+      lines.add('Account Holder: ${fullName.trim()}');
+    }
+    if (bankName != null && bankName!.trim().isNotEmpty) {
+      lines.add('Bank: ${bankName!.trim()}');
+    }
+    if (bankBranch != null && bankBranch!.trim().isNotEmpty) {
+      lines.add('Branch: ${bankBranch!.trim()}');
+    }
+    if (bankAccountNumber != null && bankAccountNumber!.trim().isNotEmpty) {
+      lines.add('Account No: ${bankAccountNumber!.trim()}');
+    }
+    return lines.join('\n');
+  }
 
   /// Base completed onboarding = 70%, Profile Photo = +15%, NIC Verified/Pending = +15%.
   int get completionPercent {
@@ -166,6 +205,10 @@ class UserProfile {
       totalEarned: (map['total_earned'] as num?)?.toDouble() ?? 0,
       createdAt: DateTime.tryParse((map['created_at'] ?? '').toString()) ??
           DateTime.now(),
+      bankName: map['bank_name']?.toString(),
+      bankBranch: map['bank_branch']?.toString(),
+      bankAccountNumber: map['bank_account_number']?.toString(),
+      bankAccountHolder: map['bank_account_holder']?.toString(),
     );
   }
 
@@ -197,6 +240,11 @@ class UserProfile {
     String? nicBackKey,
     String? studentIdKey,
     String? brDocKey,
+    String? bankName,
+    String? bankBranch,
+    String? bankAccountNumber,
+    String? bankAccountHolder,
+    bool clearBankDetails = false,
   }) {
     return UserProfile(
       id: id,
@@ -235,6 +283,14 @@ class UserProfile {
       shiftsCompleted: shiftsCompleted,
       totalEarned: totalEarned,
       createdAt: createdAt,
+      bankName: clearBankDetails ? null : (bankName ?? this.bankName),
+      bankBranch: clearBankDetails ? null : (bankBranch ?? this.bankBranch),
+      bankAccountNumber: clearBankDetails
+          ? null
+          : (bankAccountNumber ?? this.bankAccountNumber),
+      bankAccountHolder: clearBankDetails
+          ? null
+          : (bankAccountHolder ?? this.bankAccountHolder),
     );
   }
 }
