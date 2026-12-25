@@ -8,6 +8,11 @@ class ShiftModel {
   final String category;
   final String workMode; // 'physical' or 'online'
   final String bookingMode; // 'manual' or 'instant'
+  final String visibilityMode; // 'public', 'favorites_first', 'private_favorites'
+  final DateTime? publicReleaseAt;
+  final bool autoReleaseUnconfirmed;
+  final bool standbyActive;
+  final double standbySurgeBonus;
   final String venueName;
   final String city;
   final String address;
@@ -49,6 +54,11 @@ class ShiftModel {
     required this.category,
     this.workMode = 'physical',
     this.bookingMode = 'manual',
+    this.visibilityMode = 'public',
+    this.publicReleaseAt,
+    this.autoReleaseUnconfirmed = false,
+    this.standbyActive = false,
+    this.standbySurgeBonus = 0,
     required this.venueName,
     required this.city,
     this.address = '',
@@ -84,8 +94,32 @@ class ShiftModel {
   bool get isLowSlots => !isFull && slotsRemaining <= 2;
   bool get hasCoordinates => lat != null && lng != null;
   bool get isInstantBook => bookingMode.toLowerCase() == 'instant';
+  bool get isFavoritesFirst => visibilityMode == 'favorites_first';
+  bool get isPrivateFavorites => visibilityMode == 'private_favorites';
+  bool get isPublicVisibility =>
+      visibilityMode == 'public' ||
+      (isFavoritesFirst &&
+          publicReleaseAt != null &&
+          DateTime.now().isAfter(publicReleaseAt!));
+  bool get isInFavoritesWindow =>
+      isFavoritesFirst &&
+      publicReleaseAt != null &&
+      DateTime.now().isBefore(publicReleaseAt!);
 
-  /// Best-effort local DateTime for shift start (used for 12-hour cancellation warning).
+  String get favoritesWindowRemainingLabel {
+    if (!isInFavoritesWindow || publicReleaseAt == null) return '';
+    final diff = publicReleaseAt!.difference(DateTime.now());
+    if (diff.inMinutes <= 0) return 'Opening to public';
+    if (diff.inHours >= 1) {
+      final mins = diff.inMinutes % 60;
+      return mins > 0
+          ? 'Public in ${diff.inHours}h ${mins}m'
+          : 'Public in ${diff.inHours}h';
+    }
+    return 'Public in ${diff.inMinutes}m';
+  }
+
+  /// Best-effort local DateTime for shift start (used for T-3h/T-2h/T-1h & 12h rules).
   DateTime? get startDateTime {
     final cleaned = startTime.trim().toUpperCase();
     final match = RegExp(r'^(\d{1,2}):(\d{2})(?:\s*(AM|PM))?$').firstMatch(cleaned);
@@ -102,6 +136,38 @@ class ShiftModel {
       hour,
       minute,
     );
+  }
+
+  int? get minutesUntilStart {
+    final start = startDateTime;
+    if (start == null) return null;
+    return start.difference(DateTime.now()).inMinutes;
+  }
+
+  bool get isWithin3HoursOfStart {
+    final mins = minutesUntilStart;
+    return mins != null && mins <= 180 && mins > 0;
+  }
+
+  bool get isWithin2HoursOfStart {
+    final mins = minutesUntilStart;
+    return mins != null && mins <= 120 && mins > 0;
+  }
+
+  bool get isWithin1HourOfStart {
+    final mins = minutesUntilStart;
+    return mins != null && mins <= 60 && mins > -30;
+  }
+
+  String get timeUntilStartLabel {
+    final mins = minutesUntilStart;
+    if (mins == null) return startTime;
+    if (mins <= 0) return 'Starting now';
+    if (mins < 60) return 'Starts in $mins min';
+    final h = mins ~/ 60;
+    final m = mins % 60;
+    if (m == 0) return 'Starts in ${h}h';
+    return 'Starts in ${h}h ${m}m';
   }
 
   /// True if cancelling an accepted booking right now would be within 12 hours of shift start.
@@ -124,6 +190,13 @@ class ShiftModel {
     int? pendingApplicantCount,
     String? status,
     double? distanceKm,
+    String? visibilityMode,
+    DateTime? publicReleaseAt,
+    bool clearPublicReleaseAt = false,
+    bool? autoReleaseUnconfirmed,
+    bool? standbyActive,
+    double? standbySurgeBonus,
+    bool? isUrgent,
   }) {
     return ShiftModel(
       id: id,
@@ -135,6 +208,14 @@ class ShiftModel {
       category: category,
       workMode: workMode,
       bookingMode: bookingMode,
+      visibilityMode: visibilityMode ?? this.visibilityMode,
+      publicReleaseAt: clearPublicReleaseAt
+          ? null
+          : (publicReleaseAt ?? this.publicReleaseAt),
+      autoReleaseUnconfirmed:
+          autoReleaseUnconfirmed ?? this.autoReleaseUnconfirmed,
+      standbyActive: standbyActive ?? this.standbyActive,
+      standbySurgeBonus: standbySurgeBonus ?? this.standbySurgeBonus,
       venueName: venueName,
       city: city,
       address: address,
@@ -157,7 +238,7 @@ class ShiftModel {
       mealsIncluded: mealsIncluded,
       transportAllowance: transportAllowance,
       instantPayout: instantPayout,
-      isUrgent: isUrgent,
+      isUrgent: isUrgent ?? this.isUrgent,
       description: description,
       requirements: requirements,
       status: status ?? this.status,
@@ -202,6 +283,14 @@ class ShiftModel {
       category: (map['category'] ?? 'Events').toString(),
       workMode: (map['work_mode'] ?? 'physical').toString(),
       bookingMode: (map['booking_mode'] ?? 'manual').toString(),
+      visibilityMode: (map['visibility_mode'] ?? 'public').toString(),
+      publicReleaseAt: map['public_release_at'] != null
+          ? DateTime.tryParse(map['public_release_at'].toString())?.toLocal()
+          : null,
+      autoReleaseUnconfirmed: map['auto_release_unconfirmed'] == true,
+      standbyActive: map['standby_active'] == true,
+      standbySurgeBonus:
+          (map['standby_surge_bonus'] as num?)?.toDouble() ?? 0,
       venueName: (map['venue_name'] ?? '').toString(),
       city: (map['city'] ?? 'Colombo').toString(),
       address: (map['address'] ?? '').toString(),

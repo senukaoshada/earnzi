@@ -13,6 +13,14 @@ class ApplicationModel {
   /// not_started, check_in_pending, checked_in, check_out_pending, completed, absent
   final String attendanceStatus;
   final bool autoBooked;
+  final String bookingSource; // public, instant_book, favorite_invite, standby_instant, standby_pending, standby_approved
+  final String confirmationStatus; // not_required, pending_confirm, confirmed, on_my_way, unconfirmed_risk, released_unconfirmed
+  final DateTime? confirmationPromptedAt;
+  final DateTime? confirmedAt;
+  final DateTime? onMyWayAt;
+  final DateTime? unconfirmedAlertedAt;
+  final bool isStandbyReplacement;
+  final double surgeBonusAmount;
   final String? arrivalStatus; // 'on_time', 'late', 'manual_exempt'
   final String? cancelledBy; // 'worker', 'employer'
   final DateTime? cancelledAt;
@@ -40,6 +48,14 @@ class ApplicationModel {
     required this.status,
     this.attendanceStatus = 'not_started',
     this.autoBooked = false,
+    this.bookingSource = 'public',
+    this.confirmationStatus = 'not_required',
+    this.confirmationPromptedAt,
+    this.confirmedAt,
+    this.onMyWayAt,
+    this.unconfirmedAlertedAt,
+    this.isStandbyReplacement = false,
+    this.surgeBonusAmount = 0,
     this.arrivalStatus,
     this.cancelledBy,
     this.cancelledAt,
@@ -80,6 +96,40 @@ class ApplicationModel {
   bool get isManualCheckOut => checkOutSource == 'employer_manual';
   bool get hasAnyManualEntry => isManualCheckIn || isManualCheckOut;
 
+  // Phase 2: Confirmation Lifecycle & Standby Helpers
+  bool get isPendingConfirm => confirmationStatus == 'pending_confirm';
+  bool get isAttendanceConfirmed => confirmationStatus == 'confirmed';
+  bool get isEnRoute => confirmationStatus == 'on_my_way';
+  bool get isUnconfirmedRisk => confirmationStatus == 'unconfirmed_risk';
+  bool get isReleasedUnconfirmed =>
+      confirmationStatus == 'released_unconfirmed';
+
+  /// True when the worker should see the T-3h "Confirm Attendance" banner/card.
+  bool get needsAttendanceConfirmation {
+    if (!isNotStarted) return false;
+    if (isPendingConfirm || isUnconfirmedRisk) return true;
+    if (confirmationStatus == 'not_required' &&
+        shift?.isWithin3HoursOfStart == true) {
+      return true;
+    }
+    return false;
+  }
+
+  /// True when worker confirmed attendance and is within 1 hour of start (zero GPS).
+  bool get canMarkHeadingToWorkplace {
+    if (!isNotStarted) return false;
+    if (!isAttendanceConfirmed) return false;
+    return shift?.isWithin1HourOfStart == true;
+  }
+
+  /// True for Silver/Bronze/New workers who responded to an urgent Standby shift (awaiting 1-tap employer approval).
+  bool get isStandbyPendingResponse =>
+      isPending && bookingSource == 'standby_pending';
+
+  bool get isFavoriteInviteBooking => bookingSource == 'favorite_invite';
+
+  bool get hasSurgeBonus => isStandbyReplacement && surgeBonusAmount > 0;
+
   int? get computedWorkedMinutes {
     if (workedMinutes != null && workedMinutes! >= 0) return workedMinutes;
     if (checkInAt != null && checkOutAt != null && checkOutAt!.isAfter(checkInAt!)) {
@@ -105,13 +155,21 @@ class ApplicationModel {
     if (isCheckInPending) return 'Waiting for Confirmation';
     if (isCheckedIn) return 'Checked In • Working';
     if (isCheckOutPending) return 'Check-out Waiting Confirmation';
-    if (isBooked) return 'Booked • Upcoming';
+    if (isBooked) {
+      if (isEnRoute) return 'En Route';
+      if (isAttendanceConfirmed) return 'Confirmed';
+      if (isUnconfirmedRisk) return 'Unconfirmed • Action Needed';
+      if (isPendingConfirm) return 'Confirm Attendance';
+      return 'Booked • Upcoming';
+    }
     if (status == 'rejected') return 'Declined';
     if (status == 'withdrawn') return 'Withdrawn';
     if (status == 'cancelled') {
+      if (isReleasedUnconfirmed) return 'Released (Unconfirmed)';
       if (cancelledBy == 'employer') return 'Cancelled by Employer';
       return isLateCancel ? 'Cancelled (Late)' : 'Cancelled';
     }
+    if (isStandbyPendingResponse) return 'Standby Response • Pending Approval';
     return 'Applied • Pending';
   }
 
@@ -119,6 +177,14 @@ class ApplicationModel {
     String? status,
     String? attendanceStatus,
     bool? autoBooked,
+    String? bookingSource,
+    String? confirmationStatus,
+    DateTime? confirmationPromptedAt,
+    DateTime? confirmedAt,
+    DateTime? onMyWayAt,
+    DateTime? unconfirmedAlertedAt,
+    bool? isStandbyReplacement,
+    double? surgeBonusAmount,
     String? arrivalStatus,
     String? cancelledBy,
     DateTime? cancelledAt,
@@ -148,6 +214,17 @@ class ApplicationModel {
       status: status ?? this.status,
       attendanceStatus: attendanceStatus ?? this.attendanceStatus,
       autoBooked: autoBooked ?? this.autoBooked,
+      bookingSource: bookingSource ?? this.bookingSource,
+      confirmationStatus: confirmationStatus ?? this.confirmationStatus,
+      confirmationPromptedAt:
+          confirmationPromptedAt ?? this.confirmationPromptedAt,
+      confirmedAt: confirmedAt ?? this.confirmedAt,
+      onMyWayAt: onMyWayAt ?? this.onMyWayAt,
+      unconfirmedAlertedAt:
+          unconfirmedAlertedAt ?? this.unconfirmedAlertedAt,
+      isStandbyReplacement:
+          isStandbyReplacement ?? this.isStandbyReplacement,
+      surgeBonusAmount: surgeBonusAmount ?? this.surgeBonusAmount,
       arrivalStatus: arrivalStatus ?? this.arrivalStatus,
       cancelledBy: cancelledBy ?? this.cancelledBy,
       cancelledAt: cancelledAt ?? this.cancelledAt,
@@ -197,6 +274,16 @@ class ApplicationModel {
       status: status,
       attendanceStatus: attendanceStatus,
       autoBooked: map['auto_booked'] == true,
+      bookingSource: (map['booking_source'] ?? 'public').toString(),
+      confirmationStatus:
+          (map['confirmation_status'] ?? 'not_required').toString(),
+      confirmationPromptedAt:
+          _parseNullableDate(map['confirmation_prompted_at']),
+      confirmedAt: _parseNullableDate(map['confirmed_at']),
+      onMyWayAt: _parseNullableDate(map['on_my_way_at']),
+      unconfirmedAlertedAt: _parseNullableDate(map['unconfirmed_alerted_at']),
+      isStandbyReplacement: map['is_standby_replacement'] == true,
+      surgeBonusAmount: (map['surge_bonus_amount'] as num?)?.toDouble() ?? 0,
       arrivalStatus: map['arrival_status']?.toString(),
       cancelledBy: map['cancelled_by']?.toString(),
       cancelledAt: _parseNullableDate(map['cancelled_at']),

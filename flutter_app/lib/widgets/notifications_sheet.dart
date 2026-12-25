@@ -127,6 +127,23 @@ class _NotificationsSheetState extends State<_NotificationsSheet> {
         return Icons.workspace_premium_rounded;
       case 'streak_milestone':
         return Icons.local_fire_department_rounded;
+      case 'favorite_shift_invite':
+      case 'invite_accepted':
+        return Icons.favorite_rounded;
+      case 'confirm_attendance_t3h':
+        return Icons.event_available_rounded;
+      case 'attendance_confirmed':
+        return Icons.verified_rounded;
+      case 'worker_en_route':
+        return Icons.directions_walk_rounded;
+      case 'unconfirmed_no_show_risk':
+      case 'released_unconfirmed':
+      case 'auto_released_standby':
+        return Icons.warning_amber_rounded;
+      case 'standby_urgent_shift':
+      case 'standby_filled':
+      case 'standby_accepted':
+      case 'standby_response':
       case 'instant_booked':
         return Icons.bolt_rounded;
       case 'backup_accepted':
@@ -167,6 +184,13 @@ class _NotificationsSheetState extends State<_NotificationsSheet> {
         return const Color(0xFF4338CA);
       case 'streak_milestone':
         return const Color(0xFFEA580C);
+      case 'favorite_shift_invite':
+      case 'worker_en_route':
+        return AppColors.primary;
+      case 'invite_accepted':
+      case 'attendance_confirmed':
+      case 'standby_filled':
+      case 'standby_accepted':
       case 'instant_booked':
       case 'backup_accepted':
       case 'application_accepted':
@@ -176,11 +200,18 @@ class _NotificationsSheetState extends State<_NotificationsSheet> {
       case 'payment_received':
       case 'payment_issue_resolved':
         return AppColors.emerald;
+      case 'confirm_attendance_t3h':
+      case 'standby_urgent_shift':
+      case 'standby_response':
+      case 'auto_released_standby':
       case 'earning_pending':
       case 'booking_removed':
       case 'worker_cancelled':
       case 'shift_cancelled':
+      case 'invite_declined':
         return AppColors.urgentText;
+      case 'unconfirmed_no_show_risk':
+      case 'released_unconfirmed':
       case 'check_in_reverted':
       case 'check_out_reverted':
       case 'marked_absent':

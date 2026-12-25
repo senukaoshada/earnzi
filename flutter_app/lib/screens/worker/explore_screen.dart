@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../../models/application_model.dart';
+import '../../models/shift_invite_model.dart';
 import '../../models/shift_model.dart';
+import '../../models/standby_alert_model.dart';
 import '../../models/town_model.dart';
 import '../../models/user_profile.dart';
 import '../../services/location_service.dart';
@@ -8,6 +11,7 @@ import '../../services/supabase_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/earnzi_logo.dart';
 import '../../widgets/location_picker_sheet.dart';
+import '../../widgets/phase2_worker_cards.dart';
 import '../../widgets/quick_signup_sheet.dart';
 import '../../widgets/shift_card.dart';
 import '../../widgets/shift_map_view.dart';
@@ -81,17 +85,26 @@ class _ExploreScreenState extends State<ExploreScreen> {
   // Feed & Pagination state
   final _scrollCtrl = ScrollController();
   List<ShiftModel> _shifts = [];
+  List<ApplicationModel> _myApps = [];
+  List<ShiftInviteModel> _invites = [];
+  List<StandbyAlertModel> _standbyAlerts = [];
   Set<String> _appliedShiftIds = {};
+  final Set<String> _busyPhase2Ids = {};
+  bool _togglingStandby = false;
+  bool _standbyOptInLocal = false;
   bool _loading = true;
   bool _loadingMore = false;
   bool _hasMore = true;
 
-  // Realtime channel
+  // Realtime channels
   RealtimeChannel? _shiftsChannel;
+  RealtimeChannel? _invitesChannel;
+  RealtimeChannel? _standbyChannel;
 
   @override
   void initState() {
     super.initState();
+    _standbyOptInLocal = widget.profile?.standbyAlertsEnabled == true;
     _scrollCtrl.addListener(_onScroll);
     _initLocationAndFeed();
     _subscribeRealtime();
@@ -102,11 +115,15 @@ class _ExploreScreenState extends State<ExploreScreen> {
     super.didUpdateWidget(oldWidget);
     final oldP = oldWidget.profile;
     final newP = widget.profile;
+    if (oldP?.standbyAlertsEnabled != newP?.standbyAlertsEnabled) {
+      _standbyOptInLocal = newP?.standbyAlertsEnabled == true;
+    }
     final profileChanged = oldP?.id != newP?.id ||
         oldP?.homeTownId != newP?.homeTownId ||
         oldP?.homeLat != newP?.homeLat ||
         oldP?.city != newP?.city;
     if (profileChanged) {
+      _subscribePhase2Realtime();
       _initLocationAndFeed(requestPermission: false);
     }
   }
@@ -116,10 +133,271 @@ class _ExploreScreenState extends State<ExploreScreen> {
     _scrollCtrl.dispose();
     _searchCtrl.dispose();
     EarnziService.instance.unsubscribeChannel(_shiftsChannel);
+    EarnziService.instance.unsubscribeChannel(_invitesChannel);
+    EarnziService.instance.unsubscribeChannel(_standbyChannel);
     super.dispose();
   }
 
+  void _subscribePhase2Realtime() {
+    EarnziService.instance.unsubscribeChannel(_invitesChannel);
+    EarnziService.instance.unsubscribeChannel(_standbyChannel);
+    _invitesChannel = null;
+    _standbyChannel = null;
+    final uid = widget.profile?.id;
+    if (uid == null || uid.isEmpty) return;
+    _invitesChannel = EarnziService.instance.subscribeToShiftInvitesRealtime(
+      uid,
+      _reloadPhase2Banners,
+    );
+    _standbyChannel = EarnziService.instance.subscribeToStandbyAlertsRealtime(
+      uid,
+      _reloadPhase2Banners,
+    );
+  }
+
+  Future<void> _reloadPhase2Banners() async {
+    if (widget.profile == null) return;
+    try {
+      final results = await Future.wait([
+        EarnziService.instance.fetchMyApplications(),
+        EarnziService.instance.fetchMyShiftInvites(),
+        EarnziService.instance.fetchMyStandbyAlerts(),
+      ]);
+      if (!mounted) return;
+      final apps = results[0] as List<ApplicationModel>;
+      setState(() {
+        _myApps = apps;
+        _appliedShiftIds = apps.map((a) => a.shiftId).toSet();
+        _invites = results[1] as List<ShiftInviteModel>;
+        _standbyAlerts = results[2] as List<StandbyAlertModel>;
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _toggleStandbyOptIn(bool enabled) async {
+    setState(() {
+      _togglingStandby = true;
+      _standbyOptInLocal = enabled;
+    });
+    try {
+      await EarnziService.instance.setStandbyAlertsEnabled(enabled);
+      widget.onProfileChanged?.call();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              enabled
+                  ? '⚡ Urgent Standby Alerts enabled! You\'ll be notified of nearby surge-pay shifts.'
+                  : 'Urgent Standby Alerts turned off.',
+            ),
+            backgroundColor: enabled ? AppColors.emerald : AppColors.primaryDark,
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _standbyOptInLocal = !enabled);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(e.toString().replaceFirst('Exception: ', '')),
+            backgroundColor: AppColors.danger,
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _togglingStandby = false);
+    }
+  }
+
+  Future<void> _confirmAttendance(ApplicationModel app) async {
+    setState(() => _busyPhase2Ids.add(app.id));
+    try {
+      await EarnziService.instance.workerConfirmAttendance(app.id);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Attendance confirmed! Employer notified.'),
+            backgroundColor: AppColors.emerald,
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+      await _reloadPhase2Banners();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(e.toString().replaceFirst('Exception: ', '')),
+            backgroundColor: AppColors.danger,
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busyPhase2Ids.remove(app.id));
+    }
+  }
+
+  Future<void> _markHeadingToWorkplace(ApplicationModel app) async {
+    setState(() => _busyPhase2Ids.add(app.id));
+    try {
+      await EarnziService.instance.workerMarkHeadingToWorkplace(app.id);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Status updated to En Route! Employer notified.'),
+            backgroundColor: AppColors.primaryDark,
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+      await _reloadPhase2Banners();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(e.toString().replaceFirst('Exception: ', '')),
+            backgroundColor: AppColors.danger,
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busyPhase2Ids.remove(app.id));
+    }
+  }
+
+  Future<void> _unableToAttend(ApplicationModel app) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        title: const Text(
+          'Unable to Attend Shift?',
+          style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+        ),
+        content: Text(
+          'Cancel your booking for "${app.shift?.title ?? 'this shift'}"?\n\nYour slot will reopen immediately so the employer can call a Standby replacement. Standard late-cancellation reliability rules apply (< 12h before start).',
+          style: const TextStyle(fontSize: 13.5, height: 1.4),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Keep Booking'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: AppColors.danger),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Confirm Unable to Attend'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _busyPhase2Ids.add(app.id));
+    try {
+      await EarnziService.instance.workerCancelBooking(app.id);
+      widget.onProfileChanged?.call();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Booking cancelled & slot reopened for employer.'),
+            backgroundColor: AppColors.primaryDark,
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+      await _reloadPhase2Banners();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(e.toString().replaceFirst('Exception: ', '')),
+            backgroundColor: AppColors.danger,
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busyPhase2Ids.remove(app.id));
+    }
+  }
+
+  Future<void> _respondInvite(ShiftInviteModel invite, bool accept) async {
+    setState(() => _busyPhase2Ids.add(invite.id));
+    try {
+      await EarnziService.instance.workerRespondShiftInvite(
+        invite.id,
+        accept: accept,
+      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              accept
+                  ? 'Private shift invite accepted! View it in My Shifts.'
+                  : 'Private shift invite declined.',
+            ),
+            backgroundColor: accept ? AppColors.emerald : AppColors.primaryDark,
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+      await _loadFeed(reset: true);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(e.toString().replaceFirst('Exception: ', '')),
+            backgroundColor: AppColors.danger,
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busyPhase2Ids.remove(invite.id));
+    }
+  }
+
+  Future<void> _respondStandby(StandbyAlertModel alert) async {
+    setState(() => _busyPhase2Ids.add(alert.id));
+    try {
+      final res =
+          await EarnziService.instance.workerRespondStandbyShift(alert.shiftId);
+      final instant = res['instant_accepted'] == true;
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              instant
+                  ? '⚡ Urgent Standby Shift confirmed immediately! View it in My Shifts.'
+                  : 'Response sent! Employer can approve you in 1 tap from their Urgent Standby list.',
+            ),
+            backgroundColor: instant ? AppColors.emerald : AppColors.primaryDark,
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+      await _loadFeed(reset: true);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(e.toString().replaceFirst('Exception: ', '')),
+            backgroundColor: AppColors.danger,
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busyPhase2Ids.remove(alert.id));
+    }
+  }
+
   void _subscribeRealtime() {
+    _subscribePhase2Realtime();
     _shiftsChannel = EarnziService.instance.subscribeToShiftsRealtime((row) {
       if (!mounted) return;
       final shiftId = row['id']?.toString();
@@ -210,14 +488,25 @@ class _ExploreScreenState extends State<ExploreScreen> {
           shiftsFuture,
           widget.profile != null
               ? EarnziService.instance.fetchMyApplications()
-              : Future.value(<dynamic>[]),
+              : Future.value(<ApplicationModel>[]),
+          widget.profile != null
+              ? EarnziService.instance.fetchMyShiftInvites()
+              : Future.value(<ShiftInviteModel>[]),
+          widget.profile != null
+              ? EarnziService.instance.fetchMyStandbyAlerts()
+              : Future.value(<StandbyAlertModel>[]),
         ]);
         if (!mounted) return;
         final batch = results[0] as List<ShiftModel>;
-        final apps = results[1];
+        final apps = results[1] as List<ApplicationModel>;
+        final invites = results[2] as List<ShiftInviteModel>;
+        final standbys = results[3] as List<StandbyAlertModel>;
         setState(() {
           _shifts = batch;
-          _appliedShiftIds = apps.map((a) => a.shiftId.toString()).toSet();
+          _myApps = apps;
+          _invites = invites;
+          _standbyAlerts = standbys;
+          _appliedShiftIds = apps.map((a) => a.shiftId).toSet();
           _hasMore = batch.length >= _pageSize;
           _loading = false;
         });
@@ -1061,6 +1350,79 @@ class _ExploreScreenState extends State<ExploreScreen> {
     );
   }
 
+  List<Widget> _buildPhase2HeaderWidgets() {
+    if (widget.profile == null || !widget.profile!.isWorker) return const [];
+    final actionApps = _myApps
+        .where((a) =>
+            a.needsAttendanceConfirmation || a.canMarkHeadingToWorkplace)
+        .toList();
+
+    final widgets = <Widget>[
+      StandbyOptInCard(
+        enabled: _standbyOptInLocal,
+        busy: _togglingStandby,
+        onChanged: _toggleStandbyOptIn,
+      ),
+      const SizedBox(height: 12),
+    ];
+
+    for (final app in actionApps) {
+      widgets.add(
+        AttendanceActionCard(
+          app: app,
+          busy: _busyPhase2Ids.contains(app.id),
+          onConfirm: () => _confirmAttendance(app),
+          onUnableToAttend: () => _unableToAttend(app),
+          onHeadingToWorkplace: () => _markHeadingToWorkplace(app),
+        ),
+      );
+    }
+
+    for (final inv in _invites) {
+      widgets.add(
+        PrivateShiftInviteCard(
+          invite: inv,
+          busy: _busyPhase2Ids.contains(inv.id),
+          onAccept: () => _respondInvite(inv, true),
+          onDecline: () => _respondInvite(inv, false),
+        ),
+      );
+    }
+
+    for (final alert in _standbyAlerts) {
+      widgets.add(
+        UrgentStandbyAlertCard(
+          alert: alert,
+          busy: _busyPhase2Ids.contains(alert.id),
+          onRespond: () => _respondStandby(alert),
+          onTapDetails:
+              alert.shift != null ? () => _openShiftDetails(alert.shift!) : null,
+        ),
+      );
+    }
+
+    if (_shifts.isNotEmpty &&
+        (actionApps.isNotEmpty ||
+            _invites.isNotEmpty ||
+            _standbyAlerts.isNotEmpty)) {
+      widgets.add(
+        Padding(
+          padding: const EdgeInsets.only(top: 2, bottom: 10),
+          child: Text(
+            'Available Nearby (${_shifts.length})',
+            style: const TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w800,
+              color: AppColors.textPrimary,
+            ),
+          ),
+        ),
+      );
+    }
+
+    return widgets;
+  }
+
   Widget _buildListView(int? beyond15Index) {
     if (_loading) {
       return const Center(
@@ -1068,15 +1430,18 @@ class _ExploreScreenState extends State<ExploreScreen> {
       );
     }
 
-    if (_shifts.isEmpty) {
+    final headerWidgets = _buildPhase2HeaderWidgets();
+
+    if (_shifts.isEmpty && headerWidgets.length <= 2) {
       return RefreshIndicator(
         color: AppColors.primary,
         onRefresh: _refreshFeed,
         child: ListView(
           physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.all(32),
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 32),
           children: [
-            const SizedBox(height: 60),
+            ...headerWidgets,
+            const SizedBox(height: 44),
             const Icon(
               Icons.location_searching_rounded,
               size: 48,
@@ -1131,8 +1496,13 @@ class _ExploreScreenState extends State<ExploreScreen> {
         controller: _scrollCtrl,
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(16, 14, 16, 28),
-        itemCount: _shifts.length + (_loadingMore ? 1 : 0),
-        itemBuilder: (_, i) {
+        itemCount:
+            headerWidgets.length + _shifts.length + (_loadingMore ? 1 : 0),
+        itemBuilder: (_, idx) {
+          if (idx < headerWidgets.length) {
+            return headerWidgets[idx];
+          }
+          final i = idx - headerWidgets.length;
           if (i >= _shifts.length) {
             return const Padding(
               padding: EdgeInsets.symmetric(vertical: 18),

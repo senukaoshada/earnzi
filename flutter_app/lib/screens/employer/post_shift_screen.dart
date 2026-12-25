@@ -45,6 +45,10 @@ class _PostShiftScreenState extends State<PostShiftScreen> {
   String _selectedCategory = 'Cafe';
   String _workMode = 'physical';
   String _bookingMode = 'manual'; // 'manual' (default) or 'instant'
+  String _visibilityMode = 'public'; // 'public', 'favorites_first', 'private_favorites'
+  int _favoritesPriorityHours = 2; // 1 or 2 hours
+  bool _autoReleaseUnconfirmed = false; // Off by default (Safest)
+  int _favoriteCrewCount = -1; // -1 = loading, 0 = empty warning
   String _payRateType = 'daily'; // 'daily' or 'hourly'
 
   DateTime _shiftDate = DateTime.now();
@@ -81,6 +85,18 @@ class _PostShiftScreenState extends State<PostShiftScreen> {
   void initState() {
     super.initState();
     _loadTowns();
+    _loadFavoriteCrewCount();
+  }
+
+  Future<void> _loadFavoriteCrewCount() async {
+    try {
+      final favs = await EarnziService.instance.fetchFavoriteCrew();
+      if (mounted) {
+        setState(() => _favoriteCrewCount = favs.length);
+      }
+    } catch (_) {
+      if (mounted) setState(() => _favoriteCrewCount = 0);
+    }
   }
 
   Future<void> _loadTowns() async {
@@ -382,11 +398,17 @@ class _PostShiftScreenState extends State<PostShiftScreen> {
 
     setState(() => _submitting = true);
     try {
+      final DateTime? releaseAt = _visibilityMode == 'favorites_first'
+          ? DateTime.now().add(Duration(hours: _favoritesPriorityHours))
+          : null;
       await EarnziService.instance.createShift(
         title: title,
         category: _selectedCategory,
         workMode: _workMode,
         bookingMode: _bookingMode,
+        visibilityMode: _visibilityMode,
+        publicReleaseAt: releaseAt,
+        autoReleaseUnconfirmed: _autoReleaseUnconfirmed,
         venueName: _workMode == 'online'
             ? 'Remote • Work from Home'
             : _venueCtrl.text.trim(),
@@ -875,6 +897,185 @@ class _PostShiftScreenState extends State<PostShiftScreen> {
               const SizedBox(height: 14),
             ],
 
+            // Shift Visibility Selector (Public / Favorites First / Private Only)
+            const _FieldLabel('Shift Visibility'),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: AppColors.surface,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: AppColors.border),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 9,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: AppColors.primarySoft,
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        child: const Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.favorite_rounded,
+                              size: 13,
+                              color: AppColors.primary,
+                            ),
+                            SizedBox(width: 5),
+                            Text(
+                              'Invited Favorites get 1-tap Accept',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: AppColors.primaryDark,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      ChoiceChip(
+                        label: const Text('Public'),
+                        selected: _visibilityMode == 'public',
+                        selectedColor: AppColors.primary,
+                        labelStyle: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          color: _visibilityMode == 'public'
+                              ? Colors.white
+                              : AppColors.textPrimary,
+                        ),
+                        onSelected: (_) =>
+                            setState(() => _visibilityMode = 'public'),
+                      ),
+                      ChoiceChip(
+                        label: Text(
+                          'Favorites First (${_favoritesPriorityHours}h)',
+                        ),
+                        selected: _visibilityMode == 'favorites_first',
+                        selectedColor: AppColors.primary,
+                        labelStyle: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          color: _visibilityMode == 'favorites_first'
+                              ? Colors.white
+                              : AppColors.textPrimary,
+                        ),
+                        onSelected: (_) =>
+                            setState(() => _visibilityMode = 'favorites_first'),
+                      ),
+                      ChoiceChip(
+                        label: const Text('Private Only'),
+                        selected: _visibilityMode == 'private_favorites',
+                        selectedColor: AppColors.primary,
+                        labelStyle: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          color: _visibilityMode == 'private_favorites'
+                              ? Colors.white
+                              : AppColors.textPrimary,
+                        ),
+                        onSelected: (_) => setState(
+                          () => _visibilityMode = 'private_favorites',
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (_visibilityMode == 'favorites_first') ...[
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        const Text(
+                          'Priority Window:',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.textSecondary,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        for (final hrs in [1, 2]) ...[
+                          ChoiceChip(
+                            label: Text('${hrs}h'),
+                            selected: _favoritesPriorityHours == hrs,
+                            selectedColor: AppColors.primarySoft,
+                            onSelected: (_) => setState(
+                              () => _favoritesPriorityHours = hrs,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                        ],
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      'Visible ONLY to your Favorite Crew for $_favoritesPriorityHours hour${_favoritesPriorityHours == 1 ? '' : 's'}, then automatically published to everyone (you can also tap "Publish to Public Now" anytime).',
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        color: AppColors.textSecondary,
+                        height: 1.35,
+                      ),
+                    ),
+                  ] else if (_visibilityMode == 'private_favorites') ...[
+                    const SizedBox(height: 8),
+                    const Text(
+                      'Never appears on the public feed. Only invited Favorite Crew members can view and accept it (you can switch it to Public later if slots remain open).',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: AppColors.textSecondary,
+                        height: 1.35,
+                      ),
+                    ),
+                  ],
+                  // Safeguard #4: Clear inline warning when employer has 0 Favorite Crew members
+                  if (_visibilityMode != 'public' && _favoriteCrewCount == 0) ...[
+                    const SizedBox(height: 10),
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: AppColors.amberSoft,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: const Color(0xFFFCD34D)),
+                      ),
+                      child: const Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Icon(
+                            Icons.info_outline_rounded,
+                            size: 17,
+                            color: AppColors.urgentText,
+                          ),
+                          SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              'Your Favorite Crew is currently empty (0 saved workers). Posting in this mode will hide the shift from public workers until you add favorites or publish it publicly.',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: AppColors.urgentText,
+                                height: 1.35,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+
             // Booking Mode Toggle: Manual Approve (default) vs Instant Book (Gold & Pro)
             const _FieldLabel('Booking Mode'),
             Row(
@@ -959,6 +1160,55 @@ class _PostShiftScreenState extends State<PostShiftScreen> {
               label: 'Urgent Shift Alert',
               value: _isUrgent,
               onChanged: (v) => setState(() => _isUrgent = v),
+            ),
+            const SizedBox(height: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              decoration: BoxDecoration(
+                color: AppColors.surface,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: AppColors.border),
+              ),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.event_repeat_rounded,
+                    size: 20,
+                    color: AppColors.textPrimary,
+                  ),
+                  const SizedBox(width: 10),
+                  const Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Auto-Release Unconfirmed at T-2h',
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        SizedBox(height: 2),
+                        Text(
+                          'Off by default — when enabled, unconfirmed workers are auto-released 2h before start and Standby alerts trigger automatically.',
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: AppColors.textSecondary,
+                            height: 1.3,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Switch(
+                    value: _autoReleaseUnconfirmed,
+                    activeTrackColor: AppColors.primary,
+                    thumbColor: const WidgetStatePropertyAll(Colors.white),
+                    onChanged: (v) =>
+                        setState(() => _autoReleaseUnconfirmed = v),
+                  ),
+                ],
+              ),
             ),
             const SizedBox(height: 14),
 

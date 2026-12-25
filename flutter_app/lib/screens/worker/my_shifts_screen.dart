@@ -1,11 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../models/application_model.dart';
+import '../../models/shift_invite_model.dart';
+import '../../models/standby_alert_model.dart';
 import '../../models/user_profile.dart';
 import '../../services/map_launcher_service.dart';
 import '../../services/supabase_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/notifications_sheet.dart';
+import '../../widgets/phase2_worker_cards.dart';
 import '../../widgets/shift_chat_sheet.dart';
 import '../../widgets/shift_summary_sheet.dart';
 import '../../widgets/trust_badges.dart';
@@ -30,10 +33,15 @@ class MyShiftsScreen extends StatefulWidget {
 
 class _MyShiftsScreenState extends State<MyShiftsScreen> {
   List<ApplicationModel> _apps = [];
+  List<ShiftInviteModel> _invites = [];
+  List<StandbyAlertModel> _standbyAlerts = [];
+  String _filterTab = 'all'; // 'all', 'today', 'upcoming', 'completed'
   bool _loading = true;
   final Set<String> _busyAppIds = {};
   RealtimeChannel? _appsChannel;
   RealtimeChannel? _earningsChannel;
+  RealtimeChannel? _invitesChannel;
+  RealtimeChannel? _standbyChannel;
 
   @override
   void initState() {
@@ -47,22 +55,42 @@ class _MyShiftsScreenState extends State<MyShiftsScreen> {
       workerId: widget.profile.id,
       onChanged: _loadSilent,
     );
+    _invitesChannel = EarnziService.instance.subscribeToShiftInvitesRealtime(
+      widget.profile.id,
+      _loadSilent,
+    );
+    _standbyChannel = EarnziService.instance.subscribeToStandbyAlertsRealtime(
+      widget.profile.id,
+      _loadSilent,
+    );
   }
 
   @override
   void dispose() {
     EarnziService.instance.unsubscribeChannel(_appsChannel);
     EarnziService.instance.unsubscribeChannel(_earningsChannel);
+    EarnziService.instance.unsubscribeChannel(_invitesChannel);
+    EarnziService.instance.unsubscribeChannel(_standbyChannel);
     super.dispose();
   }
 
   Future<void> _load() async {
     setState(() => _loading = true);
+    await _loadSilent();
+  }
+
+  Future<void> _loadSilent() async {
     try {
-      final list = await EarnziService.instance.fetchMyApplications();
+      final results = await Future.wait([
+        EarnziService.instance.fetchMyApplications(),
+        EarnziService.instance.fetchMyShiftInvites(),
+        EarnziService.instance.fetchMyStandbyAlerts(),
+      ]);
       if (!mounted) return;
       setState(() {
-        _apps = list;
+        _apps = results[0] as List<ApplicationModel>;
+        _invites = results[1] as List<ShiftInviteModel>;
+        _standbyAlerts = results[2] as List<StandbyAlertModel>;
         _loading = false;
       });
     } catch (_) {
@@ -70,15 +98,129 @@ class _MyShiftsScreenState extends State<MyShiftsScreen> {
     }
   }
 
-  Future<void> _loadSilent() async {
+  Future<void> _confirmAttendance(ApplicationModel app) async {
+    setState(() => _busyAppIds.add(app.id));
     try {
-      final list = await EarnziService.instance.fetchMyApplications();
+      await EarnziService.instance.workerConfirmAttendance(app.id);
       if (!mounted) return;
-      setState(() {
-        _apps = list;
-        _loading = false;
-      });
-    } catch (_) {}
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Attendance confirmed! The employer has been notified.',
+          ),
+          backgroundColor: AppColors.emerald,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      await _loadSilent();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(e.toString().replaceFirst('Exception: ', '')),
+          backgroundColor: AppColors.danger,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _busyAppIds.remove(app.id));
+    }
+  }
+
+  Future<void> _markHeadingToWorkplace(ApplicationModel app) async {
+    setState(() => _busyAppIds.add(app.id));
+    try {
+      await EarnziService.instance.workerMarkHeadingToWorkplace(app.id);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Status updated to En Route! The employer has been notified.',
+          ),
+          backgroundColor: AppColors.primaryDark,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      await _loadSilent();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(e.toString().replaceFirst('Exception: ', '')),
+          backgroundColor: AppColors.danger,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _busyAppIds.remove(app.id));
+    }
+  }
+
+  Future<void> _respondInvite(ShiftInviteModel invite, bool accept) async {
+    setState(() => _busyAppIds.add(invite.id));
+    try {
+      await EarnziService.instance.workerRespondShiftInvite(
+        invite.id,
+        accept: accept,
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            accept
+                ? 'Private shift invite accepted! Your slot is confirmed.'
+                : 'Shift invitation declined.',
+          ),
+          backgroundColor: accept ? AppColors.emerald : AppColors.primaryDark,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      await _loadSilent();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(e.toString().replaceFirst('Exception: ', '')),
+          backgroundColor: AppColors.danger,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _busyAppIds.remove(invite.id));
+    }
+  }
+
+  Future<void> _respondStandby(StandbyAlertModel alert) async {
+    setState(() => _busyAppIds.add(alert.id));
+    try {
+      final res =
+          await EarnziService.instance.workerRespondStandbyShift(alert.shiftId);
+      if (!mounted) return;
+      final instant = res['instant_accepted'] == true;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            instant
+                ? '⚡ Urgent Standby Shift confirmed immediately!'
+                : 'Response sent! You are at the top of the employer\'s Urgent Standby list for 1-tap approval.',
+          ),
+          backgroundColor: instant ? AppColors.emerald : AppColors.primaryDark,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      await _loadSilent();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(e.toString().replaceFirst('Exception: ', '')),
+          backgroundColor: AppColors.danger,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _busyAppIds.remove(alert.id));
+    }
   }
 
   Future<void> _requestCheckIn(ApplicationModel app) async {
@@ -343,6 +485,41 @@ class _MyShiftsScreenState extends State<MyShiftsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+
+    final actionApps = _apps
+        .where((a) =>
+            a.needsAttendanceConfirmation || a.canMarkHeadingToWorkplace)
+        .toList();
+
+    bool isTodayApp(ApplicationModel a) {
+      final d = a.shift?.shiftDate;
+      if (d == null) return false;
+      return d.year == today.year &&
+          d.month == today.month &&
+          d.day == today.day;
+    }
+
+    final todayCount = _apps.where((a) => isTodayApp(a) && !a.isCompleted).length;
+    final upcomingCount = _apps
+        .where((a) => (a.isBooked || a.isPending) && !a.isCompleted)
+        .length;
+    final completedCount = _apps.where((a) => a.isCompleted).length;
+
+    final filteredApps = _apps.where((a) {
+      if (_filterTab == 'today') return isTodayApp(a);
+      if (_filterTab == 'upcoming') {
+        return a.isBooked || a.isPending;
+      }
+      if (_filterTab == 'completed') return a.isCompleted;
+      return true;
+    }).toList();
+
+    final hasAnything = _apps.isNotEmpty ||
+        _invites.isNotEmpty ||
+        _standbyAlerts.isNotEmpty;
+
     return Scaffold(
       backgroundColor: AppColors.background,
       appBar: AppBar(
@@ -362,7 +539,7 @@ class _MyShiftsScreenState extends State<MyShiftsScreen> {
             ? const Center(
                 child: CircularProgressIndicator(color: AppColors.primary),
               )
-            : _apps.isEmpty
+            : !hasAnything
                 ? ListView(
                     children: const [
                       SizedBox(height: 120),
@@ -390,11 +567,78 @@ class _MyShiftsScreenState extends State<MyShiftsScreen> {
                       ),
                     ],
                   )
-                : ListView.separated(
+                : ListView(
                     padding: const EdgeInsets.all(16),
-                    itemCount: _apps.length,
-                    separatorBuilder: (_, __) => const SizedBox(height: 12),
-                    itemBuilder: (_, i) => _buildShiftCard(_apps[i]),
+                    children: [
+                      // Clean Filter Pills (All / Today / Upcoming / Completed)
+                      SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          children: [
+                            _ShiftFilterPill(
+                              label: 'All (${_apps.length})',
+                              selected: _filterTab == 'all',
+                              onTap: () => setState(() => _filterTab = 'all'),
+                            ),
+                            const SizedBox(width: 8),
+                            _ShiftFilterPill(
+                              label: 'Today ($todayCount)',
+                              selected: _filterTab == 'today',
+                              onTap: () => setState(() => _filterTab = 'today'),
+                            ),
+                            const SizedBox(width: 8),
+                            _ShiftFilterPill(
+                              label: 'Upcoming ($upcomingCount)',
+                              selected: _filterTab == 'upcoming',
+                              onTap: () =>
+                                  setState(() => _filterTab = 'upcoming'),
+                            ),
+                            const SizedBox(width: 8),
+                            _ShiftFilterPill(
+                              label: 'Completed ($completedCount)',
+                              selected: _filterTab == 'completed',
+                              onTap: () =>
+                                  setState(() => _filterTab = 'completed'),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+
+                      // T-3h Confirm Attendance & T-1h Heading to Workplace Action Cards
+                      for (final app in actionApps)
+                        AttendanceActionCard(
+                          app: app,
+                          busy: _busyAppIds.contains(app.id),
+                          onConfirm: () => _confirmAttendance(app),
+                          onUnableToAttend: () => _promptCancelOrWithdraw(app),
+                          onHeadingToWorkplace: () =>
+                              _markHeadingToWorkplace(app),
+                        ),
+
+                      // Private Favorite Crew Invitations (1-Tap Accept / Decline)
+                      for (final inv in _invites)
+                        PrivateShiftInviteCard(
+                          invite: inv,
+                          busy: _busyAppIds.contains(inv.id),
+                          onAccept: () => _respondInvite(inv, true),
+                          onDecline: () => _respondInvite(inv, false),
+                        ),
+
+                      // Active Urgent Standby Shift Alerts
+                      for (final alert in _standbyAlerts)
+                        UrgentStandbyAlertCard(
+                          alert: alert,
+                          busy: _busyAppIds.contains(alert.id),
+                          onRespond: () => _respondStandby(alert),
+                        ),
+
+                      // Shift Booking Cards
+                      for (final app in filteredApps) ...[
+                        _buildShiftCard(app),
+                        const SizedBox(height: 12),
+                      ],
+                    ],
                   ),
       ),
     );
@@ -451,7 +695,14 @@ class _MyShiftsScreenState extends State<MyShiftsScreen> {
               Text(
                 app.earning != null
                     ? Formatters.lkr(app.earning!.calculatedAmount)
-                    : (s != null ? Formatters.lkr(s.payAmount) : ''),
+                    : (s != null
+                        ? Formatters.lkr(
+                            s.payAmount +
+                                (app.isStandbyReplacement
+                                    ? app.surgeBonusAmount
+                                    : 0),
+                          )
+                        : ''),
                 style: const TextStyle(
                   fontSize: 15,
                   fontWeight: FontWeight.w800,
@@ -537,6 +788,53 @@ class _MyShiftsScreenState extends State<MyShiftsScreen> {
                 ),
               ),
               if (app.autoBooked) const InstantBookBadge(compact: true),
+              if (app.isNotStarted && app.isEnRoute)
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: AppColors.primarySoft,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: AppColors.primaryBorder),
+                  ),
+                  child: const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.directions_walk_rounded,
+                        size: 13,
+                        color: AppColors.primaryDark,
+                      ),
+                      SizedBox(width: 4),
+                      Text(
+                        'En Route',
+                        style: TextStyle(
+                          color: AppColors.primaryDark,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              if (app.hasSurgeBonus)
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: AppColors.emeraldSoft,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: const Color(0xFFA7F3D0)),
+                  ),
+                  child: Text(
+                    '+${Formatters.lkr(app.surgeBonusAmount)} Surge Bonus',
+                    style: const TextStyle(
+                      color: Color(0xFF047857),
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
               if (app.isLateArrival)
                 Container(
                   padding:
@@ -604,7 +902,17 @@ class _MyShiftsScreenState extends State<MyShiftsScreen> {
           ),
 
           // Live Attendance Details Box (Accepted / Completed / Absent)
-          if (app.isCheckInPending) ...[
+          if (app.isNotStarted && app.isEnRoute) ...[
+            const SizedBox(height: 12),
+            const _InfoBox(
+              icon: Icons.directions_walk_rounded,
+              accent: AppColors.primaryDark,
+              bg: AppColors.primarySoft,
+              title: 'Status: En Route',
+              subtitle:
+                  'Employer has been notified that you are heading to the workplace. Tap Check In when you arrive.',
+            ),
+          ] else if (app.isCheckInPending) ...[
             const SizedBox(height: 12),
             _InfoBox(
               icon: Icons.hourglass_top_rounded,
@@ -877,6 +1185,44 @@ class _MyShiftsScreenState extends State<MyShiftsScreen> {
             ),
           ],
         ],
+      ),
+    );
+  }
+}
+
+class _ShiftFilterPill extends StatelessWidget {
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _ShiftFilterPill({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(20),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        decoration: BoxDecoration(
+          color: selected ? AppColors.primary : AppColors.surface,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(
+            color: selected ? AppColors.primary : AppColors.border,
+          ),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 12.5,
+            fontWeight: FontWeight.w700,
+            color: selected ? Colors.white : AppColors.textPrimary,
+          ),
+        ),
       ),
     );
   }

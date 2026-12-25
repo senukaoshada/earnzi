@@ -11,6 +11,7 @@ class EarningModel {
 
   final String payRateType; // 'fixed', 'daily', 'hourly'
   final int workedMinutes;
+  final double surgeBonusAmount;
   final double calculatedAmount;
 
   /// 'pending', 'paid', 'issue_reported'
@@ -46,6 +47,7 @@ class EarningModel {
     required this.employerId,
     this.payRateType = 'fixed',
     this.workedMinutes = 0,
+    this.surgeBonusAmount = 0,
     required this.calculatedAmount,
     this.paymentStatus = 'pending',
     this.paymentMethod,
@@ -73,6 +75,9 @@ class EarningModel {
 
   bool get isCash => paymentMethod == 'cash';
   bool get isBankTransfer => paymentMethod == 'bank_transfer';
+  bool get hasSurgeBonus => surgeBonusAmount > 0;
+  double get baseAmount =>
+      (calculatedAmount - surgeBonusAmount).clamp(0, calculatedAmount);
 
   /// Safeguard: Report Issue is strictly limited to at most once per shift booking.
   bool get hasReportedIssue => issueReportedAt != null;
@@ -121,17 +126,19 @@ class EarningModel {
     return '${h}h ${m.toString().padLeft(2, '0')}m';
   }
 
-  /// Mirrors PostgreSQL `_calculate_shift_earning()` exactly.
+  /// Mirrors PostgreSQL `_calculate_shift_earning() + surge_bonus_amount` exactly.
   static double calculateAmount({
     required ShiftModel shift,
     required int workedMinutes,
+    double surgeBonus = 0,
   }) {
     final safeMins = workedMinutes < 1 ? 1 : workedMinutes;
+    final safeBonus = surgeBonus > 0 ? surgeBonus : 0.0;
     if (shift.payRateType.toLowerCase() == 'hourly') {
-      final raw = shift.hourlyRate * (safeMins / 60.0);
+      final raw = (shift.hourlyRate * (safeMins / 60.0)) + safeBonus;
       return double.parse(raw.toStringAsFixed(2));
     }
-    return double.parse(shift.payAmount.toStringAsFixed(2));
+    return double.parse((shift.payAmount + safeBonus).toStringAsFixed(2));
   }
 
   EarningModel copyWith({
@@ -154,6 +161,7 @@ class EarningModel {
       employerId: employerId,
       payRateType: payRateType,
       workedMinutes: workedMinutes,
+      surgeBonusAmount: surgeBonusAmount,
       calculatedAmount: calculatedAmount,
       paymentStatus: paymentStatus ?? this.paymentStatus,
       paymentMethod: paymentMethod ?? this.paymentMethod,
@@ -193,6 +201,7 @@ class EarningModel {
       employerId: (map['employer_id'] ?? '').toString(),
       payRateType: (map['pay_rate_type'] ?? 'fixed').toString(),
       workedMinutes: (map['worked_minutes'] as num?)?.toInt() ?? 0,
+      surgeBonusAmount: ((map['surge_bonus_amount'] ?? map['earning_surge_bonus']) as num?)?.toDouble() ?? 0,
       calculatedAmount: (map['calculated_amount'] as num?)?.toDouble() ?? 0,
       paymentStatus: (map['payment_status'] ?? 'pending').toString(),
       paymentMethod: map['payment_method']?.toString(),

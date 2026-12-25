@@ -106,6 +106,7 @@ class _WorkerShellState extends State<WorkerShell> {
         if (notif.type == 'tier_upgrade' ||
             notif.type == 'streak_milestone' ||
             notif.type == 'marked_absent' ||
+            notif.type == 'released_unconfirmed' ||
             notif.type == 'booking_removed' ||
             notif.type == 'shift_cancelled') {
           widget.onProfileChanged();

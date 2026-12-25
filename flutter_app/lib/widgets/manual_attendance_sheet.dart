@@ -56,6 +56,8 @@ class _ManualAttendanceSheetState extends State<_ManualAttendanceSheet> {
   String _paymentMethod = 'cash';
   final _noteCtrl = TextEditingController();
   final Map<String, int> _ratings = {};
+  final Map<String, bool> _favoriteState = {};
+  final Map<String, bool> _initialFavorites = {};
   bool _submitting = false;
   String? _error;
 
@@ -66,6 +68,11 @@ class _ManualAttendanceSheetState extends State<_ManualAttendanceSheet> {
   void initState() {
     super.initState();
     _customDateTime = DateTime.now();
+    for (final a in widget.eligibleApplications) {
+      final isFav = a.worker?.isFavorite == true;
+      _favoriteState[a.workerId] = isFav;
+      _initialFavorites[a.workerId] = isFav;
+    }
     if (_isSingleMode) {
       _selectedIds = {widget.singleApplicationId!};
     } else {
@@ -89,7 +96,11 @@ class _ManualAttendanceSheetState extends State<_ManualAttendanceSheet> {
     if (app.checkInAt != null && _effectiveTime.isAfter(app.checkInAt!)) {
       mins = _effectiveTime.difference(app.checkInAt!).inMinutes.clamp(1, 99999);
     }
-    return EarningModel.calculateAmount(shift: shift, workedMinutes: mins);
+    return EarningModel.calculateAmount(
+      shift: shift,
+      workedMinutes: mins,
+      surgeBonus: app.isStandbyReplacement ? app.surgeBonusAmount : 0,
+    );
   }
 
   double get _selectedTotalAmount {
@@ -207,6 +218,16 @@ class _ManualAttendanceSheetState extends State<_ManualAttendanceSheet> {
           paymentNote: _payNow ? _noteCtrl.text.trim() : '',
           ratings: selectedRatings.isNotEmpty ? selectedRatings : null,
         );
+        for (final app in widget.eligibleApplications
+            .where((a) => _selectedIds.contains(a.id))) {
+          final desired = _favoriteState[app.workerId] == true;
+          final initial = _initialFavorites[app.workerId] == true;
+          if (desired != initial) {
+            try {
+              await EarnziService.instance.toggleFavoriteWorker(app.workerId);
+            } catch (_) {}
+          }
+        }
       }
       if (!mounted) return;
       Navigator.pop(context, updatedCount);
@@ -701,31 +722,52 @@ class _ManualAttendanceSheetState extends State<_ManualAttendanceSheet> {
                             ),
                             Row(
                               mainAxisSize: MainAxisSize.min,
-                              children: List.generate(5, (idx) {
-                                final star = idx + 1;
-                                final current = _ratings[app.id] ?? 0;
-                                return InkWell(
+                              children: [
+                                ...List.generate(5, (idx) {
+                                  final star = idx + 1;
+                                  final current = _ratings[app.id] ?? 0;
+                                  return InkWell(
+                                    onTap: () => setState(() {
+                                      if (current == star) {
+                                        _ratings.remove(app.id);
+                                      } else {
+                                        _ratings[app.id] = star;
+                                      }
+                                    }),
+                                    child: Padding(
+                                      padding: const EdgeInsets.all(2.5),
+                                      child: Icon(
+                                        star <= current
+                                            ? Icons.star_rounded
+                                            : Icons.star_outline_rounded,
+                                        size: 22,
+                                        color: star <= current
+                                            ? AppColors.starGold
+                                            : AppColors.textMuted,
+                                      ),
+                                    ),
+                                  );
+                                }),
+                                const SizedBox(width: 4),
+                                InkWell(
                                   onTap: () => setState(() {
-                                    if (current == star) {
-                                      _ratings.remove(app.id);
-                                    } else {
-                                      _ratings[app.id] = star;
-                                    }
+                                    _favoriteState[app.workerId] =
+                                        !(_favoriteState[app.workerId] == true);
                                   }),
                                   child: Padding(
-                                    padding: const EdgeInsets.all(2.5),
+                                    padding: const EdgeInsets.all(3),
                                     child: Icon(
-                                      star <= current
-                                          ? Icons.star_rounded
-                                          : Icons.star_outline_rounded,
-                                      size: 22,
-                                      color: star <= current
-                                          ? AppColors.starGold
+                                      (_favoriteState[app.workerId] == true)
+                                          ? Icons.favorite_rounded
+                                          : Icons.favorite_border_rounded,
+                                      size: 20,
+                                      color: (_favoriteState[app.workerId] == true)
+                                          ? AppColors.danger
                                           : AppColors.textMuted,
                                     ),
                                   ),
-                                );
-                              }),
+                                ),
+                              ],
                             ),
                           ],
                         ),
