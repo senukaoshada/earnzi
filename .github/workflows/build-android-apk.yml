@@ -5,22 +5,35 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
     inputs:
-      build_aab:
-        description: 'Also build Play Store .aab bundle?'
+      action_mode:
+        description: 'auto (Patch if version already released, else full Release) | release_apk | release_aab | patch'
         required: false
-        default: 'false'
+        default: 'auto'
+        type: choice
+        options:
+          - auto
+          - release_apk
+          - release_aab
+          - patch
 
 permissions:
   contents: write
 
 jobs:
   build-android:
-    name: Build Release Android APK
+    name: Build Shorebird Android Release / Silent OTA Patch
     runs-on: ubuntu-latest
+    env:
+      SHOREBIRD_TOKEN: ${{ secrets.SHOREBIRD_TOKEN }}
+      SUPABASE_URL_VAL: ${{ secrets.SUPABASE_URL || 'https://tfkxpwebcsdmwairlqzr.supabase.co' }}
+      SUPABASE_ANON_KEY_VAL: ${{ secrets.SUPABASE_ANON_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InRma3hwd2ViY3NkbXdhaXJscXpyIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTc4NDMwODgsImV4cCI6MjExMzQxOTA4OH0.cdZH0LJ5EGe7m1rNH-una1xtH6yiMMn4BefX5--hlFc' }}
+      R2_WORKER_URL_VAL: ${{ secrets.R2_WORKER_URL || 'https://earnzi-r2-worker.senukaoshada777.workers.dev' }}
 
     steps:
-      - name: Checkout repository
+      - name: Checkout repository (full tags for Shorebird release detection)
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Setup Java 21
         uses: actions/setup-java@v4
@@ -32,6 +45,12 @@ jobs:
         uses: subosito/flutter-action@v2
         with:
           channel: 'stable'
+          cache: true
+
+      - name: Setup Shorebird CLI
+        if: ${{ env.SHOREBIRD_TOKEN != '' }}
+        uses: shorebirdtech/setup-shorebird@v1
+        with:
           cache: true
 
       - name: Generate Android scaffold cleanly
@@ -127,7 +146,6 @@ jobs:
           PROPS
             python3 - <<'PYEOF'
           from pathlib import Path
-          import re
 
           kts = Path("android/app/build.gradle.kts")
           if kts.exists():
@@ -195,38 +213,136 @@ jobs:
             echo "No Firebase secret yet — building cleanly without FCM config."
           fi
 
+      - name: One-time Shorebird App Initialization (creates permanent shorebird.yaml)
+        if: ${{ env.SHOREBIRD_TOKEN != '' }}
+        working-directory: flutter_app
+        run: |
+          if [ ! -f shorebird.yaml ]; then
+            echo "Initializing Shorebird app for EarnZI..."
+            shorebird init --display-name "EarnZI" --force
+            echo "Generated shorebird.yaml:"
+            cat shorebird.yaml
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add shorebird.yaml pubspec.yaml
+            git commit -m "chore: initialize Shorebird app_id for EarnZI [skip ci]"
+            git push origin HEAD:main
+          else
+            echo "Found existing shorebird.yaml:"
+            cat shorebird.yaml
+          fi
+
       - name: Install packages & Analyze Dart code
         working-directory: flutter_app
         run: |
           flutter pub get
           flutter analyze --no-fatal-infos
 
-      - name: Build Release Android APK
+      - name: Determine Effective Build Mode (Smart Shorebird Release vs Silent OTA Patch)
+        id: mode
+        working-directory: flutter_app
+        run: |
+          PUBSPEC_VER=$(grep -E '^version:' pubspec.yaml | awk '{print $2}' | tr -d '\r')
+          TAG_VER="shorebird-${PUBSPEC_VER/+/-}"
+          REQUESTED="${{ github.event.inputs.action_mode || 'auto' }}"
+          echo "pubspec_version=$PUBSPEC_VER" >> "$GITHUB_OUTPUT"
+          echo "tag_name=$TAG_VER" >> "$GITHUB_OUTPUT"
+
+          if [ -z "$SHOREBIRD_TOKEN" ]; then
+            echo "effective_mode=legacy_apk" >> "$GITHUB_OUTPUT"
+            echo "No SHOREBIRD_TOKEN found — using legacy Flutter APK build."
+            exit 0
+          fi
+
+          if [ "$REQUESTED" != "auto" ]; then
+            echo "effective_mode=$REQUESTED" >> "$GITHUB_OUTPUT"
+            echo "Manual mode requested: $REQUESTED for $PUBSPEC_VER"
+            exit 0
+          fi
+
+          if git rev-parse -q --verify "refs/tags/${TAG_VER}" >/dev/null; then
+            echo "effective_mode=patch" >> "$GITHUB_OUTPUT"
+            echo "Detected existing Shorebird release tag ${TAG_VER} -> pushing Silent OTA Patch!"
+          else
+            echo "effective_mode=release_apk" >> "$GITHUB_OUTPUT"
+            echo "New version ${PUBSPEC_VER} detected (no tag ${TAG_VER}) -> building full Shorebird Release APK!"
+          fi
+
+      - name: Push Shorebird Silent OTA Patch (Small Update — ~200 KB)
+        if: ${{ steps.mode.outputs.effective_mode == 'patch' }}
+        working-directory: flutter_app
+        run: |
+          shorebird patch android \
+            --release-version="${{ steps.mode.outputs.pubspec_version }}" \
+            --dart-define=SUPABASE_URL="$SUPABASE_URL_VAL" \
+            --dart-define=SUPABASE_ANON_KEY="$SUPABASE_ANON_KEY_VAL" \
+            --dart-define=R2_WORKER_URL="$R2_WORKER_URL_VAL"
+
+      - name: Build Shorebird Android Release APK (Base / Major Update)
+        if: ${{ steps.mode.outputs.effective_mode == 'release_apk' }}
+        working-directory: flutter_app
+        run: |
+          shorebird release android \
+            --artifact apk \
+            --dart-define=SUPABASE_URL="$SUPABASE_URL_VAL" \
+            --dart-define=SUPABASE_ANON_KEY="$SUPABASE_ANON_KEY_VAL" \
+            --dart-define=R2_WORKER_URL="$R2_WORKER_URL_VAL"
+          cp build/app/outputs/flutter-apk/app-release.apk build/app/outputs/flutter-apk/EarnZI.apk
+
+      - name: Build Shorebird Play Store AAB (Google Play Release)
+        if: ${{ steps.mode.outputs.effective_mode == 'release_aab' }}
+        working-directory: flutter_app
+        run: |
+          shorebird release android \
+            --artifact aab \
+            --dart-define=SUPABASE_URL="$SUPABASE_URL_VAL" \
+            --dart-define=SUPABASE_ANON_KEY="$SUPABASE_ANON_KEY_VAL" \
+            --dart-define=R2_WORKER_URL="$R2_WORKER_URL_VAL"
+
+      - name: Fallback Legacy Flutter APK Build (if no Shorebird token)
+        if: ${{ steps.mode.outputs.effective_mode == 'legacy_apk' }}
         working-directory: flutter_app
         run: |
           flutter build apk --release \
-            --dart-define=SUPABASE_URL="${{ secrets.SUPABASE_URL || 'https://tfkxpwebcsdmwairlqzr.supabase.co' }}" \
-            --dart-define=SUPABASE_ANON_KEY="${{ secrets.SUPABASE_ANON_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InRma3hwd2ViY3NkbXdhaXJscXpyIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTc4NDMwODgsImV4cCI6MjExMzQxOTA4OH0.cdZH0LJ5EGe7m1rNH-una1xtH6yiMMn4BefX5--hlFc' }}" \
-            --dart-define=R2_WORKER_URL="${{ secrets.R2_WORKER_URL || 'https://earnzi-r2-worker.senukaoshada777.workers.dev' }}"
+            --dart-define=SUPABASE_URL="$SUPABASE_URL_VAL" \
+            --dart-define=SUPABASE_ANON_KEY="$SUPABASE_ANON_KEY_VAL" \
+            --dart-define=R2_WORKER_URL="$R2_WORKER_URL_VAL"
           cp build/app/outputs/flutter-apk/app-release.apk build/app/outputs/flutter-apk/EarnZI.apk
 
-      - name: Build Play Store AAB (optional)
-        if: ${{ github.event.inputs.build_aab == 'true' }}
-        working-directory: flutter_app
-        run: flutter build appbundle --release
+      - name: Tag Shorebird Release Version (enables future Silent OTA Patches)
+        if: ${{ steps.mode.outputs.effective_mode == 'release_apk' || steps.mode.outputs.effective_mode == 'release_aab' }}
+        run: |
+          TAG_NAME="${{ steps.mode.outputs.tag_name }}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if ! git rev-parse -q --verify "refs/tags/${TAG_NAME}" >/dev/null; then
+            git tag "$TAG_NAME"
+            git push origin "refs/tags/${TAG_NAME}"
+            echo "Tagged Shorebird release: ${TAG_NAME}"
+          fi
 
       - name: Upload EarnZI.apk Artifact
+        if: ${{ steps.mode.outputs.effective_mode == 'release_apk' || steps.mode.outputs.effective_mode == 'legacy_apk' }}
         uses: actions/upload-artifact@v4
         with:
           name: EarnZI-Android-APK
           path: flutter_app/build/app/outputs/flutter-apk/EarnZI.apk
           retention-days: 30
 
+      - name: Upload Play Store AAB Artifact
+        if: ${{ steps.mode.outputs.effective_mode == 'release_aab' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: EarnZI-PlayStore-AAB
+          path: flutter_app/build/app/outputs/bundle/release/app-release.aab
+          retention-days: 30
+
       - name: Publish Latest APK to GitHub Release
+        if: ${{ steps.mode.outputs.effective_mode == 'release_apk' || steps.mode.outputs.effective_mode == 'legacy_apk' }}
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest-apk
           name: EarnZI Latest Android APK
-          body: "Official EarnZI Android APK auto-built via GitHub Actions."
+          body: "Official EarnZI Android APK (${{ steps.mode.outputs.pubspec_version }}) with Shorebird Silent OTA support, auto-built via GitHub Actions."
           make_latest: true
           files: flutter_app/build/app/outputs/flutter-apk/EarnZI.apk

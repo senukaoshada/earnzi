@@ -4,7 +4,7 @@
 class AppConfig {
   static const String appName = 'EarnZI';
   static const String appTagline = 'Earn Easy with Earnzi';
-  static const String appVersion = '1.0.8';
+  static const String appVersion = '1.0.9';
   static const String passwordResetRedirectUrl =
       'https://earnzi.pages.dev/reset-password/';
   static const String oauthWebRedirectUrl = 'https://earnzi.pages.dev/app/';
