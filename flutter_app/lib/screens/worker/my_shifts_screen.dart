@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../models/application_model.dart';
 import '../../models/user_profile.dart';
+import '../../services/map_launcher_service.dart';
 import '../../services/supabase_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/notifications_sheet.dart';
@@ -461,12 +462,56 @@ class _MyShiftsScreenState extends State<MyShiftsScreen> {
           ),
           if (s != null) ...[
             const SizedBox(height: 4),
-            Text(
-              '${s.venueName} • ${Formatters.shortDate(s.shiftDate)} (${s.startTime} - ${s.endTime})',
-              style: const TextStyle(
-                fontSize: 12.5,
-                color: AppColors.textSecondary,
-              ),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    '${s.venueName} • ${Formatters.shortDate(s.shiftDate)} (${s.startTime} - ${s.endTime})',
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      color: AppColors.textSecondary,
+                    ),
+                  ),
+                ),
+                if (s.workMode == 'physical') ...[
+                  const SizedBox(width: 6),
+                  InkWell(
+                    onTap: () =>
+                        MapLauncherService.openShiftDirections(context, s),
+                    borderRadius: BorderRadius.circular(8),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: AppColors.primarySoft,
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: AppColors.primaryBorder),
+                      ),
+                      child: const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.directions_rounded,
+                            size: 13.5,
+                            color: AppColors.primaryDark,
+                          ),
+                          SizedBox(width: 3),
+                          Text(
+                            'Maps',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.primaryDark,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ],
             ),
           ],
           const SizedBox(height: 10),
