@@ -123,6 +123,12 @@ class _NotificationsSheetState extends State<_NotificationsSheet> {
 
   IconData _iconFor(String type) {
     switch (type) {
+      case 'tier_upgrade':
+        return Icons.workspace_premium_rounded;
+      case 'streak_milestone':
+        return Icons.local_fire_department_rounded;
+      case 'instant_booked':
+        return Icons.bolt_rounded;
       case 'backup_accepted':
       case 'application_accepted':
         return Icons.celebration_rounded;
@@ -144,6 +150,9 @@ class _NotificationsSheetState extends State<_NotificationsSheet> {
       case 'check_in_reverted':
       case 'check_out_reverted':
       case 'marked_absent':
+      case 'booking_removed':
+      case 'worker_cancelled':
+      case 'shift_cancelled':
         return Icons.info_outline_rounded;
       case 'shift_message':
         return Icons.chat_bubble_outline_rounded;
@@ -154,6 +163,11 @@ class _NotificationsSheetState extends State<_NotificationsSheet> {
 
   Color _colorFor(String type) {
     switch (type) {
+      case 'tier_upgrade':
+        return const Color(0xFF4338CA);
+      case 'streak_milestone':
+        return const Color(0xFFEA580C);
+      case 'instant_booked':
       case 'backup_accepted':
       case 'application_accepted':
       case 'check_in_confirmed':
@@ -163,6 +177,9 @@ class _NotificationsSheetState extends State<_NotificationsSheet> {
       case 'payment_issue_resolved':
         return AppColors.emerald;
       case 'earning_pending':
+      case 'booking_removed':
+      case 'worker_cancelled':
+      case 'shift_cancelled':
         return AppColors.urgentText;
       case 'check_in_reverted':
       case 'check_out_reverted':

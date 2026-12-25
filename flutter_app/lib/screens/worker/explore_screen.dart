@@ -11,6 +11,7 @@ import '../../widgets/location_picker_sheet.dart';
 import '../../widgets/quick_signup_sheet.dart';
 import '../../widgets/shift_card.dart';
 import '../../widgets/shift_map_view.dart';
+import '../../widgets/trust_badges.dart';
 import 'shift_detail_screen.dart';
 
 /// Worker Smart Shift Discovery & Location Filter Screen.
@@ -365,12 +366,17 @@ class _ExploreScreenState extends State<ExploreScreen> {
     try {
       final res = await EarnziService.instance.bookShiftSlot(shift.id);
       if (!mounted) return;
+      final autoBooked = res['auto_booked'] == true;
+      final showNudge = res['instant_book_nudge'] == true;
+      final shiftsNeeded = (res['shifts_needed_for_gold'] as num?)?.toInt() ?? 10;
       final idx = _shifts.indexWhere((s) => s.id == shift.id);
       setState(() {
         _appliedShiftIds.add(shift.id);
         if (idx != -1) {
           final filled = (res['slots_filled'] as num?)?.toInt() ??
-              (_shifts[idx].slotsFilled + 1);
+              (autoBooked
+                  ? _shifts[idx].slotsFilled + 1
+                  : _shifts[idx].slotsFilled);
           final status = res['status']?.toString() ??
               (filled >= _shifts[idx].slotsTotal ? 'filled' : 'open');
           _shifts[idx] = _shifts[idx].copyWith(
@@ -379,11 +385,23 @@ class _ExploreScreenState extends State<ExploreScreen> {
           );
         }
       });
+      final String msg;
+      if (autoBooked) {
+        msg =
+            'Instant Booked for "${shift.title}"! Your slot is confirmed immediately.';
+      } else if (showNudge) {
+        msg = shiftsNeeded > 0
+            ? 'Applied to Pending Review! Complete $shiftsNeeded more shift${shiftsNeeded == 1 ? '' : 's'} with 90%+ Reliability to unlock Gold Tier & Instant Booking.'
+            : 'Applied to Pending Review! Reach 90%+ Reliability to unlock Gold Tier & Instant Booking.';
+      } else {
+        msg = 'Application sent for "${shift.title}"! Check My Shifts.';
+      }
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Slot reserved for "${shift.title}"! Check My Shifts.'),
-          backgroundColor: AppColors.emerald,
+          content: Text(msg),
+          backgroundColor: autoBooked ? AppColors.emerald : AppColors.primaryDark,
           behavior: SnackBarBehavior.floating,
+          duration: Duration(seconds: showNudge ? 5 : 4),
         ),
       );
     } catch (e) {
@@ -912,6 +930,63 @@ class _ExploreScreenState extends State<ExploreScreen> {
                 ],
               ),
             ),
+
+            // Compact Glanceable Worker Trust & Streak Summary Bar (signed-in workers)
+            if (widget.profile != null && widget.profile!.isWorker)
+              InkWell(
+                onTap: widget.onOpenProfile,
+                child: Container(
+                  color: AppColors.surface,
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: AppColors.background,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: AppColors.border),
+                    ),
+                    child: Row(
+                      children: [
+                        WorkerTierBadge.fromProfile(
+                          widget.profile!,
+                          compact: true,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            widget.profile!.isNewWorker
+                                ? '${widget.profile!.shiftsCompleted}/3 shifts to Silver'
+                                : '${widget.profile!.reliabilityScore}% Reliability • ${widget.profile!.shiftsCompleted} shifts',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.textPrimary,
+                            ),
+                          ),
+                        ),
+                        if (widget.profile!.onTimeStreak > 0) ...[
+                          const SizedBox(width: 6),
+                          StreakBadge(
+                            streak: widget.profile!.onTimeStreak,
+                            compact: true,
+                          ),
+                        ],
+                        const SizedBox(width: 4),
+                        const Icon(
+                          Icons.chevron_right_rounded,
+                          size: 16,
+                          color: AppColors.textMuted,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
 
             // Non-blocking prompt when GPS is unavailable & Home Town isn't saved yet
             if (_activeLocation.needsHomeTownPrompt && !_dismissedHomeBanner)

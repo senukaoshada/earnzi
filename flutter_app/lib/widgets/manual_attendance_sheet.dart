@@ -55,8 +55,9 @@ class _ManualAttendanceSheetState extends State<_ManualAttendanceSheet> {
   bool _payNow = true;
   String _paymentMethod = 'cash';
   final _noteCtrl = TextEditingController();
+  final Map<String, int> _ratings = {};
   bool _submitting = false;
-  String? _serverError;
+  String? _error;
 
   bool get _isCheckIn => widget.mode == ManualAttendanceMode.checkIn;
   bool get _isSingleMode => widget.singleApplicationId != null;
@@ -137,7 +138,7 @@ class _ManualAttendanceSheetState extends State<_ManualAttendanceSheet> {
     if (picked == null || !mounted) return;
     setState(() {
       _useCurrentTime = false;
-      _serverError = null;
+      _error = null;
       _customDateTime = DateTime(
         _customDateTime.year,
         _customDateTime.month,
@@ -159,7 +160,7 @@ class _ManualAttendanceSheetState extends State<_ManualAttendanceSheet> {
     if (picked == null || !mounted) return;
     setState(() {
       _useCurrentTime = false;
-      _serverError = null;
+      _error = null;
       _customDateTime = DateTime(
         picked.year,
         picked.month,
@@ -173,13 +174,13 @@ class _ManualAttendanceSheetState extends State<_ManualAttendanceSheet> {
   Future<void> _submit() async {
     final err = _computeValidationError();
     if (err != null) {
-      setState(() => _serverError = err);
+      setState(() => _error = err);
       return;
     }
 
     setState(() {
       _submitting = true;
-      _serverError = null;
+      _error = null;
     });
 
     try {
@@ -192,12 +193,19 @@ class _ManualAttendanceSheetState extends State<_ManualAttendanceSheet> {
           checkInAt: manualTime,
         );
       } else {
+        final selectedRatings = <String, int>{};
+        for (final id in ids) {
+          if (_ratings.containsKey(id)) {
+            selectedRatings[id] = _ratings[id]!;
+          }
+        }
         updatedCount = await EarnziService.instance.employerManualCheckOut(
           ids,
           checkOutAt: manualTime,
           payNow: _payNow,
           paymentMethod: _payNow ? _paymentMethod : null,
           paymentNote: _payNow ? _noteCtrl.text.trim() : '',
+          ratings: selectedRatings.isNotEmpty ? selectedRatings : null,
         );
       }
       if (!mounted) return;
@@ -206,7 +214,7 @@ class _ManualAttendanceSheetState extends State<_ManualAttendanceSheet> {
       if (!mounted) return;
       setState(() {
         _submitting = false;
-        _serverError = e.toString().replaceFirst('Exception: ', '');
+        _error = e.toString().replaceFirst('Exception: ', '');
       });
     }
   }
@@ -302,7 +310,7 @@ class _ManualAttendanceSheetState extends State<_ManualAttendanceSheet> {
                   selected: _useCurrentTime,
                   onTap: () => setState(() {
                     _useCurrentTime = true;
-                    _serverError = null;
+                    _error = null;
                   }),
                 ),
               ),
@@ -315,7 +323,7 @@ class _ManualAttendanceSheetState extends State<_ManualAttendanceSheet> {
                   onTap: () {
                     setState(() {
                       _useCurrentTime = false;
-                      _serverError = null;
+                      _error = null;
                     });
                     _pickTime();
                   },
@@ -399,7 +407,7 @@ class _ManualAttendanceSheetState extends State<_ManualAttendanceSheet> {
                 TextButton(
                   onPressed: () {
                     setState(() {
-                      _serverError = null;
+                      _error = null;
                       if (allSelected) {
                         _selectedIds.clear();
                       } else {
@@ -432,7 +440,7 @@ class _ManualAttendanceSheetState extends State<_ManualAttendanceSheet> {
                   return InkWell(
                     onTap: () {
                       setState(() {
-                        _serverError = null;
+                        _error = null;
                         if (selected) {
                           _selectedIds.remove(app.id);
                         } else {
@@ -468,7 +476,7 @@ class _ManualAttendanceSheetState extends State<_ManualAttendanceSheet> {
                             activeColor: AppColors.primary,
                             onChanged: (v) {
                               setState(() {
-                                _serverError = null;
+                                _error = null;
                                 if (v == true) {
                                   _selectedIds.add(app.id);
                                 } else {
@@ -592,9 +600,139 @@ class _ManualAttendanceSheetState extends State<_ManualAttendanceSheet> {
             ),
           ],
 
-          // Combined Payment Option for Manual Check-out
+          // Combined Payment & Optional Rating for Manual Check-out
           if (!_isCheckIn) ...[
             const SizedBox(height: 14),
+            if (_selectedIds.isNotEmpty)
+              Container(
+                margin: const EdgeInsets.only(bottom: 10),
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: AppColors.background,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: AppColors.border),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        const Icon(
+                          Icons.star_rounded,
+                          size: 16,
+                          color: AppColors.starGold,
+                        ),
+                        const SizedBox(width: 5),
+                        const Expanded(
+                          child: Text(
+                            'Optional Rating (Skip = Neutral)',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w800,
+                              color: AppColors.textPrimary,
+                            ),
+                          ),
+                        ),
+                        if (_selectedIds.length > 1)
+                          TextButton(
+                            onPressed: () => setState(() {
+                              for (final id in _selectedIds) {
+                                _ratings[id] = 5;
+                              }
+                            }),
+                            style: TextButton.styleFrom(
+                              foregroundColor: AppColors.urgentText,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 2,
+                              ),
+                              minimumSize: Size.zero,
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            ),
+                            child: const Text(
+                              'All 5★',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                        if (_ratings.isNotEmpty)
+                          TextButton(
+                            onPressed: () => setState(() => _ratings.clear()),
+                            style: TextButton.styleFrom(
+                              foregroundColor: AppColors.textSecondary,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 2,
+                              ),
+                              minimumSize: Size.zero,
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            ),
+                            child: const Text(
+                              'Skip',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    for (final app in widget.eligibleApplications
+                        .where((a) => _selectedIds.contains(a.id)))
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 3),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                app.worker?.fullName.isNotEmpty == true
+                                    ? app.worker!.fullName
+                                    : 'Worker',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: List.generate(5, (idx) {
+                                final star = idx + 1;
+                                final current = _ratings[app.id] ?? 0;
+                                return InkWell(
+                                  onTap: () => setState(() {
+                                    if (current == star) {
+                                      _ratings.remove(app.id);
+                                    } else {
+                                      _ratings[app.id] = star;
+                                    }
+                                  }),
+                                  child: Padding(
+                                    padding: const EdgeInsets.all(2.5),
+                                    child: Icon(
+                                      star <= current
+                                          ? Icons.star_rounded
+                                          : Icons.star_outline_rounded,
+                                      size: 22,
+                                      color: star <= current
+                                          ? AppColors.starGold
+                                          : AppColors.textMuted,
+                                    ),
+                                  ),
+                                );
+                              }),
+                            ),
+                          ],
+                        ),
+                      ),
+                  ],
+                ),
+              ),
             if (_selectedIds.isNotEmpty && _selectedTotalAmount > 0)
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
@@ -728,7 +866,7 @@ class _ManualAttendanceSheetState extends State<_ManualAttendanceSheet> {
           ],
 
           // Validation / Conflict Error Banner
-          if (validationError != null || _serverError != null) ...[
+          if (validationError != null || _error != null) ...[
             const SizedBox(height: 12),
             Container(
               padding: const EdgeInsets.all(12),
@@ -748,7 +886,7 @@ class _ManualAttendanceSheetState extends State<_ManualAttendanceSheet> {
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      _serverError ?? validationError!,
+                      _error ?? validationError!,
                       style: const TextStyle(
                         fontSize: 12.5,
                         color: AppColors.danger,

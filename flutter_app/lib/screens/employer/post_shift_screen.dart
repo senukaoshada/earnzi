@@ -43,6 +43,7 @@ class _PostShiftScreenState extends State<PostShiftScreen> {
   String _selectedRole = 'Cafe Barista';
   String _selectedCategory = 'Cafe';
   String _workMode = 'physical';
+  String _bookingMode = 'manual'; // 'manual' (default) or 'instant'
   String _payRateType = 'daily'; // 'daily' or 'hourly'
 
   DateTime _shiftDate = DateTime.now();
@@ -384,6 +385,7 @@ class _PostShiftScreenState extends State<PostShiftScreen> {
         title: title,
         category: _selectedCategory,
         workMode: _workMode,
+        bookingMode: _bookingMode,
         venueName: _workMode == 'online'
             ? 'Remote • Work from Home'
             : _venueCtrl.text.trim(),
@@ -839,6 +841,63 @@ class _PostShiftScreenState extends State<PostShiftScreen> {
               const SizedBox(height: 14),
             ],
 
+            // Booking Mode Toggle: Manual Approve (default) vs Instant Book (Gold & Pro)
+            const _FieldLabel('Booking Mode'),
+            Row(
+              children: [
+                Expanded(
+                  child: _BookingModeCard(
+                    title: 'Manual Approve',
+                    subtitle: 'Review & accept every applicant',
+                    icon: Icons.how_to_reg_rounded,
+                    selected: _bookingMode == 'manual',
+                    accent: AppColors.primary,
+                    onTap: () => setState(() => _bookingMode = 'manual'),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: _BookingModeCard(
+                    title: 'Instant Book',
+                    subtitle: 'Gold & Pro auto-book instantly',
+                    icon: Icons.bolt_rounded,
+                    selected: _bookingMode == 'instant',
+                    accent: AppColors.emerald,
+                    onTap: () => setState(() => _bookingMode = 'instant'),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+              decoration: BoxDecoration(
+                color: _bookingMode == 'instant'
+                    ? AppColors.emeraldSoft
+                    : AppColors.primarySoft,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: _bookingMode == 'instant'
+                      ? const Color(0xFFA7F3D0)
+                      : AppColors.primaryBorder,
+                ),
+              ),
+              child: Text(
+                _bookingMode == 'instant'
+                    ? 'Gold & Pro workers auto-book immediately (you get an instant alert & can remove wrong-fit workers before start). Silver, Bronze & New workers still enter your Pending list.'
+                    : 'All applicants enter your Pending Review list sorted with Pro first, Gold second, then First-Come First-Served.',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  height: 1.35,
+                  fontWeight: FontWeight.w600,
+                  color: _bookingMode == 'instant'
+                      ? const Color(0xFF047857)
+                      : AppColors.primaryDark,
+                ),
+              ),
+            ),
+            const SizedBox(height: 14),
+
             // Perks & Allowances
             _ToggleTile(
               icon: Icons.restaurant_rounded,
@@ -1080,6 +1139,79 @@ class _TimePill extends StatelessWidget {
       child: Text(
         time,
         style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+      ),
+    );
+  }
+}
+
+class _BookingModeCard extends StatelessWidget {
+  final String title;
+  final String subtitle;
+  final IconData icon;
+  final bool selected;
+  final Color accent;
+  final VoidCallback onTap;
+
+  const _BookingModeCard({
+    required this.title,
+    required this.subtitle,
+    required this.icon,
+    required this.selected,
+    required this.accent,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(12),
+      child: Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: selected ? accent.withValues(alpha: 0.08) : AppColors.surface,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: selected ? accent : AppColors.border,
+            width: selected ? 1.6 : 1,
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(
+                  icon,
+                  size: 18,
+                  color: selected ? accent : AppColors.textSecondary,
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w800,
+                      color: selected ? accent : AppColors.textPrimary,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Text(
+              subtitle,
+              style: const TextStyle(
+                fontSize: 11.5,
+                color: AppColors.textSecondary,
+                height: 1.25,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
