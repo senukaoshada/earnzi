@@ -26,6 +26,8 @@ class ShiftModel {
 
   final int slotsTotal;
   final int slotsFilled;
+  final int appliedCount;
+  final int pendingApplicantCount;
 
   final bool mealsIncluded;
   final bool transportAllowance;
@@ -61,6 +63,8 @@ class ShiftModel {
     required this.hourlyRate,
     this.slotsTotal = 1,
     this.slotsFilled = 0,
+    this.appliedCount = 0,
+    this.pendingApplicantCount = 0,
     this.mealsIncluded = false,
     this.transportAllowance = false,
     this.instantPayout = false,
@@ -87,6 +91,8 @@ class ShiftModel {
   ShiftModel copyWith({
     int? slotsFilled,
     int? slotsTotal,
+    int? appliedCount,
+    int? pendingApplicantCount,
     String? status,
     double? distanceKm,
   }) {
@@ -115,6 +121,9 @@ class ShiftModel {
       hourlyRate: hourlyRate,
       slotsTotal: slotsTotal ?? this.slotsTotal,
       slotsFilled: slotsFilled ?? this.slotsFilled,
+      appliedCount: appliedCount ?? this.appliedCount,
+      pendingApplicantCount:
+          pendingApplicantCount ?? this.pendingApplicantCount,
       mealsIncluded: mealsIncluded,
       transportAllowance: transportAllowance,
       instantPayout: instantPayout,
@@ -129,6 +138,25 @@ class ShiftModel {
     final emp = map['employer'] is Map<String, dynamic>
         ? map['employer'] as Map<String, dynamic>
         : null;
+
+    int appliedCount = (map['applied_count'] as num?)?.toInt() ?? 0;
+    int pendingCount = (map['pending_applicant_count'] as num?)?.toInt() ?? 0;
+    if (map['applications'] is List) {
+      final apps = map['applications'] as List;
+      int totalActive = 0;
+      int pending = 0;
+      for (final item in apps) {
+        final st = (item is Map ? item['status'] : null)?.toString() ?? '';
+        if (st == 'pending') {
+          pending++;
+          totalActive++;
+        } else if (st == 'accepted' || st == 'completed') {
+          totalActive++;
+        }
+      }
+      appliedCount = totalActive;
+      pendingCount = pending;
+    }
 
     return ShiftModel(
       id: (map['id'] ?? '').toString(),
@@ -160,6 +188,8 @@ class ShiftModel {
       hourlyRate: (map['hourly_rate'] as num?)?.toDouble() ?? 0,
       slotsTotal: (map['slots_total'] as num?)?.toInt() ?? 1,
       slotsFilled: (map['slots_filled'] as num?)?.toInt() ?? 0,
+      appliedCount: appliedCount,
+      pendingApplicantCount: pendingCount,
       mealsIncluded: map['meals_included'] == true,
       transportAllowance: map['transport_allowance'] == true,
       instantPayout: map['instant_payout'] == true,
