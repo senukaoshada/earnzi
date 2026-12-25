@@ -174,11 +174,36 @@ class _ShiftSummarySheet extends StatelessWidget {
                   ],
                 ),
                 if (shift != null || application.earning != null) ...[
+                  if ((application.earning?.hasSurgeBonus == true) ||
+                      application.hasSurgeBonus) ...[
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        const Text(
+                          'Urgent Surge Bonus',
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFF047857),
+                          ),
+                        ),
+                        const Spacer(),
+                        Text(
+                          '+${Formatters.lkr(application.earning?.hasSurgeBonus == true ? application.earning!.surgeBonusAmount : application.surgeBonusAmount)}',
+                          style: const TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w800,
+                            color: Color(0xFF047857),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
                   const SizedBox(height: 12),
                   Row(
                     children: [
                       const Text(
-                        'Shift Pay',
+                        'Shift Pay Total',
                         style: TextStyle(
                           fontSize: 15,
                           fontWeight: FontWeight.w700,
@@ -189,8 +214,10 @@ class _ShiftSummarySheet extends StatelessWidget {
                       Text(
                         Formatters.lkr(
                           application.earning?.calculatedAmount ??
-                              shift?.payAmount ??
-                              0,
+                              ((shift?.payAmount ?? 0) +
+                                  (application.isStandbyReplacement
+                                      ? application.surgeBonusAmount
+                                      : 0)),
                         ),
                         style: const TextStyle(
                           fontSize: 18,

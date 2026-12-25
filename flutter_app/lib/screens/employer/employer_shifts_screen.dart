@@ -66,6 +66,30 @@ class _EmployerShiftsScreenState extends State<EmployerShiftsScreen> {
     }
   }
 
+  Future<void> _publishPublicNow(ShiftModel shift) async {
+    try {
+      await EarnziService.instance.employerPublishShiftPublic(shift.id);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Shift published to the public feed immediately!'),
+          backgroundColor: AppColors.emerald,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      await _loadSilent();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(e.toString().replaceFirst('Exception: ', '')),
+          backgroundColor: AppColors.danger,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
+  }
+
   Future<void> _promptCancelShift(ShiftModel shift) async {
     final ok = await showDialog<bool>(
       context: context,
@@ -232,6 +256,24 @@ class _EmployerShiftsScreenState extends State<EmployerShiftsScreen> {
                                       children: [
                                         if (s.isInstantBook)
                                           const InstantBookBadge(compact: true),
+                                        if (s.isPrivateFavorites)
+                                          const SoftPill(
+                                            text: 'Private • Favorites Only',
+                                            bgColor: AppColors.uniBlueSoft,
+                                            textColor: AppColors.uniBlue,
+                                          )
+                                        else if (s.isInFavoritesWindow)
+                                          SoftPill.urgent(
+                                            'Favorites First • ${s.favoritesWindowRemainingLabel}',
+                                          ),
+                                        if (s.standbyActive)
+                                          SoftPill(
+                                            text: s.standbySurgeBonus > 0
+                                                ? '⚡ Standby (+${Formatters.lkr(s.standbySurgeBonus)})'
+                                                : '⚡ Standby Active',
+                                            bgColor: AppColors.amberSoft,
+                                            textColor: AppColors.urgentText,
+                                          ),
                                         Text(
                                           '${s.slotsFilled}/${s.slotsTotal} Confirmed',
                                           style: const TextStyle(
@@ -267,32 +309,63 @@ class _EmployerShiftsScreenState extends State<EmployerShiftsScreen> {
                               ),
                               if (s.status == 'open' || s.status == 'filled') ...[
                                 const SizedBox(height: 6),
-                                Align(
-                                  alignment: Alignment.centerRight,
-                                  child: TextButton.icon(
-                                    onPressed: () => _promptCancelShift(s),
-                                    style: TextButton.styleFrom(
-                                      foregroundColor: AppColors.danger,
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 8,
-                                        vertical: 2,
+                                Row(
+                                  mainAxisAlignment: MainAxisAlignment.end,
+                                  children: [
+                                    if (s.status == 'open' &&
+                                        (s.isPrivateFavorites ||
+                                            s.isInFavoritesWindow)) ...[
+                                      TextButton.icon(
+                                        onPressed: () => _publishPublicNow(s),
+                                        style: TextButton.styleFrom(
+                                          foregroundColor: AppColors.primaryDark,
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 8,
+                                            vertical: 2,
+                                          ),
+                                          minimumSize: Size.zero,
+                                          tapTargetSize:
+                                              MaterialTapTargetSize.shrinkWrap,
+                                        ),
+                                        icon: const Icon(
+                                          Icons.public_rounded,
+                                          size: 14,
+                                        ),
+                                        label: const Text(
+                                          'Publish to Public Now',
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
                                       ),
-                                      minimumSize: Size.zero,
-                                      tapTargetSize:
-                                          MaterialTapTargetSize.shrinkWrap,
-                                    ),
-                                    icon: const Icon(
-                                      Icons.cancel_outlined,
-                                      size: 14,
-                                    ),
-                                    label: const Text(
-                                      'Cancel Shift',
-                                      style: TextStyle(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w700,
+                                      const SizedBox(width: 8),
+                                    ],
+                                    TextButton.icon(
+                                      onPressed: () => _promptCancelShift(s),
+                                      style: TextButton.styleFrom(
+                                        foregroundColor: AppColors.danger,
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 8,
+                                          vertical: 2,
+                                        ),
+                                        minimumSize: Size.zero,
+                                        tapTargetSize:
+                                            MaterialTapTargetSize.shrinkWrap,
+                                      ),
+                                      icon: const Icon(
+                                        Icons.cancel_outlined,
+                                        size: 14,
+                                      ),
+                                      label: const Text(
+                                        'Cancel Shift',
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w700,
+                                        ),
                                       ),
                                     ),
-                                  ),
+                                  ],
                                 ),
                               ],
                             ],

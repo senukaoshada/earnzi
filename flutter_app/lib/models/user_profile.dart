@@ -52,6 +52,14 @@ class UserProfile {
   final String? bankAccountNumber;
   final String? bankAccountHolder;
 
+  // Phase 2: Standby Alerts Opt-In & Employer Favorite Crew metadata
+  final bool standbyAlertsEnabled;
+  final bool isFavorite;
+  final int shiftsWithEmployer;
+  final String? lastApplicationId;
+  final String? lastShiftId;
+  final String? lastShiftTitle;
+
   const UserProfile({
     required this.id,
     required this.fullName,
@@ -99,6 +107,12 @@ class UserProfile {
     this.bankBranch,
     this.bankAccountNumber,
     this.bankAccountHolder,
+    this.standbyAlertsEnabled = false,
+    this.isFavorite = false,
+    this.shiftsWithEmployer = 0,
+    this.lastApplicationId,
+    this.lastShiftId,
+    this.lastShiftTitle,
   });
 
   bool get isEmployer => role == 'employer';
@@ -276,6 +290,12 @@ class UserProfile {
       bankBranch: map['bank_branch']?.toString(),
       bankAccountNumber: map['bank_account_number']?.toString(),
       bankAccountHolder: map['bank_account_holder']?.toString(),
+      standbyAlertsEnabled: map['standby_alerts_enabled'] == true,
+      isFavorite: map['is_favorite'] == true,
+      shiftsWithEmployer: (map['shifts_with_employer'] as num?)?.toInt() ?? 0,
+      lastApplicationId: map['last_application_id']?.toString(),
+      lastShiftId: map['last_shift_id']?.toString(),
+      lastShiftTitle: map['last_shift_title']?.toString(),
     );
   }
 
@@ -319,6 +339,12 @@ class UserProfile {
     String? bankAccountNumber,
     String? bankAccountHolder,
     bool clearBankDetails = false,
+    bool? standbyAlertsEnabled,
+    bool? isFavorite,
+    int? shiftsWithEmployer,
+    String? lastApplicationId,
+    String? lastShiftId,
+    String? lastShiftTitle,
   }) {
     return UserProfile(
       id: id,
@@ -372,6 +398,13 @@ class UserProfile {
       bankAccountHolder: clearBankDetails
           ? null
           : (bankAccountHolder ?? this.bankAccountHolder),
+      standbyAlertsEnabled:
+          standbyAlertsEnabled ?? this.standbyAlertsEnabled,
+      isFavorite: isFavorite ?? this.isFavorite,
+      shiftsWithEmployer: shiftsWithEmployer ?? this.shiftsWithEmployer,
+      lastApplicationId: lastApplicationId ?? this.lastApplicationId,
+      lastShiftId: lastShiftId ?? this.lastShiftId,
+      lastShiftTitle: lastShiftTitle ?? this.lastShiftTitle,
     );
   }
 }

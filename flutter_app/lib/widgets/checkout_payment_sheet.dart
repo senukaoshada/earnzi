@@ -71,6 +71,8 @@ class _CheckoutPaymentSheetState extends State<_CheckoutPaymentSheet> {
   String _paymentMethod = 'cash'; // 'cash' or 'bank_transfer'
   final _noteCtrl = TextEditingController();
   final Map<String, int> _ratings = {}; // Optional 1..5 stars per application_id
+  final Map<String, bool> _favoriteState = {}; // workerId -> isFavorite
+  final Map<String, bool> _initialFavorites = {};
   bool _submitting = false;
   String? _error;
 
@@ -82,6 +84,11 @@ class _CheckoutPaymentSheetState extends State<_CheckoutPaymentSheet> {
   void initState() {
     super.initState();
     _payNow = true;
+    for (final a in widget.applications) {
+      final isFav = a.worker?.isFavorite == true;
+      _favoriteState[a.workerId] = isFav;
+      _initialFavorites[a.workerId] = isFav;
+    }
     // Default method smartly: if resolving a bank transfer issue, pre-select bank_transfer
     if (_isSingle) {
       final existingMethod = widget.applications.first.earning?.paymentMethod;
@@ -116,6 +123,7 @@ class _CheckoutPaymentSheetState extends State<_CheckoutPaymentSheet> {
     return EarningModel.calculateAmount(
       shift: widget.shift,
       workedMinutes: _workedMinutesFor(app),
+      surgeBonus: app.isStandbyReplacement ? app.surgeBonusAmount : 0,
     );
   }
 
@@ -152,6 +160,14 @@ class _CheckoutPaymentSheetState extends State<_CheckoutPaymentSheet> {
           paymentNote: _payNow ? _noteCtrl.text.trim() : '',
           ratings: _ratings.isNotEmpty ? _ratings : null,
         );
+        // Apply any 1-tap Favorite Crew heart toggles now that shift is completed
+        for (final entry in _favoriteState.entries) {
+          if (entry.value != (_initialFavorites[entry.key] ?? false)) {
+            try {
+              await EarnziService.instance.toggleFavoriteWorker(entry.key);
+            } catch (_) {}
+          }
+        }
         if (!mounted) return;
         Navigator.pop(context, {
           'count': count,
@@ -557,6 +573,31 @@ class _CheckoutPaymentSheetState extends State<_CheckoutPaymentSheet> {
                                 );
                               }),
                             ),
+                            const SizedBox(width: 4),
+                            Tooltip(
+                              message: (_favoriteState[app.workerId] == true)
+                                  ? 'Remove from Favorite Crew'
+                                  : 'Add to Favorite Crew',
+                              child: InkWell(
+                                onTap: () => setState(() {
+                                  _favoriteState[app.workerId] =
+                                      !(_favoriteState[app.workerId] == true);
+                                }),
+                                borderRadius: BorderRadius.circular(16),
+                                child: Padding(
+                                  padding: const EdgeInsets.all(4),
+                                  child: Icon(
+                                    (_favoriteState[app.workerId] == true)
+                                        ? Icons.favorite_rounded
+                                        : Icons.favorite_border_rounded,
+                                    size: 22,
+                                    color: (_favoriteState[app.workerId] == true)
+                                        ? AppColors.danger
+                                        : AppColors.textMuted,
+                                  ),
+                                ),
+                              ),
+                            ),
                           ],
                         ),
                       ),
@@ -905,10 +946,16 @@ class _WorkerAmountRow extends StatelessWidget {
                 ),
               ),
               Text(
-                'Worked: ${Formatters.durationMinutes(workedMinutes)}',
-                style: const TextStyle(
+                'Worked: ${Formatters.durationMinutes(workedMinutes)}${app.hasSurgeBonus ? ' • Includes +${Formatters.lkr(app.surgeBonusAmount)} Surge' : (app.earning?.hasSurgeBonus == true ? ' • Includes +${Formatters.lkr(app.earning!.surgeBonusAmount)} Surge' : '')}',
+                style: TextStyle(
                   fontSize: 12,
-                  color: AppColors.textSecondary,
+                  color: (app.hasSurgeBonus || app.earning?.hasSurgeBonus == true)
+                      ? const Color(0xFF047857)
+                      : AppColors.textSecondary,
+                  fontWeight:
+                      (app.hasSurgeBonus || app.earning?.hasSurgeBonus == true)
+                          ? FontWeight.w700
+                          : FontWeight.w400,
                 ),
               ),
             ],

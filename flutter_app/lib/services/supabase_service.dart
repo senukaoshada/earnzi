@@ -7,8 +7,10 @@ import '../models/application_model.dart';
 import '../models/earning_model.dart';
 import '../models/notification_model.dart';
 import '../models/reliability_event_model.dart';
+import '../models/shift_invite_model.dart';
 import '../models/shift_message_model.dart';
 import '../models/shift_model.dart';
+import '../models/standby_alert_model.dart';
 import '../models/town_model.dart';
 import '../models/user_profile.dart';
 import 'location_service.dart';
@@ -31,6 +33,8 @@ class EarnziService {
   final List<EarningModel> _demoEarnings = _seedDemoEarnings();
   final List<AppNotification> _demoNotifications = [];
   final List<ShiftMessage> _demoMessages = [];
+  final List<ShiftInviteModel> _demoInvites = [];
+  final List<StandbyAlertModel> _demoStandbyAlerts = [];
   final Set<String> _demoSavedIds = {};
   final Set<String> _demoFavoriteWorkerIds = {'worker-demo-1', 'worker-demo-2'};
 
@@ -324,6 +328,7 @@ class EarnziService {
           clearBankDetails: fields.containsKey('bank_name') &&
               fields['bank_name'] == null &&
               fields['bank_account_number'] == null,
+          standbyAlertsEnabled: fields['standby_alerts_enabled'] as bool?,
         );
       }
       return;
@@ -654,6 +659,9 @@ class EarnziService {
     required String category,
     required String workMode,
     String bookingMode = 'manual',
+    String visibilityMode = 'public',
+    DateTime? publicReleaseAt,
+    bool autoReleaseUnconfirmed = false,
     required String venueName,
     required String city,
     required String address,
@@ -685,6 +693,9 @@ class EarnziService {
         category: category,
         workMode: workMode,
         bookingMode: bookingMode,
+        visibilityMode: visibilityMode,
+        publicReleaseAt: publicReleaseAt,
+        autoReleaseUnconfirmed: autoReleaseUnconfirmed,
         venueName: venueName,
         city: city,
         address: address,
@@ -718,6 +729,10 @@ class EarnziService {
       'category': category,
       'work_mode': workMode,
       'booking_mode': bookingMode,
+      'visibility_mode': visibilityMode,
+      if (publicReleaseAt != null)
+        'public_release_at': publicReleaseAt.toUtc().toIso8601String(),
+      'auto_release_unconfirmed': autoReleaseUnconfirmed,
       'venue_name': venueName.trim(),
       'city': city.trim(),
       'address': address.trim(),
@@ -739,7 +754,14 @@ class EarnziService {
       'requirements': requirements.trim(),
     }).select().single();
 
-    return ShiftModel.fromMap(row);
+    final created = ShiftModel.fromMap(row);
+    // Automatically notify Favorite Crew when shift is posted as Favorites First or Private Only
+    if (visibilityMode != 'public' && created.status == 'open') {
+      try {
+        await employerInviteFavoriteWorkers(created.id);
+      } catch (_) {}
+    }
+    return created;
   }
 
   // --------------------------------------------------------------------------
@@ -901,6 +923,7 @@ class EarnziService {
         'is_uni_student': map['is_uni_student'],
         'university_name': map['university_name'],
         'is_verified': map['is_verified'],
+        'is_favorite': map['is_favorite'],
         'reliability_score': map['reliability_score'],
         'worker_tier': map['worker_tier'],
         'on_time_streak': map['on_time_streak'],
@@ -927,6 +950,7 @@ class EarnziService {
           'worker_id': map['worker_id'],
           'employer_id': currentUserId ?? '',
           'worked_minutes': map['worked_minutes'] ?? 0,
+          'surge_bonus_amount': map['earning_surge_bonus'] ?? 0,
           'calculated_amount': map['calculated_amount'] ?? 0,
           'payment_status': map['payment_status'] ?? 'pending',
           'payment_method': map['payment_method'],
@@ -1118,9 +1142,11 @@ class EarnziService {
           (s) => s.id == app.shiftId,
           orElse: () => _demoShifts.first,
         );
+    final surge = app.isStandbyReplacement ? app.surgeBonusAmount : 0.0;
     final amount = EarningModel.calculateAmount(
       shift: shift,
       workedMinutes: workedMinutes,
+      surgeBonus: surge,
     );
     final now = DateTime.now();
     _demoEarnings.insert(
@@ -1133,6 +1159,7 @@ class EarnziService {
         employerId: shift.employerId,
         payRateType: shift.payRateType,
         workedMinutes: workedMinutes,
+        surgeBonusAmount: surge,
         calculatedAmount: amount,
         paymentStatus: payNow ? 'paid' : 'pending',
         paymentMethod: payNow ? paymentMethod : null,
@@ -1902,30 +1929,295 @@ class EarnziService {
         .toList();
   }
 
-  Future<void> toggleFavoriteWorker(String workerId) async {
+  Future<bool> toggleFavoriteWorker(String workerId) async {
     if (!isLive) {
       if (_demoFavoriteWorkerIds.contains(workerId)) {
         _demoFavoriteWorkerIds.remove(workerId);
+        return false;
       } else {
         _demoFavoriteWorkerIds.add(workerId);
+        return true;
+      }
+    }
+    final res = await _db.rpc(
+      'toggle_favorite_worker',
+      params: {'p_worker_id': workerId},
+    );
+    if (res is Map) {
+      return res['is_favorite'] == true;
+    }
+    return true;
+  }
+
+  // --------------------------------------------------------------------------
+  // PHASE 2: FAVORITE CREW INVITES, NO-SHOW CONFIRMATION & STANDBY POOL
+  // --------------------------------------------------------------------------
+  Future<void> setStandbyAlertsEnabled(bool enabled) async {
+    await updateProfile({'standby_alerts_enabled': enabled});
+  }
+
+  Future<int> employerInviteFavoriteWorkers(
+    String shiftId, {
+    List<String>? workerIds,
+  }) async {
+    if (!isLive) {
+      return workerIds?.length ?? _demoFavoriteWorkerIds.length;
+    }
+    final res = await _db.rpc(
+      'employer_invite_favorite_workers',
+      params: {
+        'p_shift_id': shiftId,
+        'p_worker_ids': workerIds,
+      },
+    );
+    if (res is Map) {
+      return (res['invited_count'] as num?)?.toInt() ?? 0;
+    }
+    return 0;
+  }
+
+  Future<void> employerPublishShiftPublic(String shiftId) async {
+    if (!isLive) {
+      final idx = _demoShifts.indexWhere((s) => s.id == shiftId);
+      if (idx != -1) {
+        _demoShifts[idx] = _demoShifts[idx].copyWith(
+          visibilityMode: 'public',
+          clearPublicReleaseAt: true,
+        );
       }
       return;
     }
-    final uid = _db.auth.currentUser!.id;
-    final existing = await _db
-        .from('favorite_crew')
-        .select('id')
-        .eq('employer_id', uid)
-        .eq('worker_id', workerId)
-        .maybeSingle();
-    if (existing != null) {
-      await _db.from('favorite_crew').delete().eq('id', existing['id']);
-    } else {
-      await _db.from('favorite_crew').insert({
-        'employer_id': uid,
-        'worker_id': workerId,
-      });
+    await _db.rpc(
+      'employer_publish_shift_public',
+      params: {'p_shift_id': shiftId},
+    );
+  }
+
+  Future<void> employerToggleAutoRelease(String shiftId, bool enabled) async {
+    if (!isLive) {
+      final idx = _demoShifts.indexWhere((s) => s.id == shiftId);
+      if (idx != -1) {
+        _demoShifts[idx] =
+            _demoShifts[idx].copyWith(autoReleaseUnconfirmed: enabled);
+      }
+      return;
     }
+    await _db.rpc(
+      'employer_toggle_auto_release',
+      params: {'p_shift_id': shiftId, 'p_enabled': enabled},
+    );
+  }
+
+  Future<List<ShiftInviteModel>> fetchMyShiftInvites() async {
+    if (!isLive) {
+      return _demoInvites.where((i) => i.isPending).toList();
+    }
+    final uid = _db.auth.currentUser?.id;
+    if (uid == null) return [];
+    try {
+      final rows = await _db.rpc('get_my_shift_invites');
+      if (rows is List) {
+        return rows
+            .map((e) =>
+                ShiftInviteModel.fromMap(Map<String, dynamic>.from(e as Map)))
+            .toList();
+      }
+    } catch (_) {}
+    return [];
+  }
+
+  Future<Map<String, dynamic>> workerRespondShiftInvite(
+    String inviteId, {
+    required bool accept,
+  }) async {
+    if (!isLive) {
+      _demoInvites.removeWhere((i) => i.id == inviteId);
+      return {'invite_id': inviteId, 'status': accept ? 'accepted' : 'declined'};
+    }
+    final res = await _db.rpc(
+      'worker_respond_shift_invite',
+      params: {'p_invite_id': inviteId, 'p_accept': accept},
+    );
+    if (res is Map<String, dynamic>) return res;
+    return {'invite_id': inviteId, 'status': accept ? 'accepted' : 'declined'};
+  }
+
+  Future<void> workerConfirmAttendance(String applicationId) async {
+    if (!isLive) {
+      final idx = _demoApplications.indexWhere((a) => a.id == applicationId);
+      if (idx != -1) {
+        _demoApplications[idx] = _demoApplications[idx].copyWith(
+          confirmationStatus: 'confirmed',
+          confirmedAt: DateTime.now(),
+        );
+      }
+      return;
+    }
+    await _db.rpc(
+      'worker_confirm_attendance',
+      params: {'p_application_id': applicationId},
+    );
+  }
+
+  Future<void> workerMarkHeadingToWorkplace(String applicationId) async {
+    if (!isLive) {
+      final idx = _demoApplications.indexWhere((a) => a.id == applicationId);
+      if (idx != -1) {
+        _demoApplications[idx] = _demoApplications[idx].copyWith(
+          confirmationStatus: 'on_my_way',
+          onMyWayAt: DateTime.now(),
+        );
+      }
+      return;
+    }
+    await _db.rpc(
+      'worker_mark_on_my_way',
+      params: {'p_application_id': applicationId},
+    );
+  }
+
+  Future<Map<String, dynamic>> employerReleaseUnconfirmedWorker(
+    String applicationId, {
+    bool triggerStandby = false,
+    double surgeBonus = 0,
+    double radiusKm = 10.0,
+  }) async {
+    if (!isLive) {
+      final idx = _demoApplications.indexWhere((a) => a.id == applicationId);
+      if (idx != -1) {
+        final app = _demoApplications[idx];
+        _demoApplications[idx] = app.copyWith(
+          status: 'cancelled',
+          confirmationStatus: 'released_unconfirmed',
+          cancelledBy: 'employer',
+          cancelledAt: DateTime.now(),
+        );
+        _syncDemoShiftSlots(app.shiftId);
+      }
+      return {'application_id': applicationId};
+    }
+    final res = await _db.rpc(
+      'employer_release_unconfirmed_worker',
+      params: {
+        'p_application_id': applicationId,
+        'p_trigger_standby': triggerStandby,
+        'p_surge_bonus': surgeBonus,
+        'p_radius_km': radiusKm,
+      },
+    );
+    if (res is Map<String, dynamic>) return res;
+    return {'application_id': applicationId};
+  }
+
+  Future<Map<String, dynamic>> employerTriggerStandby(
+    String shiftId, {
+    double surgeBonus = 0,
+    double radiusKm = 10.0,
+  }) async {
+    if (!isLive) {
+      final idx = _demoShifts.indexWhere((s) => s.id == shiftId);
+      if (idx != -1) {
+        _demoShifts[idx] = _demoShifts[idx].copyWith(
+          standbyActive: true,
+          standbySurgeBonus: surgeBonus,
+          isUrgent: true,
+        );
+      }
+      return {
+        'shift_id': shiftId,
+        'standby_active': true,
+        'surge_bonus_amount': surgeBonus,
+        'total_notified': 6,
+      };
+    }
+    final res = await _db.rpc(
+      'employer_trigger_standby',
+      params: {
+        'p_shift_id': shiftId,
+        'p_surge_bonus': surgeBonus,
+        'p_radius_km': radiusKm,
+      },
+    );
+    if (res is Map<String, dynamic>) return res;
+    return {'shift_id': shiftId, 'standby_active': true};
+  }
+
+  Future<List<StandbyAlertModel>> fetchMyStandbyAlerts() async {
+    if (!isLive) {
+      return List<StandbyAlertModel>.from(_demoStandbyAlerts);
+    }
+    final uid = _db.auth.currentUser?.id;
+    if (uid == null) return [];
+    try {
+      final rows = await _db.rpc('get_my_standby_alerts');
+      if (rows is List) {
+        return rows
+            .map((e) =>
+                StandbyAlertModel.fromMap(Map<String, dynamic>.from(e as Map)))
+            .toList();
+      }
+    } catch (_) {}
+    return [];
+  }
+
+  Future<Map<String, dynamic>> workerRespondStandbyShift(String shiftId) async {
+    if (!isLive) {
+      final canInstant = _demoUser?.canInstantBook == true;
+      _demoStandbyAlerts.removeWhere((a) => a.shiftId == shiftId);
+      return {
+        'shift_id': shiftId,
+        'instant_accepted': canInstant,
+        'application_status': canInstant ? 'accepted' : 'pending',
+      };
+    }
+    final res = await _db.rpc(
+      'worker_respond_standby_shift',
+      params: {'p_shift_id': shiftId},
+    );
+    if (res is Map<String, dynamic>) return res;
+    return {'shift_id': shiftId};
+  }
+
+  RealtimeChannel? subscribeToShiftInvitesRealtime(
+    String workerId,
+    void Function() onChanged,
+  ) {
+    if (!isLive || workerId.isEmpty) return null;
+    return _db
+        .channel('earnzi-invites-$workerId-${DateTime.now().millisecondsSinceEpoch}')
+        .onPostgresChanges(
+          event: PostgresChangeEvent.all,
+          schema: 'public',
+          table: 'shift_invites',
+          filter: PostgresChangeFilter(
+            type: PostgresChangeFilterType.eq,
+            column: 'worker_id',
+            value: workerId,
+          ),
+          callback: (_) => onChanged(),
+        )
+        .subscribe();
+  }
+
+  RealtimeChannel? subscribeToStandbyAlertsRealtime(
+    String workerId,
+    void Function() onChanged,
+  ) {
+    if (!isLive || workerId.isEmpty) return null;
+    return _db
+        .channel('earnzi-standby-$workerId-${DateTime.now().millisecondsSinceEpoch}')
+        .onPostgresChanges(
+          event: PostgresChangeEvent.all,
+          schema: 'public',
+          table: 'standby_alerts',
+          filter: PostgresChangeFilter(
+            type: PostgresChangeFilterType.eq,
+            column: 'worker_id',
+            value: workerId,
+          ),
+          callback: (_) => onChanged(),
+        )
+        .subscribe();
   }
 
   bool isShiftSaved(String shiftId) => _demoSavedIds.contains(shiftId);

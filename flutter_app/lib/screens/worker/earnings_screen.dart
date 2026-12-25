@@ -579,6 +579,24 @@ class _EarningsScreenState extends State<EarningsScreen> {
                     ],
                   ),
                 ),
+              if (e.hasSurgeBonus)
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
+                  decoration: BoxDecoration(
+                    color: AppColors.emeraldSoft,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: const Color(0xFFA7F3D0)),
+                  ),
+                  child: Text(
+                    '⚡ +${Formatters.lkr(e.surgeBonusAmount)} Surge Bonus',
+                    style: const TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                      color: Color(0xFF047857),
+                    ),
+                  ),
+                ),
               if (e.wasIssueResolved && e.isPaid)
                 Container(
                   padding:
@@ -599,6 +617,19 @@ class _EarningsScreenState extends State<EarningsScreen> {
                 ),
             ],
           ),
+
+          // Surge Bonus breakdown when standby replacement
+          if (e.hasSurgeBonus) ...[
+            const SizedBox(height: 8),
+            Text(
+              'Breakdown: ${Formatters.lkr(e.baseAmount)} base + ${Formatters.lkr(e.surgeBonusAmount)} Urgent Surge Bonus (Direct Payout)',
+              style: const TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w700,
+                color: Color(0xFF047857),
+              ),
+            ),
+          ],
 
           // Payment note / reference
           if (e.paymentNote.trim().isNotEmpty && !e.isIssueReported) ...[

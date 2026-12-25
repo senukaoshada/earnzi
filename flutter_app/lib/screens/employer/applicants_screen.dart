@@ -9,10 +9,12 @@ import '../../services/supabase_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/checkout_payment_sheet.dart';
 import '../../widgets/earnzi_logo.dart';
+import '../../widgets/invite_favorite_shift_sheet.dart';
 import '../../widgets/manual_attendance_sheet.dart';
 import '../../widgets/notifications_sheet.dart';
 import '../../widgets/shift_chat_sheet.dart';
 import '../../widgets/shift_summary_sheet.dart';
+import '../../widgets/standby_trigger_sheet.dart';
 import '../../widgets/trust_badges.dart';
 import '../../widgets/verified_badge.dart';
 
@@ -183,6 +185,109 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
     );
   }
 
+  void _openFavoriteChat(UserProfile worker) {
+    if (worker.lastApplicationId != null &&
+        worker.lastApplicationId!.isNotEmpty &&
+        worker.lastShiftId != null &&
+        worker.lastShiftId!.isNotEmpty) {
+      showShiftChatSheet(
+        context: context,
+        shiftId: worker.lastShiftId!,
+        applicationId: worker.lastApplicationId!,
+        peerId: worker.id,
+        peerName: worker.fullName,
+        shiftTitle: worker.lastShiftTitle ?? 'Favorite Crew Chat',
+      );
+      return;
+    }
+    _snack(
+      'Invite ${worker.fullName} to a shift to start a new in-app chat thread.',
+    );
+  }
+
+  Future<void> _toggleFavorite(UserProfile worker) async {
+    try {
+      final nowFav = await EarnziService.instance.toggleFavoriteWorker(worker.id);
+      _snack(
+        nowFav
+            ? 'Added ${worker.fullName} to your Favorite Crew!'
+            : 'Removed ${worker.fullName} from your Favorite Crew.',
+        isSuccess: nowFav,
+      );
+      await _loadSilent();
+    } catch (e) {
+      _snack(e.toString().replaceFirst('Exception: ', ''), isError: true);
+    }
+  }
+
+  Future<void> _openInviteFavoriteSheet(UserProfile worker) async {
+    final invited = await showInviteFavoriteToShiftSheet(
+      context: context,
+      worker: worker,
+      openShifts: _shifts,
+    );
+    if (invited == true && mounted) {
+      _snack(
+        'Private shift invite sent to ${worker.fullName}!',
+        isSuccess: true,
+      );
+      await _loadSilent();
+    }
+  }
+
+  Future<void> _publishShiftPublicNow(ShiftModel shift) async {
+    try {
+      await EarnziService.instance.employerPublishShiftPublic(shift.id);
+      _snack('Shift published to the public feed immediately!', isSuccess: true);
+      await _loadSilent();
+    } catch (e) {
+      _snack(e.toString().replaceFirst('Exception: ', ''), isError: true);
+    }
+  }
+
+  Future<void> _toggleAutoRelease(ShiftModel shift, bool enabled) async {
+    try {
+      await EarnziService.instance.employerToggleAutoRelease(shift.id, enabled);
+      _snack(
+        enabled
+            ? 'Auto-Release at T-2h enabled for this shift.'
+            : 'Auto-Release at T-2h turned off (manual employer review).',
+      );
+      await _loadSilent();
+    } catch (e) {
+      _snack(e.toString().replaceFirst('Exception: ', ''), isError: true);
+    }
+  }
+
+  Future<void> _openStandbySheet(
+    ShiftModel shift, {
+    ApplicationModel? unconfirmedApp,
+  }) async {
+    final res = await showStandbyTriggerSheet(
+      context: context,
+      shift: shift,
+      unconfirmedApplicationId: unconfirmedApp?.id,
+      unconfirmedWorkerName: unconfirmedApp?.worker?.fullName,
+    );
+    if (res == null || !mounted) return;
+    final triggered = res['triggered_standby'] == true;
+    final bonus = (res['surge_bonus'] as num?)?.toDouble() ?? 0;
+    final standbyMap = res['standby'] is Map
+        ? Map<String, dynamic>.from(res['standby'] as Map)
+        : res;
+    final totalNotified = (standbyMap['total_notified'] as num?)?.toInt() ?? 0;
+
+    if (unconfirmedApp != null && !triggered) {
+      _snack('Unconfirmed worker released and +1 slot reopened.');
+    } else {
+      _snack(
+        '⚡ Standby alert sent to $totalNotified nearby worker${totalNotified == 1 ? '' : 's'}${bonus > 0 ? ' with +${Formatters.lkr(bonus)} Surge Bonus' : ''}!',
+        isSuccess: true,
+      );
+    }
+    await _loadSilent();
+  }
+
   Future<void> _acceptApplicant(ApplicationModel app, {bool isBackup = false}) async {
     setState(() => _busyAppIds.add(app.id));
     try {
@@ -334,6 +439,10 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
     bool shiftIsFull = false,
     bool isBackup = false,
   }) {
+    final isFavInCrew = _favoriteCrew.any((f) => f.id == worker.id) ||
+        worker.isFavorite;
+    final canToggleFavorite = isFavInCrew || (app?.isCompleted == true);
+
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -423,6 +532,25 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
                       ],
                     ),
                   ),
+                  if (canToggleFavorite)
+                    IconButton(
+                      tooltip: isFavInCrew
+                          ? 'Remove from Favorite Crew'
+                          : 'Add to Favorite Crew',
+                      onPressed: () {
+                        Navigator.pop(ctx);
+                        _toggleFavorite(worker);
+                      },
+                      icon: Icon(
+                        isFavInCrew
+                            ? Icons.favorite_rounded
+                            : Icons.favorite_border_rounded,
+                        color: isFavInCrew
+                            ? AppColors.danger
+                            : AppColors.textSecondary,
+                        size: 26,
+                      ),
+                    ),
                 ],
               ),
               const SizedBox(height: 14),
@@ -801,12 +929,28 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
     try {
       final res = await EarnziService.instance.employerMarkAbsent(app.id);
       final backups = (res['backup_applicants_count'] as num?)?.toInt() ?? 0;
-      _snack(
-        backups > 0
-            ? 'Marked Absent & +1 slot reopened! $backups backup applicant${backups == 1 ? '' : 's'} ready below.'
-            : 'Marked Absent & +1 slot reopened! Shift is live again for new applicants.',
-      );
       await _loadSilent();
+      if (!mounted) return;
+      final shift = _activeShift;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            backups > 0
+                ? 'Marked Absent & +1 slot reopened! $backups backup applicant${backups == 1 ? '' : 's'} ready or call Standby Pool.'
+                : 'Marked Absent & +1 slot reopened! Tap Call Standby to alert nearby workers.',
+          ),
+          backgroundColor: AppColors.primaryDark,
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 6),
+          action: shift != null
+              ? SnackBarAction(
+                  label: 'Call Standby',
+                  textColor: const Color(0xFFFDE68A),
+                  onPressed: () => _openStandbySheet(shift),
+                )
+              : null,
+        ),
+      );
     } catch (e) {
       _snack(e.toString().replaceFirst('Exception: ', ''), isError: true);
     } finally {
@@ -816,14 +960,15 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
 
   int _attendancePriority(ApplicationModel a) {
     if (a.earning?.isIssueReported == true) return 0;
-    if (a.isCheckInPending) return 1;
-    if (a.isCheckOutPending) return 2;
-    if (a.isCheckedIn) return 3;
-    if (a.isNotStarted) return 4;
-    if (a.isCompleted && a.earning?.isPending == true) return 5;
-    if (a.isCompleted) return 6;
-    if (a.isAbsent) return 7;
-    return 8;
+    if (a.isUnconfirmedRisk && a.isNotStarted) return 1;
+    if (a.isCheckInPending) return 2;
+    if (a.isCheckOutPending) return 3;
+    if (a.isCheckedIn) return 4;
+    if (a.isNotStarted) return 5;
+    if (a.isCompleted && a.earning?.isPending == true) return 6;
+    if (a.isCompleted) return 7;
+    if (a.isAbsent) return 8;
+    return 9;
   }
 
   @override
@@ -833,17 +978,32 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
         .where((a) => a.isBooked || a.isCompleted || a.isAbsent)
         .toList()
       ..sort((a, b) => _attendancePriority(a).compareTo(_attendancePriority(b)));
-    // Exact Locked Applicant Sorting Order:
-    // 1. Pro Tier first (earliest appliedAt)
-    // 2. Gold Tier second (earliest appliedAt)
-    // 3. All others (Silver, Bronze, New) strictly by earliest appliedAt (FCFS)
-    final otherApplicants = _applicants.where((a) => a.isPending).toList()
+    // Separate Urgent Standby Responses (pinned at top!) from regular/backup applicants
+    final standbyResponses = _applicants
+        .where((a) => a.isStandbyPendingResponse)
+        .toList()
       ..sort((a, b) {
         final rankA = a.worker?.applicantSortRank ?? 3;
         final rankB = b.worker?.applicantSortRank ?? 3;
         if (rankA != rankB) return rankA.compareTo(rankB);
         return a.appliedAt.compareTo(b.appliedAt);
       });
+
+    // Exact Locked Applicant Sorting Order:
+    // 1. Pro Tier first (earliest appliedAt)
+    // 2. Gold Tier second (earliest appliedAt)
+    // 3. All others (Silver, Bronze, New) strictly by earliest appliedAt (FCFS)
+    final otherApplicants = _applicants
+        .where((a) => a.isPending && !a.isStandbyPendingResponse)
+        .toList()
+      ..sort((a, b) {
+        final rankA = a.worker?.applicantSortRank ?? 3;
+        final rankB = b.worker?.applicantSortRank ?? 3;
+        if (rankA != rankB) return rankA.compareTo(rankB);
+        return a.appliedAt.compareTo(b.appliedAt);
+      });
+    final hasLateCancel =
+        _applicants.any((a) => a.isCancelled && a.cancelledBy == 'worker');
 
     final pendingCheckIns =
         bookedCrew.where((a) => a.isCheckInPending).toList();
@@ -1033,6 +1193,24 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
                         children: [
                           if (active.isInstantBook)
                             const InstantBookBadge(compact: true),
+                          if (active.isPrivateFavorites)
+                            const SoftPill(
+                              text: 'Private • Favorites Only',
+                              bgColor: AppColors.uniBlueSoft,
+                              textColor: AppColors.uniBlue,
+                            )
+                          else if (active.isInFavoritesWindow)
+                            SoftPill.urgent(
+                              'Favorites First • ${active.favoritesWindowRemainingLabel}',
+                            ),
+                          if (active.standbyActive)
+                            SoftPill(
+                              text: active.standbySurgeBonus > 0
+                                  ? '⚡ Standby (+${Formatters.lkr(active.standbySurgeBonus)})'
+                                  : '⚡ Standby Active',
+                              bgColor: AppColors.amberSoft,
+                              textColor: AppColors.urgentText,
+                            ),
                           if (pendingCheckIns.isNotEmpty)
                             SoftPill.urgent(
                               '${pendingCheckIns.length} Check-in Pending',
@@ -1065,6 +1243,100 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
                             ),
                         ],
                       ),
+                      if (active.status == 'open' || active.status == 'filled') ...[
+                        const SizedBox(height: 10),
+                        const Divider(height: 1, color: AppColors.border),
+                        const SizedBox(height: 8),
+                        Row(
+                          children: [
+                            const Icon(
+                              Icons.event_repeat_rounded,
+                              size: 16,
+                              color: AppColors.textSecondary,
+                            ),
+                            const SizedBox(width: 6),
+                            const Expanded(
+                              child: Text(
+                                'Auto-Release Unconfirmed at T-2h',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppColors.textPrimary,
+                                ),
+                              ),
+                            ),
+                            Transform.scale(
+                              scale: 0.85,
+                              child: Switch(
+                                value: active.autoReleaseUnconfirmed,
+                                activeTrackColor: AppColors.primary,
+                                thumbColor:
+                                    const WidgetStatePropertyAll(Colors.white),
+                                onChanged: (v) => _toggleAutoRelease(active, v),
+                              ),
+                            ),
+                          ],
+                        ),
+                        if (active.status == 'open' &&
+                            (active.isPrivateFavorites ||
+                                active.isInFavoritesWindow ||
+                                active.slotsRemaining > 0)) ...[
+                          const SizedBox(height: 6),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              if (active.isPrivateFavorites ||
+                                  active.isInFavoritesWindow)
+                                OutlinedButton.icon(
+                                  onPressed: () =>
+                                      _publishShiftPublicNow(active),
+                                  style: OutlinedButton.styleFrom(
+                                    foregroundColor: AppColors.primaryDark,
+                                    side: const BorderSide(
+                                      color: AppColors.primaryBorder,
+                                    ),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 7,
+                                    ),
+                                  ),
+                                  icon: const Icon(
+                                    Icons.public_rounded,
+                                    size: 15,
+                                  ),
+                                  label: const Text(
+                                    'Publish to Public Now',
+                                    style: TextStyle(fontSize: 12),
+                                  ),
+                                ),
+                              if (active.slotsRemaining > 0)
+                                ElevatedButton.icon(
+                                  onPressed: () => _openStandbySheet(active),
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: active.standbyActive
+                                        ? AppColors.urgentText
+                                        : AppColors.primaryDark,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 12,
+                                      vertical: 7,
+                                    ),
+                                  ),
+                                  icon: const Icon(
+                                    Icons.bolt_rounded,
+                                    size: 15,
+                                  ),
+                                  label: Text(
+                                    active.standbyActive
+                                        ? 'Update Standby / Surge'
+                                        : 'Call Standby Pool',
+                                    style: const TextStyle(fontSize: 12),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ],
+                      ],
                     ],
                   ),
                 ),
@@ -1112,6 +1384,76 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
                     manualCheckInEligible: manualCheckInEligible,
                     manualCheckOutEligible: manualCheckOutEligible,
                   ),
+
+                // SECTION 0: URGENT STANDBY RESPONSES (Silver/Bronze/New awaiting 1-tap approval)
+                if (standbyResponses.isNotEmpty) ...[
+                  const _SectionHeader(
+                    title: '⚡ Urgent Standby Responses',
+                    subtitle:
+                        'Responded to your urgent alert • Chat (left) or Approve in 1 tap (right)',
+                  ),
+                  const SizedBox(height: 10),
+                  ...standbyResponses.map(
+                    (app) => _buildPendingApplicantCard(
+                      app: app,
+                      shiftIsFull: active?.isFull ?? false,
+                      isBackup: true,
+                      isStandbyResponse: true,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                ],
+
+                // Quick Standby Replacement Prompt after Worker Late Cancel
+                if (hasLateCancel &&
+                    active != null &&
+                    active.slotsRemaining > 0 &&
+                    !active.standbyActive) ...[
+                  Container(
+                    margin: const EdgeInsets.only(bottom: 12),
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: AppColors.amberSoft,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: const Color(0xFFFCD34D)),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(
+                          Icons.bolt_rounded,
+                          color: AppColors.urgentText,
+                          size: 20,
+                        ),
+                        const SizedBox(width: 8),
+                        const Expanded(
+                          child: Text(
+                            'A worker cancelled — slot reopened! Trigger nearby Standby Pool to refill fast.',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.urgentText,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        ElevatedButton(
+                          onPressed: () => _openStandbySheet(active),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: AppColors.urgentText,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 8,
+                            ),
+                          ),
+                          child: const Text(
+                            'Call Standby',
+                            style: TextStyle(fontSize: 12),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
 
                 // SECTION 1: BOOKED CREW & LIVE ATTENDANCE
                 if (bookedCrew.isNotEmpty) ...[
@@ -1181,7 +1523,9 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
                   ),
                 ],
 
-                if (bookedCrew.isEmpty && otherApplicants.isEmpty)
+                if (bookedCrew.isEmpty &&
+                    otherApplicants.isEmpty &&
+                    standbyResponses.isEmpty)
                   Container(
                     padding: const EdgeInsets.all(28),
                     decoration: BoxDecoration(
@@ -1365,16 +1709,18 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
           color: AppColors.surface,
           borderRadius: BorderRadius.circular(16),
           border: Border.all(
-            color: app.earning?.isIssueReported == true
+            color: (app.earning?.isIssueReported == true ||
+                    (app.isNotStarted && app.isUnconfirmedRisk))
                 ? AppColors.danger
                 : ((app.isCheckInPending || app.isCheckOutPending)
                     ? AppColors.amber
                     : (app.isCheckedIn ? AppColors.emerald : AppColors.border)),
             width: (app.earning?.isIssueReported == true ||
+                    (app.isNotStarted && app.isUnconfirmedRisk) ||
                     app.isCheckInPending ||
                     app.isCheckOutPending ||
                     app.isCheckedIn)
-                ? 1.4
+                ? 1.5
                 : 1,
           ),
         ),
@@ -1427,6 +1773,119 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
                             ),
                             if (app.autoBooked)
                               const InstantBookBadge(compact: true),
+                            if (app.isNotStarted && app.isEnRoute)
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 3,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: AppColors.primarySoft,
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(
+                                    color: AppColors.primaryBorder,
+                                  ),
+                                ),
+                                child: const Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      Icons.directions_walk_rounded,
+                                      size: 12,
+                                      color: AppColors.primaryDark,
+                                    ),
+                                    SizedBox(width: 3),
+                                    Text(
+                                      'En Route',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w800,
+                                        color: AppColors.primaryDark,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              )
+                            else if (app.isNotStarted &&
+                                app.isAttendanceConfirmed)
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 3,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: AppColors.emeraldSoft,
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: const Text(
+                                  'Confirmed ✓',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w800,
+                                    color: Color(0xFF047857),
+                                  ),
+                                ),
+                              )
+                            else if (app.isNotStarted && app.isUnconfirmedRisk)
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 3,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: AppColors.dangerSoft,
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: const Text(
+                                  'Unconfirmed • No-Show Risk',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w800,
+                                    color: AppColors.danger,
+                                  ),
+                                ),
+                              )
+                            else if (app.isNotStarted && app.isPendingConfirm)
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 3,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: AppColors.amberSoft,
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: const Text(
+                                  'Awaiting Confirmation',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w700,
+                                    color: AppColors.urgentText,
+                                  ),
+                                ),
+                              ),
+                            if (app.hasSurgeBonus)
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 7,
+                                  vertical: 3,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: AppColors.emeraldSoft,
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(
+                                    color: const Color(0xFFA7F3D0),
+                                  ),
+                                ),
+                                child: Text(
+                                  '⚡ Standby +${Formatters.lkr(app.surgeBonusAmount)}',
+                                  style: const TextStyle(
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: Color(0xFF047857),
+                                  ),
+                                ),
+                              ),
                             if (app.hasAnyManualEntry)
                               Container(
                                 padding: const EdgeInsets.symmetric(
@@ -1458,6 +1917,31 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
                     Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
+                        if (app.isCompleted)
+                          IconButton(
+                            visualDensity: VisualDensity.compact,
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(
+                              minWidth: 30,
+                              minHeight: 30,
+                            ),
+                            tooltip: (_favoriteCrew.any((f) => f.id == w.id) ||
+                                    w.isFavorite)
+                                ? 'Remove from Favorite Crew'
+                                : 'Add to Favorite Crew',
+                            onPressed: () => _toggleFavorite(w),
+                            icon: Icon(
+                              (_favoriteCrew.any((f) => f.id == w.id) ||
+                                      w.isFavorite)
+                                  ? Icons.favorite_rounded
+                                  : Icons.favorite_border_rounded,
+                              size: 20,
+                              color: (_favoriteCrew.any((f) => f.id == w.id) ||
+                                      w.isFavorite)
+                                  ? AppColors.danger
+                                  : AppColors.textMuted,
+                            ),
+                          ),
                         Text(
                           w.ratingAvg.toStringAsFixed(1),
                           style: const TextStyle(
@@ -1634,6 +2118,68 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
                         ),
                       ),
                     ],
+                  ],
+                ),
+              ),
+            ],
+
+            // Urgent Unconfirmed (No-Show Risk) Banner with 1-Tap "Release & Call Standby"
+            if (app.isNotStarted &&
+                (app.isUnconfirmedRisk ||
+                    (!app.isAttendanceConfirmed &&
+                        !app.isEnRoute &&
+                        _activeShift?.isWithin2HoursOfStart == true))) ...[
+              const SizedBox(height: 10),
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: AppColors.dangerSoft,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: const Color(0xFFFCA5A5)),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Row(
+                      children: [
+                        Icon(
+                          Icons.warning_amber_rounded,
+                          size: 16,
+                          color: AppColors.danger,
+                        ),
+                        SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            'Attendance unconfirmed past T-2h deadline (No-Show Risk)',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w800,
+                              color: AppColors.danger,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    SizedBox(
+                      height: 40,
+                      child: ElevatedButton.icon(
+                        onPressed: (busy || _activeShift == null)
+                            ? null
+                            : () => _openStandbySheet(
+                                  _activeShift!,
+                                  unconfirmedApp: app,
+                                ),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppColors.danger,
+                        ),
+                        icon: const Icon(Icons.bolt_rounded, size: 17),
+                        label: const Text(
+                          'Release & Call Standby',
+                          style: TextStyle(fontSize: 13),
+                        ),
+                      ),
+                    ),
                   ],
                 ),
               ),
@@ -1869,6 +2415,7 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
     required ApplicationModel app,
     required bool shiftIsFull,
     required bool isBackup,
+    bool isStandbyResponse = false,
   }) {
     final w = app.worker;
     final busy = _busyAppIds.contains(app.id);
@@ -1885,13 +2432,63 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
         color: AppColors.surface,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(
-          color: (isBackup && !shiftIsFull)
-              ? AppColors.primaryBorder
-              : AppColors.border,
+          color: isStandbyResponse
+              ? AppColors.amber
+              : ((isBackup && !shiftIsFull)
+                  ? AppColors.primaryBorder
+                  : AppColors.border),
+          width: isStandbyResponse ? 1.5 : 1,
         ),
       ),
       child: Column(
         children: [
+          if (isStandbyResponse) ...[
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 3,
+                  ),
+                  decoration: BoxDecoration(
+                    color: AppColors.amberSoft,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: const Color(0xFFFCD34D)),
+                  ),
+                  child: const Text(
+                    '⚡ Urgent Standby Responder',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                      color: AppColors.urgentText,
+                    ),
+                  ),
+                ),
+                if (app.hasSurgeBonus) ...[
+                  const SizedBox(width: 6),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 3,
+                    ),
+                    decoration: BoxDecoration(
+                      color: AppColors.emeraldSoft,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      '+${Formatters.lkr(app.surgeBonusAmount)} Surge',
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                        color: Color(0xFF047857),
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+            const SizedBox(height: 10),
+          ],
           InkWell(
             onTap: w == null
                 ? null
@@ -2064,65 +2661,204 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
             borderRadius: BorderRadius.circular(16),
             border: Border.all(color: AppColors.border),
           ),
-          child: const Text(
-            'Save your most reliable workers here to invite them again quickly!',
-            textAlign: TextAlign.center,
-            style: TextStyle(color: AppColors.textSecondary),
+          child: const Column(
+            children: [
+              Icon(
+                Icons.favorite_border_rounded,
+                size: 40,
+                color: AppColors.textMuted,
+              ),
+              SizedBox(height: 10),
+              Text(
+                'No Favorite Crew Saved Yet',
+                style: TextStyle(
+                  fontSize: 15.5,
+                  fontWeight: FontWeight.w800,
+                  color: AppColors.textPrimary,
+                ),
+              ),
+              SizedBox(height: 5),
+              Text(
+                'Tap the heart icon on any worker during Check-out or in Completed Shifts to build your trusted crew for 1-click re-hiring.',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 13,
+                  color: AppColors.textSecondary,
+                  height: 1.4,
+                ),
+              ),
+            ],
           ),
         ),
       ];
     }
 
-    return _favoriteCrew.map((w) {
-      return InkWell(
-        onTap: () => _showWorkerProfileSheet(w),
-        borderRadius: BorderRadius.circular(14),
-        child: Container(
-          margin: const EdgeInsets.only(bottom: 10),
+    return [
+      Container(
+        margin: const EdgeInsets.only(bottom: 12),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: BoxDecoration(
+          color: AppColors.primarySoft,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: AppColors.primaryBorder),
+        ),
+        child: const Row(
+          children: [
+            Icon(Icons.favorite_rounded, size: 16, color: AppColors.primary),
+            SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'Invited Favorite Crew members receive instant alerts and can 1-tap accept directly into your shift.',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.primaryDark,
+                  height: 1.3,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+      ..._favoriteCrew.map((w) {
+        final shiftsTogether = w.shiftsWithEmployer > 0
+            ? '${w.shiftsWithEmployer} shift${w.shiftsWithEmployer == 1 ? '' : 's'} with you'
+            : '${w.shiftsCompleted} shifts';
+        final locationPart = w.workerDistanceKm != null
+            ? '${w.workerDistanceKm!.toStringAsFixed(1)} km'
+            : w.city;
+
+        return Container(
+          margin: const EdgeInsets.only(bottom: 12),
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
             color: AppColors.surface,
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(16),
             border: Border.all(color: AppColors.border),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withAlpha(6),
+                blurRadius: 8,
+                offset: const Offset(0, 2),
+              ),
+            ],
           ),
-          child: Row(
+          child: Column(
             children: [
-              _WorkerAvatar(worker: w, radius: 22),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+              InkWell(
+                onTap: () => _showWorkerProfileSheet(w),
+                borderRadius: BorderRadius.circular(12),
+                child: Row(
                   children: [
-                    Text(
-                      w.fullName,
-                      style: const TextStyle(fontWeight: FontWeight.w700),
-                    ),
-                    const SizedBox(height: 3),
-                    Row(
-                      children: [
-                        WorkerTierBadge.fromProfile(w, compact: true),
-                        const SizedBox(width: 6),
-                        Expanded(
-                          child: Text(
-                            '${w.isNewWorker ? 'New' : '${w.reliabilityScore}%'} • ${w.ratingAvg.toStringAsFixed(1)} ★',
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 12,
-                              color: AppColors.textSecondary,
-                            ),
+                    _WorkerAvatar(worker: w, radius: 24),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  w.fullName,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 15.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: AppColors.textPrimary,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              WorkerTierBadge.fromProfile(w, compact: true),
+                            ],
                           ),
-                        ),
-                      ],
+                          const SizedBox(height: 4),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 3,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              Text(
+                                '${w.isNewWorker ? 'New' : '${w.reliabilityScore}% Reliable'}',
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppColors.textSecondary,
+                                ),
+                              ),
+                              const Text(
+                                '•',
+                                style: TextStyle(color: AppColors.textMuted),
+                              ),
+                              Text(
+                                shiftsTogether,
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  color: AppColors.textSecondary,
+                                ),
+                              ),
+                              if (locationPart.isNotEmpty) ...[
+                                const Text(
+                                  '•',
+                                  style: TextStyle(color: AppColors.textMuted),
+                                ),
+                                Text(
+                                  locationPart,
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    color: AppColors.textSecondary,
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Remove from Favorite Crew',
+                      onPressed: () => _toggleFavorite(w),
+                      icon: const Icon(
+                        Icons.favorite_rounded,
+                        color: AppColors.danger,
+                        size: 22,
+                      ),
                     ),
                   ],
                 ),
               ),
-              SoftPill(text: '${w.shiftsCompleted} Shifts'),
+              const SizedBox(height: 12),
+              // Strictly consistent layout: Chat on LEFT, Invite to Shift on RIGHT
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () => _openFavoriteChat(w),
+                      icon: const Icon(
+                        Icons.chat_bubble_outline_rounded,
+                        size: 16,
+                        color: AppColors.primaryDark,
+                      ),
+                      label: const Text('Chat'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: ElevatedButton.icon(
+                      onPressed: () => _openInviteFavoriteSheet(w),
+                      icon: const Icon(Icons.send_rounded, size: 16),
+                      label: const Text('Invite to Shift'),
+                    ),
+                  ),
+                ],
+              ),
             ],
           ),
-        ),
-      );
-    }).toList();
+        );
+      }),
+    ];
   }
 }
 

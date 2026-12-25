@@ -8,6 +8,7 @@ import '../../models/user_profile.dart';
 import '../../services/r2_storage_service.dart';
 import '../../services/supabase_service.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/phase2_worker_cards.dart';
 import '../../widgets/skill_tags_selector.dart';
 import '../../widgets/trust_badges.dart';
 import '../../widgets/verified_badge.dart';
@@ -37,11 +38,60 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
   List<ReliabilityEventModel> _scoreHistory = [];
   bool _uploadingAvatar = false;
   bool _nudgeDismissed = false;
+  bool _togglingStandby = false;
+  late bool _standbyEnabled;
 
   @override
   void initState() {
     super.initState();
+    _standbyEnabled = widget.profile.standbyAlertsEnabled;
     _loadHistory();
+  }
+
+  @override
+  void didUpdateWidget(covariant WorkerProfileScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.profile.standbyAlertsEnabled !=
+        widget.profile.standbyAlertsEnabled) {
+      _standbyEnabled = widget.profile.standbyAlertsEnabled;
+    }
+  }
+
+  Future<void> _toggleStandby(bool enabled) async {
+    setState(() {
+      _togglingStandby = true;
+      _standbyEnabled = enabled;
+    });
+    try {
+      await EarnziService.instance.setStandbyAlertsEnabled(enabled);
+      widget.onProfileChanged();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              enabled
+                  ? '⚡ Urgent Standby Alerts enabled!'
+                  : 'Urgent Standby Alerts turned off.',
+            ),
+            backgroundColor: enabled ? AppColors.emerald : AppColors.primaryDark,
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _standbyEnabled = !enabled);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(e.toString().replaceFirst('Exception: ', '')),
+            backgroundColor: AppColors.danger,
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _togglingStandby = false);
+    }
   }
 
   Future<void> _loadHistory() async {
@@ -648,6 +698,16 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
                 ],
               ),
             ),
+
+          // Urgent Standby Alerts Opt-In Toggle
+          Padding(
+            padding: const EdgeInsets.only(bottom: 14),
+            child: StandbyOptInCard(
+              enabled: _standbyEnabled,
+              busy: _togglingStandby,
+              onChanged: _toggleStandby,
+            ),
+          ),
 
           // Skill Tags & Quick Badges Card
           Container(
