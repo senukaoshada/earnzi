@@ -7,11 +7,17 @@ class ApplicationModel {
   final String shiftId;
   final String workerId;
 
-  /// pending, accepted, rejected, completed, no_show, absent, withdrawn
+  /// pending, accepted, rejected, completed, no_show, absent, withdrawn, cancelled
   final String status;
 
   /// not_started, check_in_pending, checked_in, check_out_pending, completed, absent
   final String attendanceStatus;
+  final bool autoBooked;
+  final String? arrivalStatus; // 'on_time', 'late', 'manual_exempt'
+  final String? cancelledBy; // 'worker', 'employer'
+  final DateTime? cancelledAt;
+  final bool isLateCancel;
+  final double? workerDistanceKm;
   final DateTime? checkInAt;
   final DateTime? checkOutAt;
   final String? checkInSource; // 'worker' or 'employer_manual'
@@ -33,6 +39,12 @@ class ApplicationModel {
     required this.workerId,
     required this.status,
     this.attendanceStatus = 'not_started',
+    this.autoBooked = false,
+    this.arrivalStatus,
+    this.cancelledBy,
+    this.cancelledAt,
+    this.isLateCancel = false,
+    this.workerDistanceKm,
     this.checkInAt,
     this.checkOutAt,
     this.checkInSource,
@@ -53,6 +65,9 @@ class ApplicationModel {
   bool get isCompleted => status == 'completed' || attendanceStatus == 'completed';
   bool get isAbsent =>
       status == 'absent' || status == 'no_show' || attendanceStatus == 'absent';
+  bool get isCancelled => status == 'cancelled';
+  bool get isWithdrawn => status == 'withdrawn';
+  bool get isLateArrival => arrivalStatus == 'late';
 
   bool get isNotStarted => isBooked && attendanceStatus == 'not_started';
   bool get isCheckInPending =>
@@ -93,12 +108,22 @@ class ApplicationModel {
     if (isBooked) return 'Booked • Upcoming';
     if (status == 'rejected') return 'Declined';
     if (status == 'withdrawn') return 'Withdrawn';
+    if (status == 'cancelled') {
+      if (cancelledBy == 'employer') return 'Cancelled by Employer';
+      return isLateCancel ? 'Cancelled (Late)' : 'Cancelled';
+    }
     return 'Applied • Pending';
   }
 
   ApplicationModel copyWith({
     String? status,
     String? attendanceStatus,
+    bool? autoBooked,
+    String? arrivalStatus,
+    String? cancelledBy,
+    DateTime? cancelledAt,
+    bool? isLateCancel,
+    double? workerDistanceKm,
     DateTime? checkInAt,
     bool clearCheckInAt = false,
     DateTime? checkOutAt,
@@ -122,6 +147,12 @@ class ApplicationModel {
       workerId: workerId,
       status: status ?? this.status,
       attendanceStatus: attendanceStatus ?? this.attendanceStatus,
+      autoBooked: autoBooked ?? this.autoBooked,
+      arrivalStatus: arrivalStatus ?? this.arrivalStatus,
+      cancelledBy: cancelledBy ?? this.cancelledBy,
+      cancelledAt: cancelledAt ?? this.cancelledAt,
+      isLateCancel: isLateCancel ?? this.isLateCancel,
+      workerDistanceKm: workerDistanceKm ?? this.workerDistanceKm,
       checkInAt: clearCheckInAt ? null : (checkInAt ?? this.checkInAt),
       checkOutAt: clearCheckOutAt ? null : (checkOutAt ?? this.checkOutAt),
       checkInSource:
@@ -165,6 +196,12 @@ class ApplicationModel {
       workerId: (map['worker_id'] ?? '').toString(),
       status: status,
       attendanceStatus: attendanceStatus,
+      autoBooked: map['auto_booked'] == true,
+      arrivalStatus: map['arrival_status']?.toString(),
+      cancelledBy: map['cancelled_by']?.toString(),
+      cancelledAt: _parseNullableDate(map['cancelled_at']),
+      isLateCancel: map['is_late_cancel'] == true,
+      workerDistanceKm: (map['worker_distance_km'] as num?)?.toDouble(),
       checkInAt: _parseNullableDate(map['check_in_at']),
       checkOutAt: _parseNullableDate(map['check_out_at']),
       checkInSource: map['check_in_source']?.toString(),

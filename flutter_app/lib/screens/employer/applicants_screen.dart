@@ -12,6 +12,7 @@ import '../../widgets/manual_attendance_sheet.dart';
 import '../../widgets/notifications_sheet.dart';
 import '../../widgets/shift_chat_sheet.dart';
 import '../../widgets/shift_summary_sheet.dart';
+import '../../widgets/trust_badges.dart';
 import '../../widgets/verified_badge.dart';
 
 /// Employer Shift Attendance, Bulk Controls, Backup Applicants & Favorite Crew Dashboard.
@@ -426,12 +427,24 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
               const SizedBox(height: 14),
 
               // Key Trust Metrics Row
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  WorkerTierBadge.fromProfile(worker, compact: false),
+                  if (worker.onTimeStreak > 0)
+                    StreakBadge(streak: worker.onTimeStreak, compact: false),
+                ],
+              ),
+              const SizedBox(height: 10),
               Row(
                 children: [
                   Expanded(
                     child: _ProfileStatTile(
                       label: 'Reliability',
-                      value: '${worker.reliabilityScore}%',
+                      value: worker.isNewWorker
+                          ? 'New'
+                          : '${worker.reliabilityScore}%',
                       valueColor: AppColors.primaryDark,
                     ),
                   ),
@@ -439,7 +452,9 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
                   Expanded(
                     child: _ProfileStatTile(
                       label: 'Rating',
-                      value: '${worker.ratingAvg.toStringAsFixed(1)} ★',
+                      value: worker.reviewCount == 0
+                          ? 'New'
+                          : '${worker.ratingAvg.toStringAsFixed(1)} ★',
                       valueColor: AppColors.urgentText,
                     ),
                   ),
@@ -691,6 +706,61 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
     }
   }
 
+  Future<void> _promptRemoveBookedWorker(ApplicationModel app) async {
+    final name = app.worker?.fullName ?? 'this worker';
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        title: const Row(
+          children: [
+            Icon(Icons.person_remove_rounded, color: AppColors.urgentText),
+            SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'Remove & Reopen Slot?',
+                style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+              ),
+            ),
+          ],
+        ),
+        content: Text(
+          'Remove $name from this shift before it starts?\n\n• +1 slot will immediately reopen so you can accept another applicant.\n• $name will be notified with ZERO penalty to their Reliability Score or Streak.',
+          style: const TextStyle(fontSize: 13.5, height: 1.4),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Keep Worker'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: AppColors.urgentText),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Remove & Reopen'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true || !mounted) return;
+    setState(() => _busyAppIds.add(app.id));
+    try {
+      await EarnziService.instance.employerRemoveBookedWorker(
+        app.id,
+        reason: 'Wrong-fit replacement before shift start',
+      );
+      _snack(
+        '$name removed cleanly & +1 slot reopened! Pick another applicant below.',
+        isSuccess: true,
+      );
+      await _loadSilent();
+    } catch (e) {
+      _snack(e.toString().replaceFirst('Exception: ', ''), isError: true);
+    } finally {
+      if (mounted) setState(() => _busyAppIds.remove(app.id));
+    }
+  }
+
   Future<void> _promptMarkAbsent(ApplicationModel app) async {
     final name = app.worker?.fullName ?? 'this worker';
     final confirmed = await showDialog<bool>(
@@ -762,8 +832,17 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
         .where((a) => a.isBooked || a.isCompleted || a.isAbsent)
         .toList()
       ..sort((a, b) => _attendancePriority(a).compareTo(_attendancePriority(b)));
-    final otherApplicants =
-        _applicants.where((a) => a.isPending).toList();
+    // Exact Locked Applicant Sorting Order:
+    // 1. Pro Tier first (earliest appliedAt)
+    // 2. Gold Tier second (earliest appliedAt)
+    // 3. All others (Silver, Bronze, New) strictly by earliest appliedAt (FCFS)
+    final otherApplicants = _applicants.where((a) => a.isPending).toList()
+      ..sort((a, b) {
+        final rankA = a.worker?.applicantSortRank ?? 3;
+        final rankB = b.worker?.applicantSortRank ?? 3;
+        if (rankA != rankB) return rankA.compareTo(rankB);
+        return a.appliedAt.compareTo(b.appliedAt);
+      });
 
     final pendingCheckIns =
         bookedCrew.where((a) => a.isCheckInPending).toList();
@@ -904,6 +983,8 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
                         spacing: 6,
                         runSpacing: 6,
                         children: [
+                          if (active.isInstantBook)
+                            const InstantBookBadge(compact: true),
                           if (pendingCheckIns.isNotEmpty)
                             SoftPill.urgent(
                               '${pendingCheckIns.length} Check-in Pending',
@@ -1296,6 +1377,8 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
                                 ),
                               ),
                             ),
+                            if (app.autoBooked)
+                              const InstantBookBadge(compact: true),
                             if (app.hasAnyManualEntry)
                               Container(
                                 padding: const EdgeInsets.symmetric(
@@ -1596,31 +1679,58 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
               ),
             ],
 
-            // Separate "Mark as Absent" button for booked workers who haven't checked in
+            // Separate "Remove / Replace" (wrong-fit safety) & "Mark as Absent" actions
             if (app.isNotStarted || app.isCheckInPending) ...[
               const SizedBox(height: 6),
-              Align(
-                alignment: Alignment.centerRight,
-                child: TextButton.icon(
-                  onPressed: busy ? null : () => _promptMarkAbsent(app),
-                  style: TextButton.styleFrom(
-                    foregroundColor: AppColors.danger,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 4,
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  if (app.isNotStarted) ...[
+                    TextButton.icon(
+                      onPressed: busy
+                          ? null
+                          : () => _promptRemoveBookedWorker(app),
+                      style: TextButton.styleFrom(
+                        foregroundColor: AppColors.urgentText,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 4,
+                        ),
+                        minimumSize: Size.zero,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      icon: const Icon(Icons.person_remove_outlined, size: 15),
+                      label: const Text(
+                        'Remove / Replace',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
                     ),
-                    minimumSize: Size.zero,
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  ),
-                  icon: const Icon(Icons.person_off_outlined, size: 15),
-                  label: const Text(
-                    'Mark as Absent',
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w700,
+                    const SizedBox(width: 8),
+                  ],
+                  TextButton.icon(
+                    onPressed: busy ? null : () => _promptMarkAbsent(app),
+                    style: TextButton.styleFrom(
+                      foregroundColor: AppColors.danger,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 4,
+                      ),
+                      minimumSize: Size.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    icon: const Icon(Icons.person_off_outlined, size: 15),
+                    label: const Text(
+                      'Mark as Absent',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                   ),
-                ),
+                ],
               ),
             ],
           ],
@@ -1786,40 +1896,44 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
                         ],
                       ),
                       const SizedBox(height: 6),
-                      // Compact Row 1: Reliability % + Languages
-                      Wrap(
-                        spacing: 6,
-                        runSpacing: 5,
-                        children: [
-                          SoftPill(
-                            text: '${w?.reliabilityScore ?? 100}% Reliability',
-                          ),
-                          if (w != null)
-                            ...w.languages.map(
-                              (lang) => Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 8,
-                                  vertical: 3,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: AppColors.emeraldSoft,
-                                  borderRadius: BorderRadius.circular(14),
-                                  border: Border.all(
-                                    color: const Color(0xFFA7F3D0),
+                      // Scannable Trust Strip: Tier badge, Reliability %, Completed Shifts, Distance + KYC Hook
+                      if (w != null)
+                        ApplicantTrustStrip(
+                          worker: w,
+                          distanceKm: app.workerDistanceKm ?? w.workerDistanceKm,
+                        ),
+                      if (w != null && w.languages.isNotEmpty) ...[
+                        const SizedBox(height: 5),
+                        Wrap(
+                          spacing: 5,
+                          runSpacing: 5,
+                          children: w.languages
+                              .map(
+                                (lang) => Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 3,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: AppColors.emeraldSoft,
+                                    borderRadius: BorderRadius.circular(14),
+                                    border: Border.all(
+                                      color: const Color(0xFFA7F3D0),
+                                    ),
+                                  ),
+                                  child: Text(
+                                    lang,
+                                    style: const TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                      color: Color(0xFF047857),
+                                    ),
                                   ),
                                 ),
-                                child: Text(
-                                  lang,
-                                  style: const TextStyle(
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w700,
-                                    color: Color(0xFF047857),
-                                  ),
-                                ),
-                              ),
-                            ),
-                        ],
-                      ),
+                              )
+                              .toList(),
+                        ),
+                      ],
                       // Compact Row 2: Top 3 Most Relevant Skills (+N more)
                       if (topSkills.isNotEmpty) ...[
                         const SizedBox(height: 6),
@@ -1935,12 +2049,22 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
                       w.fullName,
                       style: const TextStyle(fontWeight: FontWeight.w700),
                     ),
-                    Text(
-                      '${w.reliabilityScore}% Reliability • ${w.ratingAvg.toStringAsFixed(1)} ★',
-                      style: const TextStyle(
-                        fontSize: 12.5,
-                        color: AppColors.textSecondary,
-                      ),
+                    const SizedBox(height: 3),
+                    Row(
+                      children: [
+                        WorkerTierBadge.fromProfile(w, compact: true),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            '${w.isNewWorker ? 'New' : '${w.reliabilityScore}%'} • ${w.ratingAvg.toStringAsFixed(1)} ★',
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: AppColors.textSecondary,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ],
                 ),

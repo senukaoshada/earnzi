@@ -6,6 +6,7 @@ import '../config/app_config.dart';
 import '../models/application_model.dart';
 import '../models/earning_model.dart';
 import '../models/notification_model.dart';
+import '../models/reliability_event_model.dart';
 import '../models/shift_message_model.dart';
 import '../models/shift_model.dart';
 import '../models/town_model.dart';
@@ -652,6 +653,7 @@ class EarnziService {
     required String title,
     required String category,
     required String workMode,
+    String bookingMode = 'manual',
     required String venueName,
     required String city,
     required String address,
@@ -682,6 +684,7 @@ class EarnziService {
         title: title,
         category: category,
         workMode: workMode,
+        bookingMode: bookingMode,
         venueName: venueName,
         city: city,
         address: address,
@@ -714,6 +717,7 @@ class EarnziService {
       'title': title.trim(),
       'category': category,
       'work_mode': workMode,
+      'booking_mode': bookingMode,
       'venue_name': venueName.trim(),
       'city': city.trim(),
       'address': address.trim(),
@@ -758,26 +762,42 @@ class EarnziService {
       if (shift.isFull) {
         throw Exception('Sorry, this shift is already FULL.');
       }
+      final autoBooked =
+          shift.isInstantBook && (_demoUser?.canInstantBook == true);
+      final appId = 'app-${DateTime.now().millisecondsSinceEpoch}';
       _demoApplications.insert(
         0,
         ApplicationModel(
-          id: 'app-${DateTime.now().millisecondsSinceEpoch}',
+          id: appId,
           shiftId: shiftId,
           workerId: _demoUser?.id ?? 'worker-demo-self',
-          status: 'pending',
+          status: autoBooked ? 'accepted' : 'pending',
           attendanceStatus: 'not_started',
+          autoBooked: autoBooked,
           note: note,
           appliedAt: DateTime.now(),
           shift: shift,
           worker: _demoUser,
         ),
       );
+      if (autoBooked) {
+        _syncDemoShiftSlots(shiftId);
+      }
+      final updated = _demoShifts[idx];
+      final tierShifts = _demoUser?.effectiveTierShifts ?? 0;
       return {
+        'application_id': appId,
         'shift_id': shiftId,
-        'slots_total': shift.slotsTotal,
-        'slots_filled': shift.slotsFilled,
-        'slots_remaining': shift.slotsRemaining,
-        'status': shift.status,
+        'application_status': autoBooked ? 'accepted' : 'pending',
+        'auto_booked': autoBooked,
+        'booking_mode': shift.bookingMode,
+        'worker_tier': _demoUser?.normalizedTier ?? 'bronze',
+        'instant_book_nudge': shift.isInstantBook && !autoBooked,
+        'shifts_needed_for_gold': (10 - tierShifts).clamp(0, 10),
+        'slots_total': updated.slotsTotal,
+        'slots_filled': updated.slotsFilled,
+        'slots_remaining': updated.slotsRemaining,
+        'status': updated.status,
       };
     }
 
@@ -882,6 +902,12 @@ class EarnziService {
         'university_name': map['university_name'],
         'is_verified': map['is_verified'],
         'reliability_score': map['reliability_score'],
+        'worker_tier': map['worker_tier'],
+        'on_time_streak': map['on_time_streak'],
+        'best_streak': map['best_streak'],
+        'tier_shifts_completed': map['tier_shifts_completed'],
+        'unique_employers_completed': map['unique_employers_completed'],
+        'worker_distance_km': map['worker_distance_km'],
         'rating_avg': map['rating_avg'],
         'review_count': map['review_count'],
         'shifts_completed': map['shifts_completed'],
@@ -1129,6 +1155,7 @@ class EarnziService {
     bool payNow = false,
     String? paymentMethod,
     String paymentNote = '',
+    Map<String, int>? ratings,
   }) async {
     if (appIds.isEmpty) return 0;
     if (!isLive) {
@@ -1159,6 +1186,9 @@ class EarnziService {
       }
       return count;
     }
+    final cleanRatings = (ratings != null && ratings.isNotEmpty)
+        ? ratings.map((k, v) => MapEntry(k, v.clamp(1, 5)))
+        : null;
     final res = await _db.rpc(
       'employer_confirm_check_out',
       params: {
@@ -1166,6 +1196,7 @@ class EarnziService {
         'p_pay_now': payNow,
         'p_payment_method': payNow ? paymentMethod : null,
         'p_payment_note': paymentNote.trim(),
+        'p_ratings': cleanRatings,
       },
     );
     if (res is Map) {
@@ -1233,6 +1264,7 @@ class EarnziService {
     bool payNow = false,
     String? paymentMethod,
     String paymentNote = '',
+    Map<String, int>? ratings,
   }) async {
     if (appIds.isEmpty) return 0;
     final targetTime = checkOutAt ?? DateTime.now();
@@ -1275,6 +1307,9 @@ class EarnziService {
       }
       return count;
     }
+    final cleanRatings = (ratings != null && ratings.isNotEmpty)
+        ? ratings.map((k, v) => MapEntry(k, v.clamp(1, 5)))
+        : null;
     final res = await _db.rpc(
       'employer_manual_check_out',
       params: {
@@ -1283,6 +1318,7 @@ class EarnziService {
         'p_pay_now': payNow,
         'p_payment_method': payNow ? paymentMethod : null,
         'p_payment_note': paymentNote.trim(),
+        'p_ratings': cleanRatings,
       },
     );
     if (res is Map) {
@@ -1483,6 +1519,165 @@ class EarnziService {
     );
     if (res is Map<String, dynamic>) return res;
     return {'application_id': appId};
+  }
+
+  // --------------------------------------------------------------------------
+  // FEATURE 2.2 & 1.5: REMOVE/REPLACE, WORKER CANCEL (12h RULE), SHIFT CANCEL,
+  // & TRANSPARENT RELIABILITY SCORE HISTORY
+  // --------------------------------------------------------------------------
+  Future<Map<String, dynamic>> employerRemoveBookedWorker(
+    String appId, {
+    String reason = '',
+  }) async {
+    if (!isLive) {
+      final idx = _demoApplications.indexWhere((a) => a.id == appId);
+      if (idx == -1) throw Exception('Booking not found.');
+      final app = _demoApplications[idx];
+      _demoApplications[idx] = app.copyWith(
+        status: 'cancelled',
+        cancelledBy: 'employer',
+        cancelledAt: DateTime.now(),
+        isLateCancel: false,
+      );
+      _syncDemoShiftSlots(app.shiftId);
+      final s = _demoShifts.firstWhere(
+        (sh) => sh.id == app.shiftId,
+        orElse: () => _demoShifts.first,
+      );
+      return {
+        'application_id': appId,
+        'shift_id': app.shiftId,
+        'slots_total': s.slotsTotal,
+        'slots_filled': s.slotsFilled,
+        'slots_remaining': s.slotsRemaining,
+        'shift_status': s.status,
+      };
+    }
+
+    final res = await _db.rpc(
+      'employer_remove_booked_worker',
+      params: {
+        'p_application_id': appId,
+        'p_reason': reason.trim(),
+      },
+    );
+    if (res is Map<String, dynamic>) return res;
+    return {'application_id': appId};
+  }
+
+  Future<Map<String, dynamic>> workerCancelBooking(String appId) async {
+    if (!isLive) {
+      final idx = _demoApplications.indexWhere((a) => a.id == appId);
+      if (idx == -1) throw Exception('Booking not found.');
+      final app = _demoApplications[idx];
+      if (app.isPending) {
+        _demoApplications[idx] = app.copyWith(
+          status: 'withdrawn',
+          cancelledBy: 'worker',
+          cancelledAt: DateTime.now(),
+          isLateCancel: false,
+        );
+        return {
+          'application_id': appId,
+          'application_status': 'withdrawn',
+          'is_late_cancel': false,
+        };
+      }
+      final isLate = app.shift?.isWithin12HoursOfStart == true;
+      _demoApplications[idx] = app.copyWith(
+        status: 'cancelled',
+        cancelledBy: 'worker',
+        cancelledAt: DateTime.now(),
+        isLateCancel: isLate,
+      );
+      _syncDemoShiftSlots(app.shiftId);
+      return {
+        'application_id': appId,
+        'application_status': 'cancelled',
+        'is_late_cancel': isLate,
+      };
+    }
+
+    final res = await _db.rpc(
+      'worker_cancel_booking',
+      params: {'p_application_id': appId},
+    );
+    if (res is Map<String, dynamic>) return res;
+    return {'application_id': appId};
+  }
+
+  Future<Map<String, dynamic>> employerCancelShift(String shiftId) async {
+    if (!isLive) {
+      final idx = _demoShifts.indexWhere((s) => s.id == shiftId);
+      if (idx != -1) {
+        _demoShifts[idx] = _demoShifts[idx].copyWith(status: 'cancelled');
+      }
+      return {'shift_id': shiftId, 'status': 'cancelled'};
+    }
+
+    final res = await _db.rpc(
+      'employer_cancel_shift',
+      params: {'p_shift_id': shiftId},
+    );
+    if (res is Map<String, dynamic>) return res;
+    return {'shift_id': shiftId, 'status': 'cancelled'};
+  }
+
+  Future<List<ReliabilityEventModel>> fetchMyReliabilityHistory({
+    int limit = 25,
+  }) async {
+    if (!isLive) {
+      final now = DateTime.now();
+      return [
+        ReliabilityEventModel(
+          id: 'rel-demo-1',
+          workerId: _demoUser?.id ?? 'worker-demo-self',
+          eventType: 'completed_on_time',
+          isScored: true,
+          isPositive: true,
+          scoreBefore: 96,
+          scoreAfter: 98,
+          streakBefore: 4,
+          streakAfter: 5,
+          tierBefore: 'gold',
+          tierAfter: 'gold',
+          summary: 'Completed "Event Crew - BMICH" On Time • Rated 5★',
+          shiftTitle: 'Event Crew - BMICH',
+          createdAt: now.subtract(const Duration(days: 2)),
+        ),
+        ReliabilityEventModel(
+          id: 'rel-demo-2',
+          workerId: _demoUser?.id ?? 'worker-demo-self',
+          eventType: 'completed_on_time',
+          isScored: true,
+          isPositive: true,
+          scoreBefore: 95,
+          scoreAfter: 96,
+          streakBefore: 3,
+          streakAfter: 4,
+          tierBefore: 'gold',
+          tierAfter: 'gold',
+          summary: 'Completed "Retail Cashier - Crescat" On Time',
+          shiftTitle: 'Retail Cashier - Crescat',
+          createdAt: now.subtract(const Duration(days: 6)),
+        ),
+      ];
+    }
+    final uid = _db.auth.currentUser?.id;
+    if (uid == null) return [];
+    try {
+      final rows = await _db.rpc(
+        'get_my_reliability_history',
+        params: {'p_limit': limit},
+      );
+      if (rows is List) {
+        return rows
+            .map((e) =>
+                ReliabilityEventModel.fromMap(Map<String, dynamic>.from(e as Map)))
+            .toList();
+      }
+    } catch (_) {}
+    return [];
   }
 
   // --------------------------------------------------------------------------
@@ -1845,6 +2040,11 @@ class EarnziService {
       verificationStatus: 'unverified',
       isVerified: false,
       reliabilityScore: 98,
+      workerTier: 'gold',
+      onTimeStreak: 5,
+      bestStreak: 7,
+      tierShiftsCompleted: 18,
+      uniqueEmployersCompleted: 2,
       ratingAvg: 4.9,
       reviewCount: 24,
       shiftsCompleted: 18,
@@ -1873,9 +2073,14 @@ class EarnziService {
         isVerified: true,
         verificationStatus: 'approved',
         reliabilityScore: 96,
+        workerTier: 'pro',
+        onTimeStreak: 8,
+        tierShiftsCompleted: 26,
+        uniqueEmployersCompleted: 3,
+        workerDistanceKm: 2.4,
         ratingAvg: 4.9,
         reviewCount: 24,
-        shiftsCompleted: 18,
+        shiftsCompleted: 26,
         totalEarned: 42500,
         createdAt: DateTime(2025, 10, 1),
       ),
@@ -1894,7 +2099,12 @@ class EarnziService {
         universityName: 'University of Colombo',
         isVerified: true,
         verificationStatus: 'approved',
-        reliabilityScore: 98,
+        reliabilityScore: 94,
+        workerTier: 'gold',
+        onTimeStreak: 5,
+        tierShiftsCompleted: 14,
+        uniqueEmployersCompleted: 2,
+        workerDistanceKm: 4.1,
         ratingAvg: 4.8,
         reviewCount: 16,
         shiftsCompleted: 14,
@@ -1917,10 +2127,15 @@ class EarnziService {
         isUniStudent: false,
         isVerified: true,
         verificationStatus: 'approved',
-        reliabilityScore: 95,
-        ratingAvg: 4.9,
-        reviewCount: 11,
-        shiftsCompleted: 9,
+        reliabilityScore: 92,
+        workerTier: 'silver',
+        onTimeStreak: 3,
+        tierShiftsCompleted: 6,
+        uniqueEmployersCompleted: 2,
+        workerDistanceKm: 6.3,
+        ratingAvg: 4.7,
+        reviewCount: 6,
+        shiftsCompleted: 6,
         totalEarned: 22900,
         createdAt: DateTime(2025, 12, 1),
       ),
@@ -1939,6 +2154,7 @@ class EarnziService {
         title: 'Event Crew - BMICH',
         category: 'Events',
         workMode: 'physical',
+        bookingMode: 'instant',
         venueName: 'BMICH (Sirimavo Bandaranaike Hall), Colombo 07',
         city: 'Colombo',
         address: 'Bauddhaloka Mawatha, Colombo 07',

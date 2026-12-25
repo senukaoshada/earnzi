@@ -7,15 +7,18 @@ import '../../theme/app_theme.dart';
 import '../../widgets/notifications_sheet.dart';
 import '../../widgets/shift_chat_sheet.dart';
 import '../../widgets/shift_summary_sheet.dart';
+import '../../widgets/trust_badges.dart';
 
 class MyShiftsScreen extends StatefulWidget {
   final UserProfile profile;
+  final VoidCallback? onProfileChanged;
   final int unreadNotifications;
   final VoidCallback? onOpenNotifications;
 
   const MyShiftsScreen({
     super.key,
     required this.profile,
+    this.onProfileChanged,
     this.unreadNotifications = 0,
     this.onOpenNotifications,
   });
@@ -135,6 +138,99 @@ class _MyShiftsScreenState extends State<MyShiftsScreen> {
     }
   }
 
+  Future<void> _promptCancelOrWithdraw(ApplicationModel app) async {
+    final isPending = app.isPending;
+    final isLate = !isPending && (app.shift?.isWithin12HoursOfStart == true);
+    final title = isPending ? 'Withdraw Application?' : 'Cancel Booked Shift?';
+    final String body;
+    if (isPending) {
+      body =
+          'Withdraw your pending application for "${app.shift?.title ?? 'this shift'}"?\n\nWithdrawing a pending application carries ZERO Reliability or Streak penalty.';
+    } else if (isLate) {
+      body =
+          'This shift starts in LESS than 12 hours.\n\nCancelling an accepted booking within 12 hours of start counts as a Late Cancellation (affects Reliability Score & resets your On-Time Streak) and immediately reopens your slot for backup workers.';
+    } else {
+      body =
+          'Cancel your booking for "${app.shift?.title ?? 'this shift'}"?\n\nBecause you are cancelling 12+ hours before shift start, there is ZERO penalty to your Reliability Score or Streak. Your slot will automatically reopen for another worker.';
+    }
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        title: Row(
+          children: [
+            Icon(
+              isLate ? Icons.warning_amber_rounded : Icons.event_busy_rounded,
+              color: isLate ? AppColors.danger : AppColors.primaryDark,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                title,
+                style: const TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+          ],
+        ),
+        content: Text(
+          body,
+          style: const TextStyle(fontSize: 13.5, height: 1.4),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Keep'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: isLate ? AppColors.danger : AppColors.primaryDark,
+            ),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(isPending ? 'Withdraw' : 'Confirm Cancel'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true || !mounted) return;
+    setState(() => _busyAppIds.add(app.id));
+    try {
+      final res = await EarnziService.instance.workerCancelBooking(app.id);
+      if (!mounted) return;
+      final serverLate = res['is_late_cancel'] == true;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            isPending
+                ? 'Application withdrawn (zero penalty).'
+                : (serverLate
+                    ? 'Booking cancelled (<12h late cancel recorded). Slot reopened.'
+                    : 'Booking cancelled 12h+ ahead (zero penalty). Slot reopened.'),
+          ),
+          backgroundColor: serverLate ? AppColors.danger : AppColors.primaryDark,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      widget.onProfileChanged?.call();
+      await _loadSilent();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(e.toString().replaceFirst('Exception: ', '')),
+          backgroundColor: AppColors.danger,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _busyAppIds.remove(app.id));
+    }
+  }
+
   void _openChat(ApplicationModel app) {
     final s = app.shift;
     if (s == null) return;
@@ -221,7 +317,10 @@ class _MyShiftsScreenState extends State<MyShiftsScreen> {
   }
 
   Color _badgeBg(ApplicationModel app) {
-    if (app.isAbsent || app.status == 'rejected') return AppColors.dangerSoft;
+    if (app.isAbsent || app.status == 'rejected' || app.isLateCancel) {
+      return AppColors.dangerSoft;
+    }
+    if (app.isCancelled || app.isWithdrawn) return AppColors.background;
     if (app.isCompleted || app.isCheckedIn) return AppColors.emeraldSoft;
     if (app.isCheckInPending || app.isCheckOutPending || app.isPending) {
       return AppColors.urgentBg;
@@ -230,7 +329,10 @@ class _MyShiftsScreenState extends State<MyShiftsScreen> {
   }
 
   Color _badgeFg(ApplicationModel app) {
-    if (app.isAbsent || app.status == 'rejected') return AppColors.danger;
+    if (app.isAbsent || app.status == 'rejected' || app.isLateCancel) {
+      return AppColors.danger;
+    }
+    if (app.isCancelled || app.isWithdrawn) return AppColors.textSecondary;
     if (app.isCompleted || app.isCheckedIn) return const Color(0xFF047857);
     if (app.isCheckInPending || app.isCheckOutPending || app.isPending) {
       return AppColors.urgentText;
@@ -389,6 +491,25 @@ class _MyShiftsScreenState extends State<MyShiftsScreen> {
                   ),
                 ),
               ),
+              if (app.autoBooked) const InstantBookBadge(compact: true),
+              if (app.isLateArrival)
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: AppColors.amberSoft,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: const Color(0xFFFDE68A)),
+                  ),
+                  child: const Text(
+                    'Late Arrival',
+                    style: TextStyle(
+                      color: AppColors.urgentText,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
               if (app.hasAnyManualEntry)
                 Container(
                   padding:
@@ -530,6 +651,31 @@ class _MyShiftsScreenState extends State<MyShiftsScreen> {
                 ),
               ],
             ),
+            const SizedBox(height: 6),
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton.icon(
+                onPressed: busy ? null : () => _promptCancelOrWithdraw(app),
+                style: TextButton.styleFrom(
+                  foregroundColor: (s?.isWithin12HoursOfStart == true)
+                      ? AppColors.danger
+                      : AppColors.textSecondary,
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  minimumSize: Size.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                icon: const Icon(Icons.cancel_outlined, size: 14),
+                label: Text(
+                  (s?.isWithin12HoursOfStart == true)
+                      ? 'Cancel Booking (<12h penalty)'
+                      : 'Cancel Booking (Free 12h+)',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ),
           ] else if (app.isCheckInPending) ...[
             Row(
               children: [
@@ -668,7 +814,18 @@ class _MyShiftsScreenState extends State<MyShiftsScreen> {
                       size: 16,
                       color: AppColors.primaryDark,
                     ),
-                    label: const Text('In-App Chat'),
+                    label: const Text('Chat'),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: busy ? null : () => _promptCancelOrWithdraw(app),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: AppColors.textSecondary,
+                    ),
+                    icon: const Icon(Icons.undo_rounded, size: 16),
+                    label: const Text('Withdraw'),
                   ),
                 ),
               ],

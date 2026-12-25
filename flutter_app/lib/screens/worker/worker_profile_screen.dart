@@ -2,12 +2,14 @@ import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import '../../config/worker_skills.dart';
 import '../../models/application_model.dart';
+import '../../models/reliability_event_model.dart';
 import '../../models/town_model.dart';
 import '../../models/user_profile.dart';
 import '../../services/r2_storage_service.dart';
 import '../../services/supabase_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/skill_tags_selector.dart';
+import '../../widgets/trust_badges.dart';
 import '../../widgets/verified_badge.dart';
 import 'verification_screen.dart';
 
@@ -32,6 +34,7 @@ class WorkerProfileScreen extends StatefulWidget {
 
 class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
   List<ApplicationModel> _completed = [];
+  List<ReliabilityEventModel> _scoreHistory = [];
   bool _uploadingAvatar = false;
   bool _nudgeDismissed = false;
 
@@ -43,10 +46,16 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
 
   Future<void> _loadHistory() async {
     try {
-      final all = await EarnziService.instance.fetchMyApplications();
+      final results = await Future.wait([
+        EarnziService.instance.fetchMyApplications(),
+        EarnziService.instance.fetchMyReliabilityHistory(limit: 20),
+      ]);
       if (mounted) {
+        final all = results[0] as List<ApplicationModel>;
+        final hist = results[1] as List<ReliabilityEventModel>;
         setState(() {
           _completed = all.where((a) => a.status == 'completed').toList();
+          _scoreHistory = hist;
         });
       }
     } catch (_) {}
@@ -503,6 +512,17 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
                       : 'University Student',
                 ),
               ],
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                alignment: WrapAlignment.center,
+                children: [
+                  WorkerTierBadge.fromProfile(p, compact: false),
+                  if (p.onTimeStreak > 0)
+                    StreakBadge(streak: p.onTimeStreak, compact: false),
+                ],
+              ),
             ],
           ),
           const SizedBox(height: 18),
@@ -756,108 +776,12 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
             ),
           ),
 
-          // 3-Column Stats Card (Matching Mockup 2 Right!)
-          Container(
-            padding: const EdgeInsets.symmetric(vertical: 18, horizontal: 12),
-            decoration: BoxDecoration(
-              color: AppColors.surface,
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: AppColors.border),
-            ),
-            child: Row(
-              children: [
-                // Circular Reliability Ring
-                Expanded(
-                  child: Column(
-                    children: [
-                      SizedBox(
-                        width: 54,
-                        height: 54,
-                        child: Stack(
-                          fit: StackFit.expand,
-                          children: [
-                            CircularProgressIndicator(
-                              value: p.reliabilityScore / 100.0,
-                              strokeWidth: 5,
-                              backgroundColor: AppColors.primarySoft,
-                              color: AppColors.primary,
-                            ),
-                            Center(
-                              child: Text(
-                                '${p.reliabilityScore}%',
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w800,
-                                  fontSize: 13,
-                                  color: AppColors.primaryDark,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      const Text(
-                        'Reliability',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: AppColors.textSecondary,
-                          fontWeight: FontWeight.w500,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                // Rating
-                Expanded(
-                  child: Column(
-                    children: [
-                      Text(
-                        p.ratingAvg.toStringAsFixed(1),
-                        style: const TextStyle(
-                          fontSize: 22,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                      const Icon(Icons.star_rounded,
-                          color: AppColors.starGold, size: 22),
-                      const SizedBox(height: 4),
-                      Text(
-                        '${p.reviewCount} Reviews',
-                        style: const TextStyle(
-                          fontSize: 12,
-                          color: AppColors.textSecondary,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                // Shifts Completed
-                Expanded(
-                  child: Column(
-                    children: [
-                      Text(
-                        '${p.shiftsCompleted}',
-                        style: const TextStyle(
-                          fontSize: 22,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      const Text(
-                        'Shifts\nCompleted',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: AppColors.textSecondary,
-                          height: 1.25,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
+          // Worker Trust, Tier, On-Time Streak & Next-Tier Progress Card (Feature 1.5)
+          _buildTrustDashboardCard(p),
+          const SizedBox(height: 14),
+
+          // Transparent Reliability & Streak Score History
+          _buildScoreHistoryCard(),
           const SizedBox(height: 14),
 
           // Total Earned Card (Matching Mockup 2 Right!)
@@ -968,6 +892,374 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
               label: const Text('Switch to Employer Dashboard Preview'),
             ),
           ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTrustDashboardCard(UserProfile p) {
+    final tierStyle = TierStyle.forProfile(p);
+    final next = NextTierProgress.compute(p);
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: AppColors.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  'Trust & Tier Dashboard',
+                  style: TextStyle(
+                    fontSize: 15.5,
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.textPrimary,
+                  ),
+                ),
+              ),
+              WorkerTierBadge.fromProfile(p, compact: true),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            tierStyle.subtitle,
+            style: const TextStyle(
+              fontSize: 12,
+              color: AppColors.textSecondary,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+          const SizedBox(height: 14),
+
+          // 4-Metric Trust Strip: Reliability Ring, Rating, Streak, Completed
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  children: [
+                    SizedBox(
+                      width: 52,
+                      height: 52,
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          CircularProgressIndicator(
+                            value: p.isNewWorker
+                                ? (p.shiftsCompleted / 3.0).clamp(0.08, 1.0)
+                                : (p.reliabilityScore / 100.0).clamp(0.0, 1.0),
+                            strokeWidth: 5,
+                            backgroundColor: AppColors.primarySoft,
+                            color: AppColors.primary,
+                          ),
+                          Center(
+                            child: Text(
+                              p.isNewWorker ? 'New' : '${p.reliabilityScore}%',
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w800,
+                                fontSize: 12,
+                                color: AppColors.primaryDark,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    const Text(
+                      'Reliability',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: AppColors.textSecondary,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: Column(
+                  children: [
+                    Text(
+                      p.reviewCount == 0
+                          ? 'New'
+                          : p.ratingAvg.toStringAsFixed(1),
+                      style: const TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const Icon(Icons.star_rounded,
+                        color: AppColors.starGold, size: 19),
+                    const SizedBox(height: 3),
+                    Text(
+                      '${p.reviewCount} Rating${p.reviewCount == 1 ? '' : 's'}',
+                      style: const TextStyle(
+                        fontSize: 11,
+                        color: AppColors.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: Column(
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        const Icon(
+                          Icons.local_fire_department_rounded,
+                          color: Color(0xFFEA580C),
+                          size: 20,
+                        ),
+                        Text(
+                          '${p.onTimeStreak}',
+                          style: const TextStyle(
+                            fontSize: 20,
+                            fontWeight: FontWeight.w800,
+                            color: Color(0xFFC2410C),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 3),
+                    const Text(
+                      'On-Time\nStreak',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: AppColors.textSecondary,
+                        height: 1.2,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: Column(
+                  children: [
+                    Text(
+                      '${p.shiftsCompleted}',
+                      style: const TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    const Text(
+                      'Shifts\nDone',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: AppColors.textSecondary,
+                        height: 1.2,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+
+          const SizedBox(height: 14),
+          const Divider(height: 1, color: AppColors.border),
+          const SizedBox(height: 12),
+
+          // Next-Tier Progress Bar & Remaining Requirements
+          Text(
+            next.headline,
+            style: const TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w800,
+              color: AppColors.textPrimary,
+            ),
+          ),
+          const SizedBox(height: 7),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(6),
+            child: LinearProgressIndicator(
+              value: next.progress,
+              minHeight: 7,
+              backgroundColor: AppColors.primarySoft,
+              color: next.nextTierName == null
+                  ? AppColors.emerald
+                  : AppColors.primary,
+            ),
+          ),
+          if (next.remainingChecklist.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            for (final req in next.remainingChecklist)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 3),
+                child: Row(
+                  children: [
+                    const Icon(
+                      Icons.radio_button_unchecked_rounded,
+                      size: 13,
+                      color: AppColors.textMuted,
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        req,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: AppColors.textSecondary,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+          const SizedBox(height: 6),
+          const Text(
+            'Reliability is calculated over your last 20 shifts (max 1 shift/day per same employer counts toward Tier & Reliability).',
+            style: TextStyle(
+              fontSize: 11,
+              color: AppColors.textMuted,
+              height: 1.3,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildScoreHistoryCard() {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: AppColors.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Row(
+            children: [
+              Icon(Icons.history_rounded, size: 18, color: AppColors.primary),
+              SizedBox(width: 7),
+              Text(
+                'Transparent Score History',
+                style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w800,
+                  color: AppColors.textPrimary,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          if (_scoreHistory.isEmpty)
+            const Text(
+              'Every completed shift, arrival check, streak update, and zero-penalty cancellation will appear here clearly.',
+              style: TextStyle(
+                fontSize: 12.5,
+                color: AppColors.textSecondary,
+                height: 1.4,
+              ),
+            )
+          else
+            Column(
+              children: List.generate(_scoreHistory.length, (i) {
+                final ev = _scoreHistory[i];
+                final Color dotColor;
+                final IconData icon;
+                if (!ev.isScored) {
+                  dotColor = AppColors.textSecondary;
+                  icon = Icons.shield_outlined;
+                } else if (ev.isPositive) {
+                  dotColor = AppColors.emerald;
+                  icon = Icons.check_circle_rounded;
+                } else {
+                  dotColor = ev.eventType == 'completed_late'
+                      ? AppColors.urgentText
+                      : AppColors.danger;
+                  icon = ev.eventType == 'completed_late'
+                      ? Icons.schedule_rounded
+                      : Icons.error_outline_rounded;
+                }
+
+                return Column(
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Container(
+                            width: 30,
+                            height: 30,
+                            decoration: BoxDecoration(
+                              color: dotColor.withValues(alpha: 0.12),
+                              borderRadius: BorderRadius.circular(9),
+                            ),
+                            child: Icon(icon, size: 17, color: dotColor),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  ev.summary,
+                                  style: const TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: AppColors.textPrimary,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  '${Formatters.timeAgo(ev.createdAt)}'
+                                  '${ev.scoreAfter != null ? ' • Score: ${ev.scoreAfter}%' : ''}'
+                                  '${ev.streakAfter != null ? ' • Streak: ${ev.streakAfter}' : ''}',
+                                  style: const TextStyle(
+                                    fontSize: 11.5,
+                                    color: AppColors.textSecondary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          if (!ev.isScored)
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 7,
+                                vertical: 3,
+                              ),
+                              decoration: BoxDecoration(
+                                color: AppColors.background,
+                                borderRadius: BorderRadius.circular(8),
+                                border: Border.all(color: AppColors.border),
+                              ),
+                              child: const Text(
+                                'No Penalty',
+                                style: TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppColors.textSecondary,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                    if (i < _scoreHistory.length - 1)
+                      const Divider(height: 1, color: AppColors.border),
+                  ],
+                );
+              }),
+            ),
         ],
       ),
     );

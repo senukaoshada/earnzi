@@ -103,6 +103,13 @@ class _WorkerShellState extends State<WorkerShell> {
         if (notif.type == 'payment_received') {
           _checkUndismissedCashReceipts();
         }
+        if (notif.type == 'tier_upgrade' ||
+            notif.type == 'streak_milestone' ||
+            notif.type == 'marked_absent' ||
+            notif.type == 'booking_removed' ||
+            notif.type == 'shift_cancelled') {
+          widget.onProfileChanged();
+        }
       },
     );
     _earningsChannel = EarnziService.instance.subscribeToEarningsRealtime(
@@ -140,6 +147,10 @@ class _WorkerShellState extends State<WorkerShell> {
         type == 'payment_issue_resolved';
   }
 
+  bool _isTrustCelebrationNotif(String? type) {
+    return type == 'tier_upgrade' || type == 'streak_milestone';
+  }
+
   Future<void> _loadNotifications() async {
     final list = await EarnziService.instance.fetchNotifications();
     if (mounted) setState(() => _notifications = list);
@@ -147,34 +158,58 @@ class _WorkerShellState extends State<WorkerShell> {
 
   void _showLiveBanner(String title, String body, {String? type}) {
     if (!mounted) return;
+    final isCelebration = _isTrustCelebrationNotif(type);
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
+        content: Row(
           children: [
-            Text(
-              title,
-              style: const TextStyle(fontWeight: FontWeight.w800),
-            ),
-            if (body.isNotEmpty)
-              Text(
-                body,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 12.5),
+            if (isCelebration) ...[
+              Icon(
+                type == 'tier_upgrade'
+                    ? Icons.workspace_premium_rounded
+                    : Icons.local_fire_department_rounded,
+                color: const Color(0xFFFDE68A),
+                size: 24,
               ),
+              const SizedBox(width: 10),
+            ],
+            Expanded(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: const TextStyle(fontWeight: FontWeight.w800),
+                  ),
+                  if (body.isNotEmpty)
+                    Text(
+                      body,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 12.5),
+                    ),
+                ],
+              ),
+            ),
           ],
         ),
-        backgroundColor: AppColors.primaryDark,
+        backgroundColor:
+            isCelebration ? const Color(0xFF047857) : AppColors.primaryDark,
         behavior: SnackBarBehavior.floating,
-        duration: const Duration(seconds: 4),
+        duration: Duration(seconds: isCelebration ? 6 : 4),
         action: SnackBarAction(
-          label: 'View',
+          label: isCelebration ? 'Profile' : 'View',
           textColor: Colors.white,
           onPressed: () {
             if (mounted) {
-              setState(() => _index = _isPaymentNotif(type) ? 2 : 1);
+              setState(() {
+                if (isCelebration) {
+                  _index = 3;
+                } else {
+                  _index = _isPaymentNotif(type) ? 2 : 1;
+                }
+              });
             }
           },
         ),
@@ -189,7 +224,13 @@ class _WorkerShellState extends State<WorkerShell> {
       onUpdated: _loadNotifications,
       onSelectNotification: (notif) {
         if (mounted) {
-          setState(() => _index = _isPaymentNotif(notif.type) ? 2 : 1);
+          setState(() {
+            if (_isTrustCelebrationNotif(notif.type)) {
+              _index = 3;
+            } else {
+              _index = _isPaymentNotif(notif.type) ? 2 : 1;
+            }
+          });
         }
       },
     );
@@ -235,6 +276,7 @@ class _WorkerShellState extends State<WorkerShell> {
       p != null
           ? MyShiftsScreen(
               profile: p,
+              onProfileChanged: widget.onProfileChanged,
               unreadNotifications: _unreadCount,
               onOpenNotifications: _openNotificationsSheet,
             )

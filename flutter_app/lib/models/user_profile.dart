@@ -34,6 +34,12 @@ class UserProfile {
   final String? brDocKey;
 
   final int reliabilityScore;
+  final String workerTier; // 'bronze', 'silver', 'gold', 'pro'
+  final int onTimeStreak;
+  final int bestStreak;
+  final int tierShiftsCompleted;
+  final int uniqueEmployersCompleted;
+  final double? workerDistanceKm;
   final double ratingAvg;
   final int reviewCount;
   final int shiftsCompleted;
@@ -78,6 +84,12 @@ class UserProfile {
     this.studentIdKey,
     this.brDocKey,
     this.reliabilityScore = 100,
+    this.workerTier = 'bronze',
+    this.onTimeStreak = 0,
+    this.bestStreak = 0,
+    this.tierShiftsCompleted = 0,
+    this.uniqueEmployersCompleted = 0,
+    this.workerDistanceKm,
     this.ratingAvg = 5.0,
     this.reviewCount = 0,
     this.shiftsCompleted = 0,
@@ -95,9 +107,54 @@ class UserProfile {
   bool get hasSavedHomeCoords => homeLat != null && homeLng != null;
   bool get hasAvatar => avatarUrl != null && avatarUrl!.trim().isNotEmpty;
   bool get hasNicSubmitted => isVerified || verificationStatus == 'pending';
+  bool get kycVerified => isVerified; // Clean hook for future KYC Verified badge
   bool get hasBankDetails =>
       (bankName != null && bankName!.trim().isNotEmpty) &&
       (bankAccountNumber != null && bankAccountNumber!.trim().isNotEmpty);
+
+  // Feature 1.5 & 2.2 Trust & Tier Helpers
+  String get normalizedTier {
+    final t = workerTier.toLowerCase().trim();
+    if (t == 'pro' || t == 'gold' || t == 'silver' || t == 'bronze') return t;
+    return 'bronze';
+  }
+
+  /// Workers show a "New" badge until they complete 3 shifts.
+  bool get isNewWorker => shiftsCompleted < 3;
+
+  /// Instant Book is strictly unlocked for Gold and Pro workers ONLY.
+  bool get canInstantBook =>
+      normalizedTier == 'gold' || normalizedTier == 'pro';
+
+  /// Silver ("Reliable"), Gold, and Pro workers.
+  bool get isReliableTier =>
+      normalizedTier == 'silver' ||
+      normalizedTier == 'gold' ||
+      normalizedTier == 'pro';
+
+  int get effectiveTierShifts =>
+      tierShiftsCompleted > 0 ? tierShiftsCompleted : shiftsCompleted;
+
+  String get displayTierLabel {
+    switch (normalizedTier) {
+      case 'pro':
+        return 'Pro';
+      case 'gold':
+        return 'Gold';
+      case 'silver':
+        return 'Silver';
+      default:
+        return isNewWorker ? 'New' : 'Bronze';
+    }
+  }
+
+  /// Priority rank for Employer Applicant sorting:
+  /// 1 = Pro, 2 = Gold, 3 = All others (Silver, Bronze, New -> FCFS).
+  int get applicantSortRank {
+    if (normalizedTier == 'pro') return 1;
+    if (normalizedTier == 'gold') return 2;
+    return 3;
+  }
 
   String get maskedAccountNumber {
     final acc = bankAccountNumber?.trim() ?? '';
@@ -199,6 +256,16 @@ class UserProfile {
       studentIdKey: map['student_id_key']?.toString(),
       brDocKey: map['br_doc_key']?.toString(),
       reliabilityScore: (map['reliability_score'] as num?)?.toInt() ?? 100,
+      workerTier: (map['worker_tier'] ?? 'bronze').toString(),
+      onTimeStreak: (map['on_time_streak'] as num?)?.toInt() ?? 0,
+      bestStreak: (map['best_streak'] as num?)?.toInt() ?? 0,
+      tierShiftsCompleted:
+          (map['tier_shifts_completed'] as num?)?.toInt() ??
+              (map['shifts_completed'] as num?)?.toInt() ??
+              0,
+      uniqueEmployersCompleted:
+          (map['unique_employers_completed'] as num?)?.toInt() ?? 0,
+      workerDistanceKm: (map['worker_distance_km'] as num?)?.toDouble(),
       ratingAvg: (map['rating_avg'] as num?)?.toDouble() ?? 5.0,
       reviewCount: (map['review_count'] as num?)?.toInt() ?? 0,
       shiftsCompleted: (map['shifts_completed'] as num?)?.toInt() ?? 0,
@@ -240,6 +307,13 @@ class UserProfile {
     String? nicBackKey,
     String? studentIdKey,
     String? brDocKey,
+    int? reliabilityScore,
+    String? workerTier,
+    int? onTimeStreak,
+    int? bestStreak,
+    int? tierShiftsCompleted,
+    int? uniqueEmployersCompleted,
+    double? workerDistanceKm,
     String? bankName,
     String? bankBranch,
     String? bankAccountNumber,
@@ -277,7 +351,14 @@ class UserProfile {
       nicBackKey: nicBackKey ?? this.nicBackKey,
       studentIdKey: studentIdKey ?? this.studentIdKey,
       brDocKey: brDocKey ?? this.brDocKey,
-      reliabilityScore: reliabilityScore,
+      reliabilityScore: reliabilityScore ?? this.reliabilityScore,
+      workerTier: workerTier ?? this.workerTier,
+      onTimeStreak: onTimeStreak ?? this.onTimeStreak,
+      bestStreak: bestStreak ?? this.bestStreak,
+      tierShiftsCompleted: tierShiftsCompleted ?? this.tierShiftsCompleted,
+      uniqueEmployersCompleted:
+          uniqueEmployersCompleted ?? this.uniqueEmployersCompleted,
+      workerDistanceKm: workerDistanceKm ?? this.workerDistanceKm,
       ratingAvg: ratingAvg,
       reviewCount: reviewCount,
       shiftsCompleted: shiftsCompleted,

@@ -70,6 +70,7 @@ class _CheckoutPaymentSheetState extends State<_CheckoutPaymentSheet> {
   late bool _payNow;
   String _paymentMethod = 'cash'; // 'cash' or 'bank_transfer'
   final _noteCtrl = TextEditingController();
+  final Map<String, int> _ratings = {}; // Optional 1..5 stars per application_id
   bool _submitting = false;
   String? _error;
 
@@ -149,6 +150,7 @@ class _CheckoutPaymentSheetState extends State<_CheckoutPaymentSheet> {
           payNow: _payNow,
           paymentMethod: _payNow ? _paymentMethod : null,
           paymentNote: _payNow ? _noteCtrl.text.trim() : '',
+          ratings: _ratings.isNotEmpty ? _ratings : null,
         );
         if (!mounted) return;
         Navigator.pop(context, {
@@ -410,6 +412,158 @@ class _CheckoutPaymentSheetState extends State<_CheckoutPaymentSheet> {
                 ],
               ),
             ),
+
+            // Optional Lightweight Employer Star Rating (Zero Extra Screens)
+            if (_isCheckout) ...[
+              const SizedBox(height: 14),
+              Container(
+                padding: const EdgeInsets.all(13),
+                decoration: BoxDecoration(
+                  color: AppColors.background,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: AppColors.border),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        const Icon(
+                          Icons.star_rounded,
+                          size: 18,
+                          color: AppColors.starGold,
+                        ),
+                        const SizedBox(width: 6),
+                        const Expanded(
+                          child: Text(
+                            'Rate Worker Performance (Optional)',
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w800,
+                              color: AppColors.textPrimary,
+                            ),
+                          ),
+                        ),
+                        if (_ratings.isNotEmpty)
+                          TextButton(
+                            onPressed: () => setState(() => _ratings.clear()),
+                            style: TextButton.styleFrom(
+                              foregroundColor: AppColors.textSecondary,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 2,
+                              ),
+                              minimumSize: Size.zero,
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            ),
+                            child: const Text(
+                              'Skip',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    const Text(
+                      'Skipping leaves the rating neutral with zero penalty.',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: AppColors.textSecondary,
+                      ),
+                    ),
+                    if (!_isSingle) ...[
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed: () => setState(() {
+                                for (final a in widget.applications) {
+                                  _ratings[a.id] = 5;
+                                }
+                              }),
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: AppColors.urgentText,
+                                backgroundColor: AppColors.amberSoft,
+                                side: const BorderSide(color: Color(0xFFFCD34D)),
+                                padding: const EdgeInsets.symmetric(vertical: 8),
+                              ),
+                              icon: const Icon(
+                                Icons.star_rounded,
+                                size: 16,
+                                color: AppColors.starGold,
+                              ),
+                              label: const Text(
+                                'Rate All 5 Stars',
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                    const SizedBox(height: 8),
+                    for (final app in widget.applications)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                app.worker?.fullName.isNotEmpty == true
+                                    ? app.worker!.fullName
+                                    : 'Worker',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppColors.textPrimary,
+                                ),
+                              ),
+                            ),
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: List.generate(5, (idx) {
+                                final star = idx + 1;
+                                final current = _ratings[app.id] ?? 0;
+                                return InkWell(
+                                  onTap: () => setState(() {
+                                    if (current == star) {
+                                      _ratings.remove(app.id);
+                                    } else {
+                                      _ratings[app.id] = star;
+                                    }
+                                  }),
+                                  borderRadius: BorderRadius.circular(14),
+                                  child: Padding(
+                                    padding: const EdgeInsets.all(3),
+                                    child: Icon(
+                                      star <= current
+                                          ? Icons.star_rounded
+                                          : Icons.star_outline_rounded,
+                                      size: 24,
+                                      color: star <= current
+                                          ? AppColors.starGold
+                                          : AppColors.textMuted,
+                                    ),
+                                  ),
+                                );
+                              }),
+                            ),
+                          ],
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ],
 
             // Mode Choice: Confirm & Paid Now vs Confirm Only (Pay Later)
             if (_isCheckout) ...[

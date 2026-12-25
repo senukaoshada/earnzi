@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../models/shift_model.dart';
 import '../theme/app_theme.dart';
+import 'trust_badges.dart';
 import 'verified_badge.dart';
 
 /// Worker Shift Card with LKR pay hierarchy, color-coded distance badge,
@@ -158,11 +159,12 @@ class ShiftCard extends StatelessWidget {
             ),
             const SizedBox(height: 9),
 
-            // Status badges: Color-coded Distance + Live Slots + Urgent
+            // Status badges: Instant Book + Color-coded Distance + Live Slots + Urgent
             Wrap(
               spacing: 6,
               runSpacing: 6,
               children: [
+                if (shift.isInstantBook) const InstantBookBadge(compact: true),
                 if (dist != null) _DistanceBadge(distanceKm: dist),
                 _SlotsBadge(
                   isFull: isFull,

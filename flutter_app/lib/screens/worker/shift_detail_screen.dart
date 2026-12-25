@@ -8,6 +8,7 @@ import '../../services/supabase_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/quick_signup_sheet.dart';
 import '../../widgets/shift_card.dart';
+import '../../widgets/trust_badges.dart';
 import '../../widgets/verified_badge.dart';
 
 /// Shift Details Screen with exact OpenStreetMap destination preview,
@@ -76,8 +77,11 @@ class _ShiftDetailScreenState extends State<ShiftDetailScreen> {
     try {
       final res = await EarnziService.instance.bookShiftSlot(_shift.id);
       if (!mounted) return;
+      final autoBooked = res['auto_booked'] == true;
+      final showNudge = res['instant_book_nudge'] == true;
+      final shiftsNeeded = (res['shifts_needed_for_gold'] as num?)?.toInt() ?? 10;
       final nextFilled = (res['slots_filled'] as num?)?.toInt() ??
-          (_shift.slotsFilled + 1);
+          (autoBooked ? _shift.slotsFilled + 1 : _shift.slotsFilled);
       final nextStatus = res['status']?.toString() ??
           (nextFilled >= _shift.slotsTotal ? 'filled' : _shift.status);
       setState(() {
@@ -85,11 +89,24 @@ class _ShiftDetailScreenState extends State<ShiftDetailScreen> {
         _applied = true;
         _submitting = false;
       });
+      final String snackMsg;
+      if (autoBooked) {
+        snackMsg =
+            'Instant Booked! Your slot is confirmed immediately — check My Shifts.';
+      } else if (showNudge) {
+        snackMsg = shiftsNeeded > 0
+            ? 'Applied to Pending Review! Complete $shiftsNeeded more shift${shiftsNeeded == 1 ? '' : 's'} with 90%+ Reliability to unlock Gold Tier & Instant Booking.'
+            : 'Applied to Pending Review! Maintain 90%+ Reliability to unlock Gold Tier & Instant Booking.';
+      } else {
+        snackMsg =
+            'Application sent! You will be notified once the employer accepts you.';
+      }
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Application sent! You will be notified once the employer accepts you.'),
-          backgroundColor: AppColors.emerald,
+        SnackBar(
+          content: Text(snackMsg),
+          backgroundColor: autoBooked ? AppColors.emerald : AppColors.primaryDark,
           behavior: SnackBarBehavior.floating,
+          duration: Duration(seconds: showNudge ? 5 : 4),
         ),
       );
       Navigator.pop(context, true);
@@ -258,6 +275,7 @@ class _ShiftDetailScreenState extends State<ShiftDetailScreen> {
               runSpacing: 6,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
+                if (s.isInstantBook) const InstantBookBadge(compact: false),
                 if (s.employerVerified)
                   VerifiedPartnerLabel(
                     label: 'Verified Partner • ${s.employerName}',
@@ -321,6 +339,40 @@ class _ShiftDetailScreenState extends State<ShiftDetailScreen> {
                 ),
               ],
             ),
+
+            if (s.isInstantBook) ...[
+              const SizedBox(height: 12),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: AppColors.emeraldSoft,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: const Color(0xFFA7F3D0)),
+                ),
+                child: const Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(
+                      Icons.bolt_rounded,
+                      size: 18,
+                      color: Color(0xFF047857),
+                    ),
+                    SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Instant Book enabled: Gold & Pro workers are confirmed automatically. Silver, Bronze & New workers can still apply normally into Pending Review.',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          height: 1.35,
+                          fontWeight: FontWeight.w600,
+                          color: Color(0xFF047857),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
 
             if (s.isUrgent) ...[
               const SizedBox(height: 12),

@@ -7,6 +7,7 @@ class ShiftModel {
   final String title;
   final String category;
   final String workMode; // 'physical' or 'online'
+  final String bookingMode; // 'manual' or 'instant'
   final String venueName;
   final String city;
   final String address;
@@ -47,6 +48,7 @@ class ShiftModel {
     required this.title,
     required this.category,
     this.workMode = 'physical',
+    this.bookingMode = 'manual',
     required this.venueName,
     required this.city,
     this.address = '',
@@ -81,6 +83,33 @@ class ShiftModel {
   bool get isFull => status == 'filled' || slotsRemaining <= 0;
   bool get isLowSlots => !isFull && slotsRemaining <= 2;
   bool get hasCoordinates => lat != null && lng != null;
+  bool get isInstantBook => bookingMode.toLowerCase() == 'instant';
+
+  /// Best-effort local DateTime for shift start (used for 12-hour cancellation warning).
+  DateTime? get startDateTime {
+    final cleaned = startTime.trim().toUpperCase();
+    final match = RegExp(r'^(\d{1,2}):(\d{2})(?:\s*(AM|PM))?$').firstMatch(cleaned);
+    if (match == null) return null;
+    int hour = int.tryParse(match.group(1)!) ?? 0;
+    final minute = int.tryParse(match.group(2)!) ?? 0;
+    final period = match.group(3);
+    if (period == 'PM' && hour < 12) hour += 12;
+    if (period == 'AM' && hour == 12) hour = 0;
+    return DateTime(
+      shiftDate.year,
+      shiftDate.month,
+      shiftDate.day,
+      hour,
+      minute,
+    );
+  }
+
+  /// True if cancelling an accepted booking right now would be within 12 hours of shift start.
+  bool get isWithin12HoursOfStart {
+    final start = startDateTime;
+    if (start == null) return false;
+    return start.difference(DateTime.now()).inMinutes < 12 * 60;
+  }
 
   String get payTypeLabel {
     if (payRateType == 'hourly') return '/hr';
@@ -105,6 +134,7 @@ class ShiftModel {
       title: title,
       category: category,
       workMode: workMode,
+      bookingMode: bookingMode,
       venueName: venueName,
       city: city,
       address: address,
@@ -171,6 +201,7 @@ class ShiftModel {
       title: (map['title'] ?? '').toString(),
       category: (map['category'] ?? 'Events').toString(),
       workMode: (map['work_mode'] ?? 'physical').toString(),
+      bookingMode: (map['booking_mode'] ?? 'manual').toString(),
       venueName: (map['venue_name'] ?? '').toString(),
       city: (map['city'] ?? 'Colombo').toString(),
       address: (map['address'] ?? '').toString(),

@@ -5,6 +5,7 @@ import '../../models/user_profile.dart';
 import '../../services/supabase_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/notifications_sheet.dart';
+import '../../widgets/trust_badges.dart';
 import '../../widgets/verified_badge.dart';
 import '../worker/verification_screen.dart';
 
@@ -62,6 +63,56 @@ class _EmployerShiftsScreenState extends State<EmployerShiftsScreen> {
       }
     } catch (_) {
       if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _promptCancelShift(ShiftModel shift) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        title: const Text(
+          'Cancel This Shift?',
+          style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+        ),
+        content: Text(
+          'Cancel "${shift.title}"?\n\nAll booked workers will be notified immediately. Workers will NOT receive any Reliability Score or Streak penalty.',
+          style: const TextStyle(fontSize: 13.5, height: 1.4),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Keep Shift'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: AppColors.danger),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Cancel Shift'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    try {
+      await EarnziService.instance.employerCancelShift(shift.id);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Shift cancelled & workers notified (zero worker penalty).'),
+          backgroundColor: AppColors.primaryDark,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      await _loadSilent();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(e.toString().replaceFirst('Exception: ', '')),
+          backgroundColor: AppColors.danger,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
     }
   }
 
@@ -179,6 +230,8 @@ class _EmployerShiftsScreenState extends State<EmployerShiftsScreen> {
                                       crossAxisAlignment:
                                           WrapCrossAlignment.center,
                                       children: [
+                                        if (s.isInstantBook)
+                                          const InstantBookBadge(compact: true),
                                         Text(
                                           '${s.slotsFilled}/${s.slotsTotal} Confirmed',
                                           style: const TextStyle(
@@ -212,6 +265,36 @@ class _EmployerShiftsScreenState extends State<EmployerShiftsScreen> {
                                   ),
                                 ],
                               ),
+                              if (s.status == 'open' || s.status == 'filled') ...[
+                                const SizedBox(height: 6),
+                                Align(
+                                  alignment: Alignment.centerRight,
+                                  child: TextButton.icon(
+                                    onPressed: () => _promptCancelShift(s),
+                                    style: TextButton.styleFrom(
+                                      foregroundColor: AppColors.danger,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                        vertical: 2,
+                                      ),
+                                      minimumSize: Size.zero,
+                                      tapTargetSize:
+                                          MaterialTapTargetSize.shrinkWrap,
+                                    ),
+                                    icon: const Icon(
+                                      Icons.cancel_outlined,
+                                      size: 14,
+                                    ),
+                                    label: const Text(
+                                      'Cancel Shift',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ],
                           ),
                         ),
@@ -236,6 +319,56 @@ class EmployerProfileScreen extends StatelessWidget {
     required this.onSignOut,
     this.onSwitchDemoRole,
   });
+
+  Future<void> _promptCancelShift(ShiftModel shift) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        title: const Text(
+          'Cancel This Shift?',
+          style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+        ),
+        content: Text(
+          'Cancel "${shift.title}"?\n\nAll booked workers will be notified immediately. Workers will NOT receive any Reliability Score or Streak penalty.',
+          style: const TextStyle(fontSize: 13.5, height: 1.4),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Keep Shift'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: AppColors.danger),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Cancel Shift'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    try {
+      await EarnziService.instance.employerCancelShift(shift.id);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Shift cancelled & workers notified (zero worker penalty).'),
+          backgroundColor: AppColors.primaryDark,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      await _loadSilent();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(e.toString().replaceFirst('Exception: ', '')),
+          backgroundColor: AppColors.danger,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
