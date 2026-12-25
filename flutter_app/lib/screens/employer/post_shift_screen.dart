@@ -5,6 +5,7 @@ import '../../config/app_config.dart';
 import '../../models/town_model.dart';
 import '../../models/user_profile.dart';
 import '../../services/location_service.dart';
+import '../../services/map_launcher_service.dart';
 import '../../services/supabase_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/earnzi_logo.dart';
@@ -806,21 +807,54 @@ class _PostShiftScreenState extends State<PostShiftScreen> {
                           Positioned(
                             right: 10,
                             bottom: 10,
-                            child: ElevatedButton.icon(
-                              onPressed: _openFullScreenPinPicker,
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: AppColors.surface,
-                                foregroundColor: AppColors.primaryDark,
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 10, vertical: 7),
-                                elevation: 2,
-                              ),
-                              icon: const Icon(Icons.open_in_full_rounded,
-                                  size: 15),
-                              label: const Text(
-                                'Expand & Drag Pin',
-                                style: TextStyle(fontSize: 12),
-                              ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (_exactWorkplacePin != null) ...[
+                                  ElevatedButton.icon(
+                                    onPressed: () =>
+                                        MapLauncherService.openExternalMaps(
+                                      context,
+                                      lat: _exactWorkplacePin!.latitude,
+                                      lng: _exactWorkplacePin!.longitude,
+                                      label: _venueCtrl.text.trim().isNotEmpty
+                                          ? _venueCtrl.text.trim()
+                                          : 'Workplace Pin',
+                                      city: _zoomTown.nameEn,
+                                    ),
+                                    style: ElevatedButton.styleFrom(
+                                      backgroundColor: AppColors.surface,
+                                      foregroundColor: AppColors.emerald,
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 10, vertical: 7),
+                                      elevation: 2,
+                                    ),
+                                    icon: const Icon(Icons.directions_rounded,
+                                        size: 15),
+                                    label: const Text(
+                                      'Maps',
+                                      style: TextStyle(fontSize: 12),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                ],
+                                ElevatedButton.icon(
+                                  onPressed: _openFullScreenPinPicker,
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: AppColors.surface,
+                                    foregroundColor: AppColors.primaryDark,
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 10, vertical: 7),
+                                    elevation: 2,
+                                  ),
+                                  icon: const Icon(Icons.open_in_full_rounded,
+                                      size: 15),
+                                  label: const Text(
+                                    'Expand & Drag Pin',
+                                    style: TextStyle(fontSize: 12),
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
                         ],

@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
-import 'package:url_launcher/url_launcher.dart';
 import '../../models/shift_model.dart';
 import '../../models/user_profile.dart';
+import '../../services/map_launcher_service.dart';
 import '../../services/supabase_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/quick_signup_sheet.dart';
@@ -123,32 +123,10 @@ class _ShiftDetailScreenState extends State<ShiftDetailScreen> {
     }
   }
 
-  /// Launches the device's native maps app directly to exact `lat, lng` coordinates
-  /// with zero paid API keys required.
+  /// Launches Google Maps (Android/Web) or Google/Apple Maps (iPhone) directly
+  /// to exact `lat, lng` coordinates with zero paid API keys required.
   Future<void> _openInMapsGetDirections() async {
-    final Uri uri;
-    if (_shift.hasCoordinates) {
-      uri = Uri.parse(
-        'https://www.google.com/maps/dir/?api=1&destination=${_shift.lat},${_shift.lng}',
-      );
-    } else if (_shift.mapUrl?.isNotEmpty == true) {
-      uri = Uri.parse(_shift.mapUrl!);
-    } else {
-      final query = Uri.encodeComponent(
-        '${_shift.venueName}, ${_shift.address}, ${_shift.city}, Sri Lanka',
-      );
-      uri = Uri.parse('https://www.google.com/maps/search/?api=1&query=$query');
-    }
-
-    if (await canLaunchUrl(uri)) {
-      await launchUrl(uri, mode: LaunchMode.externalApplication);
-    } else if (_shift.hasCoordinates) {
-      // Fallback to OpenStreetMap directions URL
-      final osm = Uri.parse(
-        'https://www.openstreetmap.org/?mlat=${_shift.lat}&mlon=${_shift.lng}#map=16/${_shift.lat}/${_shift.lng}',
-      );
-      await launchUrl(osm, mode: LaunchMode.externalApplication);
-    }
+    await MapLauncherService.openShiftDirections(context, _shift);
   }
 
   void _reportShiftDialog() {
