@@ -618,13 +618,28 @@ class EarnziService {
 
   Future<List<ShiftModel>> fetchEmployerShifts() async {
     if (!isLive) {
-      return _demoShifts.toList();
+      return _demoShifts.map((s) {
+        final shiftApps =
+            _demoApplications.where((a) => a.shiftId == s.id).toList();
+        final pending = shiftApps.where((a) => a.status == 'pending').length;
+        final applied = shiftApps
+            .where((a) =>
+                a.status == 'pending' ||
+                a.status == 'accepted' ||
+                a.status == 'completed')
+            .length;
+        return s.copyWith(
+          appliedCount: applied,
+          pendingApplicantCount: pending,
+        );
+      }).toList();
     }
     final uid = _db.auth.currentUser?.id;
     if (uid == null) return [];
     final rows = await _db
         .from('shifts')
-        .select('*, employer:profiles!shifts_employer_id_fkey(full_name, business_name, whatsapp, phone, is_verified)')
+        .select(
+            '*, employer:profiles!shifts_employer_id_fkey(full_name, business_name, whatsapp, phone, is_verified), applications(status)')
         .eq('employer_id', uid)
         .order('created_at', ascending: false);
 

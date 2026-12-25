@@ -301,6 +301,356 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
     _snack('Copied ${worker.fullName}\'s bank details!', isSuccess: true);
   }
 
+  /// Prioritizes the most relevant skills for the active shift category first.
+  List<String> _prioritizedSkills(List<String> skills, String? category) {
+    if (skills.isEmpty) return const [];
+    const categoryPreferred = <String, List<String>>{
+      'Events': ['Event Crew', 'Catering / Waiter', 'Ushering', 'Photography / Video'],
+      'Promotions': ['Brand Promoter', 'Flyer Distribution', 'Ushering', 'Event Crew'],
+      'Retail': ['Cashier', 'Store Helper', 'Stock Counting', 'Packing & Sorting'],
+      'Cafe': ['Catering / Waiter', 'Cashier', 'Store Helper', 'Cleaning'],
+      'Delivery': ['Bike Rider', 'Three-Wheel Rider', 'Delivery Helper', 'Packing & Sorting'],
+      'Online': ['Data Entry', 'Photography / Video'],
+      'Tutoring': ['Data Entry'],
+    };
+    final preferred = categoryPreferred[category ?? ''] ?? const <String>[];
+    final sorted = List<String>.from(skills);
+    sorted.sort((a, b) {
+      final ia = preferred.indexOf(a);
+      final ib = preferred.indexOf(b);
+      final scoreA = ia == -1 ? 999 : ia;
+      final scoreB = ib == -1 ? 999 : ib;
+      return scoreA.compareTo(scoreB);
+    });
+    return sorted;
+  }
+
+  /// Full Worker Profile Bottom Sheet opened when Employer taps a worker's profile.
+  void _showWorkerProfileSheet(
+    UserProfile worker, {
+    ApplicationModel? app,
+    bool shiftIsFull = false,
+    bool isBackup = false,
+  }) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => Container(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.of(ctx).size.height * 0.85,
+        ),
+        decoration: const BoxDecoration(
+          color: AppColors.surface,
+          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        ),
+        padding: EdgeInsets.fromLTRB(
+          20,
+          12,
+          20,
+          MediaQuery.of(ctx).padding.bottom + 18,
+        ),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Center(
+                child: Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: AppColors.border,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  _WorkerAvatar(worker: worker, radius: 30),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          worker.fullName,
+                          style: const TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w800,
+                            color: AppColors.textPrimary,
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        Row(
+                          children: [
+                            const Icon(
+                              Icons.location_on_outlined,
+                              size: 14,
+                              color: AppColors.textSecondary,
+                            ),
+                            const SizedBox(width: 3),
+                            Text(
+                              worker.city.isNotEmpty ? worker.city : 'Sri Lanka',
+                              style: const TextStyle(
+                                fontSize: 13,
+                                color: AppColors.textSecondary,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            if (worker.isVerified) ...[
+                              const SizedBox(width: 8),
+                              const Icon(
+                                Icons.verified_rounded,
+                                size: 15,
+                                color: AppColors.primary,
+                              ),
+                              const SizedBox(width: 3),
+                              const Text(
+                                'NIC Verified',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppColors.primary,
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+
+              // Key Trust Metrics Row
+              Row(
+                children: [
+                  Expanded(
+                    child: _ProfileStatTile(
+                      label: 'Reliability',
+                      value: '${worker.reliabilityScore}%',
+                      valueColor: AppColors.primaryDark,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: _ProfileStatTile(
+                      label: 'Rating',
+                      value: '${worker.ratingAvg.toStringAsFixed(1)} ★',
+                      valueColor: AppColors.urgentText,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: _ProfileStatTile(
+                      label: 'Completed',
+                      value: '${worker.shiftsCompleted} Shifts',
+                      valueColor: const Color(0xFF047857),
+                    ),
+                  ),
+                ],
+              ),
+
+              if (worker.isUniStudent) ...[
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 9,
+                  ),
+                  decoration: BoxDecoration(
+                    color: AppColors.uniBlueSoft,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.school_rounded,
+                        size: 18,
+                        color: AppColors.uniBlue,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          worker.universityName?.trim().isNotEmpty == true
+                              ? 'University Student • ${worker.universityName!.trim()}'
+                              : 'University Student',
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.uniBlue,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+
+              if (worker.skills.isNotEmpty) ...[
+                const SizedBox(height: 14),
+                const Text(
+                  'All Skills',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 7),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: _prioritizedSkills(
+                    worker.skills,
+                    _activeShift?.category,
+                  ).map((s) => SoftPill(text: s)).toList(),
+                ),
+              ],
+
+              if (worker.languages.isNotEmpty) ...[
+                const SizedBox(height: 14),
+                const Text(
+                  'Languages',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 7),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: worker.languages
+                      .map(
+                        (lang) => SoftPill(
+                          text: lang,
+                          bgColor: AppColors.emeraldSoft,
+                          textColor: const Color(0xFF047857),
+                        ),
+                      )
+                      .toList(),
+                ),
+              ],
+
+              if (worker.availability.isNotEmpty ||
+                  worker.hasBike ||
+                  worker.hasLicense) ...[
+                const SizedBox(height: 14),
+                const Text(
+                  'Availability & Transport',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 7),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    if (worker.hasBike)
+                      const SoftPill(
+                        text: 'Has Bike',
+                        bgColor: AppColors.background,
+                        textColor: AppColors.textPrimary,
+                      ),
+                    if (worker.hasLicense)
+                      const SoftPill(
+                        text: 'Has License',
+                        bgColor: AppColors.background,
+                        textColor: AppColors.textPrimary,
+                      ),
+                    ...worker.availability.map(
+                      (av) => SoftPill(
+                        text: av,
+                        bgColor: AppColors.background,
+                        textColor: AppColors.textPrimary,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+
+              if (app != null && app.note.trim().isNotEmpty) ...[
+                const SizedBox(height: 14),
+                const Text(
+                  'Applicant Note',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Container(
+                  padding: const EdgeInsets.all(11),
+                  decoration: BoxDecoration(
+                    color: AppColors.background,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: AppColors.border),
+                  ),
+                  child: Text(
+                    app.note.trim(),
+                    style: const TextStyle(
+                      fontSize: 13,
+                      color: AppColors.textSecondary,
+                      height: 1.4,
+                    ),
+                  ),
+                ),
+              ],
+
+              const SizedBox(height: 18),
+              Row(
+                children: [
+                  if (app != null) ...[
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () {
+                          Navigator.pop(ctx);
+                          _openChat(app);
+                        },
+                        icon: const Icon(
+                          Icons.chat_bubble_outline_rounded,
+                          size: 16,
+                          color: AppColors.primaryDark,
+                        ),
+                        label: const Text('Chat'),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                  ],
+                  Expanded(
+                    child: (app != null && app.isPending && !shiftIsFull)
+                        ? ElevatedButton(
+                            onPressed: () {
+                              Navigator.pop(ctx);
+                              _acceptApplicant(app, isBackup: isBackup);
+                            },
+                            child: Text(
+                              isBackup ? 'Accept Backup' : 'Accept',
+                            ),
+                          )
+                        : ElevatedButton(
+                            onPressed: () => Navigator.pop(ctx),
+                            child: const Text('Close'),
+                          ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Future<void> _rejectCheckOut(ApplicationModel app) async {
     setState(() => _busyAppIds.add(app.id));
     try {
@@ -902,91 +1252,98 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Row(
-              children: [
-                _WorkerAvatar(worker: w, radius: 22),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        w?.fullName ?? 'Worker',
-                        style: const TextStyle(
-                          fontSize: 15.5,
-                          fontWeight: FontWeight.w800,
-                          color: AppColors.textPrimary,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Wrap(
-                        spacing: 6,
-                        runSpacing: 4,
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 3,
-                            ),
-                            decoration: BoxDecoration(
-                              color: pillBg,
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                            child: Text(
-                              pillText,
-                              style: TextStyle(
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w700,
-                                color: pillFg,
-                              ),
-                            ),
+            InkWell(
+              onTap: w == null
+                  ? null
+                  : () => _showWorkerProfileSheet(w, app: app),
+              borderRadius: BorderRadius.circular(12),
+              child: Row(
+                children: [
+                  _WorkerAvatar(worker: w, radius: 22),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          w?.fullName ?? 'Worker',
+                          style: const TextStyle(
+                            fontSize: 15.5,
+                            fontWeight: FontWeight.w800,
+                            color: AppColors.textPrimary,
                           ),
-                          if (app.hasAnyManualEntry)
+                        ),
+                        const SizedBox(height: 4),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 4,
+                          children: [
                             Container(
                               padding: const EdgeInsets.symmetric(
-                                horizontal: 7,
+                                horizontal: 8,
                                 vertical: 3,
                               ),
                               decoration: BoxDecoration(
-                                color: AppColors.amberSoft,
+                                color: pillBg,
                                 borderRadius: BorderRadius.circular(8),
-                                border:
-                                    Border.all(color: const Color(0xFFFDE68A)),
                               ),
-                              child: const Text(
-                                'Employer-entered',
+                              child: Text(
+                                pillText,
                                 style: TextStyle(
-                                  fontSize: 10.5,
+                                  fontSize: 11.5,
                                   fontWeight: FontWeight.w700,
-                                  color: AppColors.urgentText,
+                                  color: pillFg,
                                 ),
                               ),
                             ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-                if (w != null)
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        w.ratingAvg.toStringAsFixed(1),
-                        style: const TextStyle(
-                          fontWeight: FontWeight.w800,
-                          fontSize: 13.5,
+                            if (app.hasAnyManualEntry)
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 7,
+                                  vertical: 3,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: AppColors.amberSoft,
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(
+                                    color: const Color(0xFFFDE68A),
+                                  ),
+                                ),
+                                child: const Text(
+                                  'Employer-entered',
+                                  style: TextStyle(
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: AppColors.urgentText,
+                                  ),
+                                ),
+                              ),
+                          ],
                         ),
-                      ),
-                      const SizedBox(width: 2),
-                      const Icon(
-                        Icons.star_rounded,
-                        size: 16,
-                        color: AppColors.starGold,
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
-              ],
+                  if (w != null)
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          w.ratingAvg.toStringAsFixed(1),
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w800,
+                            fontSize: 13.5,
+                          ),
+                        ),
+                        const SizedBox(width: 2),
+                        const Icon(
+                          Icons.star_rounded,
+                          size: 16,
+                          color: AppColors.starGold,
+                        ),
+                      ],
+                    ),
+                ],
+              ),
             ),
 
             // Extra timestamp line when Check-out Pending or Completed
@@ -1357,6 +1714,11 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
   }) {
     final w = app.worker;
     final busy = _busyAppIds.contains(app.id);
+    final orderedSkills =
+        _prioritizedSkills(w?.skills ?? const [], _activeShift?.category);
+    final topSkills = orderedSkills.take(3).toList();
+    final extraSkillCount =
+        (orderedSkills.length - topSkills.length).clamp(0, 99);
 
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
@@ -1372,91 +1734,69 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
       ),
       child: Column(
         children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              _WorkerAvatar(worker: w, radius: 26),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            w?.fullName ?? 'Worker',
-                            style: const TextStyle(
-                              fontSize: 15.5,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ),
-                        Text(
-                          (w?.ratingAvg ?? 5.0).toStringAsFixed(1),
-                          style: const TextStyle(
-                            fontWeight: FontWeight.w800,
-                            fontSize: 14,
-                          ),
-                        ),
-                        const SizedBox(width: 3),
-                        const Icon(
-                          Icons.star_rounded,
-                          size: 18,
-                          color: AppColors.starGold,
-                        ),
-                      ],
+          InkWell(
+            onTap: w == null
+                ? null
+                : () => _showWorkerProfileSheet(
+                      w,
+                      app: app,
+                      shiftIsFull: shiftIsFull,
+                      isBackup: isBackup,
                     ),
-                    const SizedBox(height: 3),
-                    if (w?.city.isNotEmpty == true)
+            borderRadius: BorderRadius.circular(12),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _WorkerAvatar(worker: w, radius: 24),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
                       Row(
                         children: [
-                          const Icon(
-                            Icons.location_on_outlined,
-                            size: 13.5,
-                            color: AppColors.textSecondary,
-                          ),
-                          const SizedBox(width: 3),
-                          Text(
-                            w!.city,
-                            style: const TextStyle(
-                              fontSize: 12.5,
-                              color: AppColors.textSecondary,
-                              fontWeight: FontWeight.w600,
+                          Expanded(
+                            child: Text(
+                              w?.fullName ?? 'Worker',
+                              style: const TextStyle(
+                                fontSize: 15.5,
+                                fontWeight: FontWeight.w700,
+                              ),
                             ),
+                          ),
+                          Text(
+                            (w?.ratingAvg ?? 5.0).toStringAsFixed(1),
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w800,
+                              fontSize: 13.5,
+                            ),
+                          ),
+                          const SizedBox(width: 2),
+                          const Icon(
+                            Icons.star_rounded,
+                            size: 17,
+                            color: AppColors.starGold,
+                          ),
+                          const SizedBox(width: 4),
+                          const Icon(
+                            Icons.chevron_right_rounded,
+                            size: 18,
+                            color: AppColors.textMuted,
                           ),
                         ],
                       ),
-                    const SizedBox(height: 6),
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 4,
-                      children: [
-                        SoftPill(
-                          text: '${w?.reliabilityScore ?? 100}% Reliability',
-                        ),
-                        if (w?.isUniStudent == true)
-                          SoftPill.uniStudent('Uni Student'),
-                      ],
-                    ),
-                    if (w != null && w.skills.isNotEmpty) ...[
-                      const SizedBox(height: 8),
-                      Wrap(
-                        spacing: 5,
-                        runSpacing: 5,
-                        children: w.skills
-                            .map((skill) => SoftPill(text: skill))
-                            .toList(),
-                      ),
-                    ],
-                    if (w != null && w.quickBadges.isNotEmpty) ...[
                       const SizedBox(height: 6),
+                      // Compact Row 1: Reliability % + Languages
                       Wrap(
-                        spacing: 5,
+                        spacing: 6,
                         runSpacing: 5,
-                        children: w.quickBadges
-                            .map(
-                              (badge) => Container(
+                        children: [
+                          SoftPill(
+                            text: '${w?.reliabilityScore ?? 100}% Reliability',
+                          ),
+                          if (w != null)
+                            ...w.languages.map(
+                              (lang) => Container(
                                 padding: const EdgeInsets.symmetric(
                                   horizontal: 8,
                                   vertical: 3,
@@ -1469,7 +1809,7 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
                                   ),
                                 ),
                                 child: Text(
-                                  badge,
+                                  lang,
                                   style: const TextStyle(
                                     fontSize: 11,
                                     fontWeight: FontWeight.w700,
@@ -1477,14 +1817,45 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
                                   ),
                                 ),
                               ),
-                            )
-                            .toList(),
+                            ),
+                        ],
                       ),
+                      // Compact Row 2: Top 3 Most Relevant Skills (+N more)
+                      if (topSkills.isNotEmpty) ...[
+                        const SizedBox(height: 6),
+                        Wrap(
+                          spacing: 5,
+                          runSpacing: 5,
+                          children: [
+                            ...topSkills.map((skill) => SoftPill(text: skill)),
+                            if (extraSkillCount > 0)
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 3,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: AppColors.background,
+                                  borderRadius: BorderRadius.circular(14),
+                                  border: Border.all(color: AppColors.border),
+                                ),
+                                child: Text(
+                                  '+$extraSkillCount more',
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w700,
+                                    color: AppColors.textSecondary,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ],
                     ],
-                  ],
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
           const SizedBox(height: 12),
           // Strictly 100% In-App Chat (LEFT) + Accept (RIGHT) — Zero WhatsApp/Call Buttons
@@ -1541,41 +1912,90 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
     }
 
     return _favoriteCrew.map((w) {
-      return Container(
-        margin: const EdgeInsets.only(bottom: 10),
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          color: AppColors.surface,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: AppColors.border),
-        ),
-        child: Row(
-          children: [
-            _WorkerAvatar(worker: w, radius: 22),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    w.fullName,
-                    style: const TextStyle(fontWeight: FontWeight.w700),
-                  ),
-                  Text(
-                    '${w.reliabilityScore}% Reliability • ${w.ratingAvg.toStringAsFixed(1)} ★',
-                    style: const TextStyle(
-                      fontSize: 12.5,
-                      color: AppColors.textSecondary,
+      return InkWell(
+        onTap: () => _showWorkerProfileSheet(w),
+        borderRadius: BorderRadius.circular(14),
+        child: Container(
+          margin: const EdgeInsets.only(bottom: 10),
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: AppColors.surface,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: AppColors.border),
+          ),
+          child: Row(
+            children: [
+              _WorkerAvatar(worker: w, radius: 22),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      w.fullName,
+                      style: const TextStyle(fontWeight: FontWeight.w700),
                     ),
-                  ),
-                ],
+                    Text(
+                      '${w.reliabilityScore}% Reliability • ${w.ratingAvg.toStringAsFixed(1)} ★',
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        color: AppColors.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
               ),
-            ),
-            SoftPill(text: '${w.shiftsCompleted} Shifts'),
-          ],
+              SoftPill(text: '${w.shiftsCompleted} Shifts'),
+            ],
+          ),
         ),
       );
     }).toList();
+  }
+}
+
+class _ProfileStatTile extends StatelessWidget {
+  final String label;
+  final String value;
+  final Color valueColor;
+
+  const _ProfileStatTile({
+    required this.label,
+    required this.value,
+    required this.valueColor,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+      decoration: BoxDecoration(
+        color: AppColors.background,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AppColors.border),
+      ),
+      child: Column(
+        children: [
+          Text(
+            value,
+            style: TextStyle(
+              fontSize: 14.5,
+              fontWeight: FontWeight.w800,
+              color: valueColor,
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            label,
+            style: const TextStyle(
+              fontSize: 11,
+              color: AppColors.textSecondary,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ],
+      ),
+    );
   }
 }
 

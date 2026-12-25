@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../models/shift_model.dart';
 import '../../models/user_profile.dart';
 import '../../services/supabase_service.dart';
@@ -28,15 +29,29 @@ class EmployerShiftsScreen extends StatefulWidget {
 class _EmployerShiftsScreenState extends State<EmployerShiftsScreen> {
   List<ShiftModel> _shifts = [];
   bool _loading = true;
+  RealtimeChannel? _appsChannel;
 
   @override
   void initState() {
     super.initState();
     _load();
+    _appsChannel = EarnziService.instance.subscribeToApplicationsRealtime(
+      onChanged: _loadSilent,
+    );
+  }
+
+  @override
+  void dispose() {
+    EarnziService.instance.unsubscribeChannel(_appsChannel);
+    super.dispose();
   }
 
   Future<void> _load() async {
     setState(() => _loading = true);
+    await _loadSilent();
+  }
+
+  Future<void> _loadSilent() async {
     try {
       final list = await EarnziService.instance.fetchEmployerShifts();
       if (mounted) {
@@ -155,16 +170,39 @@ class _EmployerShiftsScreenState extends State<EmployerShiftsScreen> {
                               ),
                               const SizedBox(height: 8),
                               Row(
+                                crossAxisAlignment: CrossAxisAlignment.center,
                                 children: [
-                                  Text(
-                                    '${s.slotsFilled}/${s.slotsTotal} Filled',
-                                    style: const TextStyle(
-                                      fontSize: 12.5,
-                                      fontWeight: FontWeight.w700,
-                                      color: AppColors.primaryDark,
+                                  Expanded(
+                                    child: Wrap(
+                                      spacing: 8,
+                                      runSpacing: 6,
+                                      crossAxisAlignment:
+                                          WrapCrossAlignment.center,
+                                      children: [
+                                        Text(
+                                          '${s.slotsFilled}/${s.slotsTotal} Confirmed',
+                                          style: const TextStyle(
+                                            fontSize: 12.5,
+                                            fontWeight: FontWeight.w700,
+                                            color: AppColors.primaryDark,
+                                          ),
+                                        ),
+                                        Text(
+                                          '• ${s.appliedCount} Applied',
+                                          style: const TextStyle(
+                                            fontSize: 12.5,
+                                            fontWeight: FontWeight.w600,
+                                            color: AppColors.textSecondary,
+                                          ),
+                                        ),
+                                        if (s.pendingApplicantCount > 0)
+                                          SoftPill.urgent(
+                                            '${s.pendingApplicantCount} Pending',
+                                          ),
+                                      ],
                                     ),
                                   ),
-                                  const Spacer(),
+                                  const SizedBox(width: 8),
                                   Text(
                                     Formatters.lkr(s.payAmount),
                                     style: const TextStyle(
