@@ -739,9 +739,7 @@ ShiftActionState resolveShiftAction({
     );
   }
 
-  final confirmAt = confirmOpenAt != null
-      ? Formatters.clockTime(confirmOpenAt)
-      : '3 hours before start';
+  final confirmAt = Formatters.clockTime(confirmOpenAt);
   return ShiftActionState(
     stepIndex: 1,
     isRemote: isRemote,

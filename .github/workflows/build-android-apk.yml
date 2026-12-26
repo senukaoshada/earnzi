@@ -109,25 +109,27 @@ jobs:
           if 'default_notification_channel_id' not in txt:
               txt = txt.replace("</application>", fcm_channel_meta, 1)
           # Android 11+ (API 30+) <queries> visibility for url_launcher (https, http, geo, tel)
-          queries_block = """    <queries>
-        <intent>
-            <action android:name="android.intent.action.VIEW" />
-            <data android:scheme="https" />
-        </intent>
-        <intent>
-            <action android:name="android.intent.action.VIEW" />
-            <data android:scheme="http" />
-        </intent>
-        <intent>
-            <action android:name="android.intent.action.VIEW" />
-            <data android:scheme="geo" />
-        </intent>
-        <intent>
-            <action android:name="android.intent.action.VIEW" />
-            <data android:scheme="tel" />
-        </intent>
-    </queries>
-</manifest>"""
+          queries_block = "\n".join([
+              "    <queries>",
+              "        <intent>",
+              '            <action android:name="android.intent.action.VIEW" />',
+              '            <data android:scheme="https" />',
+              "        </intent>",
+              "        <intent>",
+              '            <action android:name="android.intent.action.VIEW" />',
+              '            <data android:scheme="http" />',
+              "        </intent>",
+              "        <intent>",
+              '            <action android:name="android.intent.action.VIEW" />',
+              '            <data android:scheme="geo" />',
+              "        </intent>",
+              "        <intent>",
+              '            <action android:name="android.intent.action.VIEW" />',
+              '            <data android:scheme="tel" />',
+              "        </intent>",
+              "    </queries>",
+              "</manifest>",
+          ])
           if '<data android:scheme="https"' not in txt:
               txt = txt.replace("</manifest>", queries_block, 1)
           manifest.write_text(txt)
