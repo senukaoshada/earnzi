@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -1894,8 +1895,12 @@ class EarnziService {
   }
 
   // --------------------------------------------------------------------------
-  // 100% IN-APP SHIFT CHAT
+  // 100% IN-APP SHIFT CHAT (Text + Private Voice Notes)
   // --------------------------------------------------------------------------
+  static const String voiceNotesBucket = 'chat-voice-notes';
+  final Map<String, ({String url, DateTime expiresAt})> _signedVoiceUrlCache =
+      {};
+
   Future<List<ShiftMessage>> fetchShiftMessages(String applicationId) async {
     if (!isLive) {
       return _demoMessages
@@ -1945,19 +1950,114 @@ class EarnziService {
           'sender_id': uid,
           'recipient_id': recipientId,
           'body': trimmed,
+          'message_type': 'text',
         })
         .select()
         .single();
     return ShiftMessage.fromMap(Map<String, dynamic>.from(row));
   }
 
+  Future<ShiftMessage> sendVoiceShiftMessage({
+    required String shiftId,
+    required String applicationId,
+    required String recipientId,
+    required Uint8List audioBytes,
+    required String mimeType,
+    required String fileExtension,
+    required int durationSec,
+  }) async {
+    if (audioBytes.isEmpty) {
+      throw Exception('Voice note recording was empty.');
+    }
+    final clampedDuration = durationSec.clamp(1, 60);
+    final safeExt =
+        fileExtension.replaceAll(RegExp(r'[^a-zA-Z0-9]'), '').toLowerCase();
+    final ext = safeExt.isEmpty ? 'm4a' : safeExt;
+
+    if (!isLive) {
+      final msg = ShiftMessage(
+        id: 'voice-${DateTime.now().millisecondsSinceEpoch}',
+        shiftId: shiftId,
+        applicationId: applicationId,
+        senderId: _demoUser?.id ?? 'demo-self',
+        recipientId: recipientId,
+        body: 'Sent a voice note',
+        messageType: 'voice',
+        audioPath: '$applicationId/demo.$ext',
+        audioMime: mimeType,
+        audioDurationSec: clampedDuration,
+        createdAt: DateTime.now(),
+      );
+      _demoMessages.add(msg);
+      return msg;
+    }
+
+    final uid = _db.auth.currentUser?.id;
+    if (uid == null) throw Exception('Authentication required.');
+
+    final shortUid = uid.replaceAll('-', '').substring(0, 8);
+    final audioPath =
+        '$applicationId/${DateTime.now().millisecondsSinceEpoch}_$shortUid.$ext';
+
+    await _db.storage.from(voiceNotesBucket).uploadBinary(
+          audioPath,
+          audioBytes,
+          fileOptions: FileOptions(
+            contentType: mimeType,
+            upsert: false,
+          ),
+        );
+
+    final row = await _db
+        .from('shift_messages')
+        .insert({
+          'shift_id': shiftId,
+          'application_id': applicationId,
+          'sender_id': uid,
+          'recipient_id': recipientId,
+          'body': 'Sent a voice note',
+          'message_type': 'voice',
+          'audio_path': audioPath,
+          'audio_mime': mimeType,
+          'audio_duration_sec': clampedDuration,
+        })
+        .select()
+        .single();
+    return ShiftMessage.fromMap(Map<String, dynamic>.from(row));
+  }
+
+  Future<String> getVoiceNoteSignedUrl(String audioPath) async {
+    if (!isLive) {
+      throw Exception('Voice playback requires live Supabase connection.');
+    }
+    final now = DateTime.now();
+    final cached = _signedVoiceUrlCache[audioPath];
+    if (cached != null &&
+        cached.expiresAt.isAfter(now.add(const Duration(minutes: 5)))) {
+      return cached.url;
+    }
+
+    const ttlSeconds = 3600; // 1-hour private signed URL (enforced by Storage RLS)
+    final url = await _db.storage
+        .from(voiceNotesBucket)
+        .createSignedUrl(audioPath, ttlSeconds);
+
+    _signedVoiceUrlCache[audioPath] = (
+      url: url,
+      expiresAt: now.add(const Duration(seconds: ttlSeconds)),
+    );
+    return url;
+  }
+
   RealtimeChannel? subscribeToShiftMessagesRealtime(
     String applicationId,
-    void Function(ShiftMessage msg) onMessage,
-  ) {
+    void Function(ShiftMessage msg) onMessage, {
+    void Function(ShiftMessage msg)? onMessageUpdated,
+  }) {
     if (!isLive || applicationId.isEmpty) return null;
     final channel = _db
-        .channel('earnzi-chat-$applicationId-${DateTime.now().millisecondsSinceEpoch}')
+        .channel(
+            'earnzi-chat-$applicationId-${DateTime.now().millisecondsSinceEpoch}')
         .onPostgresChanges(
           event: PostgresChangeEvent.insert,
           schema: 'public',
@@ -1970,6 +2070,25 @@ class EarnziService {
           callback: (payload) {
             if (payload.newRecord.isNotEmpty) {
               onMessage(
+                ShiftMessage.fromMap(
+                  Map<String, dynamic>.from(payload.newRecord),
+                ),
+              );
+            }
+          },
+        )
+        .onPostgresChanges(
+          event: PostgresChangeEvent.update,
+          schema: 'public',
+          table: 'shift_messages',
+          filter: PostgresChangeFilter(
+            type: PostgresChangeFilterType.eq,
+            column: 'application_id',
+            value: applicationId,
+          ),
+          callback: (payload) {
+            if (onMessageUpdated != null && payload.newRecord.isNotEmpty) {
+              onMessageUpdated(
                 ShiftMessage.fromMap(
                   Map<String, dynamic>.from(payload.newRecord),
                 ),

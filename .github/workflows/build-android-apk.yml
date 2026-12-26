@@ -78,6 +78,8 @@ jobs:
               perms.append('    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>')
           if "android.permission.REQUEST_INSTALL_PACKAGES" not in txt:
               perms.append('    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>')
+          if "android.permission.RECORD_AUDIO" not in txt:
+              perms.append('    <uses-permission android:name="android.permission.RECORD_AUDIO"/>')
           # Foreground-only location permissions (strictly NO ACCESS_BACKGROUND_LOCATION)
           if "android.permission.ACCESS_FINE_LOCATION" not in txt:
               perms.append('    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>')
