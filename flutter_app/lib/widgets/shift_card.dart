@@ -1,11 +1,17 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../models/shift_model.dart';
 import '../theme/app_theme.dart';
+import 'ez_components.dart';
 import 'trust_badges.dart';
 import 'verified_badge.dart';
 
-/// Worker Shift Card with LKR pay hierarchy, color-coded distance badge,
-/// conditional allowance chips, and live remaining slots / FULL indicator.
+/// Worker Shift Card following the EarnZI Design System:
+/// - 48 dp category icon tile (with category tint & rounded Material icon)
+/// - Pay in Ez.money (#047857) on one non-wrapping line with tabular figures
+/// - Urgent is an amber overlay chip keeping the category tile intact
+/// - Maximum 3 perk/modifier chips for visual calm
+/// - 48 dp minimum button height (wraps cleanly for Sinhala/Tamil & large text)
 class ShiftCard extends StatelessWidget {
   final ShiftModel shift;
   final VoidCallback onTap;
@@ -28,21 +34,21 @@ class ShiftCard extends StatelessWidget {
   static ({Color bg, Color fg, Color border}) distanceStyle(double km) {
     if (km < 5.0) {
       return (
-        bg: AppColors.emeraldSoft,
-        fg: const Color(0xFF047857),
+        bg: Ez.moneySoft,
+        fg: Ez.money,
         border: const Color(0xFFA7F3D0),
       );
     }
     if (km <= 15.0) {
       return (
-        bg: AppColors.primarySoft,
-        fg: AppColors.primaryDark,
-        border: AppColors.primaryBorder,
+        bg: Ez.tint,
+        fg: Ez.primaryDeep,
+        border: const Color(0xFFBFDBFE),
       );
     }
     return (
-      bg: AppColors.amberSoft,
-      fg: AppColors.urgentText,
+      bg: Ez.warningSoft,
+      fg: Ez.warningFg,
       border: const Color(0xFFFDE68A),
     );
   }
@@ -54,190 +60,198 @@ class ShiftCard extends StatelessWidget {
     final remaining = shift.slotsRemaining;
     final dist = shift.distanceKm;
 
+    // Limit cards to at most 3 tags so cards stay scannable and calm
+    final List<Widget> tags = [];
+    if (shift.isUrgent) {
+      tags.add(const EzUrgentChip());
+    }
+    if (shift.isInstantBook && tags.length < 3) {
+      tags.add(const InstantBookBadge(compact: true));
+    }
+    if (shift.mealsIncluded && tags.length < 3) {
+      tags.add(const SoftPill(text: 'Meals', icon: Icons.restaurant_rounded));
+    }
+    if (shift.transportAllowance && tags.length < 3) {
+      tags.add(
+        const SoftPill(
+          text: 'Transport',
+          icon: Icons.directions_car_rounded,
+        ),
+      );
+    }
+    if (shift.workMode == 'online' && tags.length < 3) {
+      tags.add(
+        const SoftPill(
+          text: 'Remote',
+          bgColor: Color(0xFFCFFAFE),
+          textColor: Color(0xFF155E75),
+          icon: Icons.laptop_mac_rounded,
+        ),
+      );
+    }
+    if (shift.employerVerified && tags.length < 3) {
+      tags.add(
+        const SoftPill(
+          text: 'Verified Partner',
+          bgColor: Ez.moneySoft,
+          textColor: Ez.money,
+          icon: Icons.check_rounded,
+        ),
+      );
+    }
+
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(16),
+      borderRadius: BorderRadius.circular(Ez.rCard),
       child: Container(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.all(Ez.s16),
         decoration: BoxDecoration(
-          color: AppColors.surface,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(
-            color: isFull ? AppColors.border : AppColors.border,
-          ),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withAlpha(8),
-              blurRadius: 10,
-              offset: const Offset(0, 3),
-            ),
-          ],
+          color: Ez.surface,
+          borderRadius: BorderRadius.circular(Ez.rCard),
+          border: Border.all(color: Ez.divider),
+          boxShadow: Ez.e1,
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // Top Row: Title + Venue + Prominent LKR Pay
+            // Top Row: 48dp Category Tile + Title/Venue + Emerald Pay (nowrap)
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                EzCategoryTile(
+                  category: shift.category,
+                  workMode: shift.workMode,
+                  size: 48,
+                ),
+                const SizedBox(width: Ez.s12),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
                         shift.title,
-                        style: const TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w700,
-                          color: AppColors.textPrimary,
-                        ),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: EzText.cardTitle,
                       ),
-                      const SizedBox(height: 3),
+                      const SizedBox(height: 2),
                       Text(
-                        '${shift.venueName} • ${shift.city}',
+                        dist != null
+                            ? '${shift.venueName} • ${formatDistance(dist)}'
+                            : '${shift.venueName} • ${shift.city}',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
                           fontSize: 13,
-                          color: AppColors.textSecondary,
+                          color: Ez.inkSecondary,
+                          fontWeight: FontWeight.w500,
                         ),
                       ),
                     ],
                   ),
                 ),
-                const SizedBox(width: 10),
+                const SizedBox(width: Ez.s8),
                 Column(
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
                     Text(
                       Formatters.lkr(shift.payAmount),
-                      style: const TextStyle(
-                        fontSize: 17,
-                        fontWeight: FontWeight.w900,
-                        color: AppColors.primaryDark,
-                      ),
+                      softWrap: false,
+                      style: EzText.moneyInline,
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      shift.payRateType == 'hourly'
-                          ? '${Formatters.lkr(shift.hourlyRate)}/hr • ${shift.durationHours.toStringAsFixed(shift.durationHours % 1 == 0 ? 0 : 1)}h'
-                          : 'Daily • ${Formatters.lkr(shift.hourlyRate)}/hr',
+                      '${Formatters.lkr(shift.hourlyRate)}/hr',
+                      softWrap: false,
                       style: const TextStyle(
                         fontSize: 11.5,
-                        color: AppColors.textSecondary,
+                        color: Ez.inkMuted,
                         fontWeight: FontWeight.w600,
+                        fontFeatures: EzText.tabular,
                       ),
                     ),
                   ],
                 ),
               ],
             ),
-            const SizedBox(height: 10),
+            const SizedBox(height: Ez.s12),
 
-            // Date/Time + Distance Badge + Live Remaining Slots Row
+            // Time + Remaining Slots Row
             Row(
               children: [
                 const Icon(
                   Icons.access_time_rounded,
                   size: 15,
-                  color: AppColors.textSecondary,
+                  color: Ez.inkSecondary,
                 ),
                 const SizedBox(width: 5),
                 Expanded(
                   child: Text(
-                    '${Formatters.shortDate(shift.shiftDate)} • ${shift.startTime} - ${shift.endTime}',
+                    '${Formatters.shortDate(shift.shiftDate)} • ${Formatters.cleanTimeText(shift.startTime)} – ${Formatters.cleanTimeText(shift.endTime)}',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
                       fontSize: 12.5,
-                      color: AppColors.textSecondary,
+                      color: Ez.inkSecondary,
                       fontWeight: FontWeight.w500,
                     ),
                   ),
                 ),
-              ],
-            ),
-            const SizedBox(height: 9),
-
-            // Status badges: Instant Book + Color-coded Distance + Live Slots + Urgent
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: [
-                if (shift.isInstantBook) const InstantBookBadge(compact: true),
-                if (dist != null) _DistanceBadge(distanceKm: dist),
+                const SizedBox(width: 8),
                 _SlotsBadge(
                   isFull: isFull,
                   isLow: isLow,
                   remaining: remaining,
                   total: shift.slotsTotal,
                 ),
-                if (shift.isUrgent) SoftPill.urgent('Urgent'),
               ],
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: Ez.s12),
 
-            // Bottom Row: Allowances (only when available) + Apply / FULL CTA
+            // Bottom Row: Max 3 Tags + Apply / FULL Button
             Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
               children: [
                 Expanded(
                   child: Wrap(
                     spacing: 6,
                     runSpacing: 6,
-                    children: [
-                      if (shift.mealsIncluded)
-                        const SoftPill(
-                          text: 'Meals',
-                          icon: Icons.restaurant_rounded,
-                        ),
-                      if (shift.transportAllowance)
-                        const SoftPill(
-                          text: 'Transport',
-                          icon: Icons.directions_car_rounded,
-                        ),
-                      if (shift.instantPayout)
-                        const SoftPill(
-                          text: 'Instant Pay',
-                          icon: Icons.bolt_rounded,
-                        ),
-                      if (shift.workMode == 'online')
-                        SoftPill.uniStudent('Remote'),
-                    ],
+                    children: tags,
                   ),
                 ),
-                const SizedBox(width: 8),
-                SizedBox(
-                  height: 36,
-                  child: ElevatedButton(
-                    onPressed: (alreadyApplied || isFull) ? null : onApply,
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: isFull
-                          ? AppColors.dangerSoft
-                          : (alreadyApplied
-                              ? AppColors.border
-                              : AppColors.primary),
-                      foregroundColor: isFull
-                          ? AppColors.danger
-                          : (alreadyApplied
-                              ? AppColors.textSecondary
-                              : Colors.white),
-                      disabledBackgroundColor:
-                          isFull ? AppColors.dangerSoft : AppColors.border,
-                      disabledForegroundColor:
-                          isFull ? AppColors.danger : AppColors.textSecondary,
-                      padding: const EdgeInsets.symmetric(horizontal: 18),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(10),
-                      ),
+                const SizedBox(width: Ez.s8),
+                FilledButton(
+                  onPressed: (alreadyApplied || isFull)
+                      ? null
+                      : () {
+                          HapticFeedback.selectionClick();
+                          onApply();
+                        },
+                  style: FilledButton.styleFrom(
+                    backgroundColor: isFull
+                        ? Ez.dangerSoft
+                        : (alreadyApplied ? Ez.tint : Ez.primary),
+                    foregroundColor: isFull
+                        ? Ez.danger
+                        : (alreadyApplied ? Ez.primaryDeep : Colors.white),
+                    disabledBackgroundColor:
+                        isFull ? Ez.dangerSoft : Ez.tint,
+                    disabledForegroundColor:
+                        isFull ? Ez.danger : Ez.inkSecondary,
+                    minimumSize: const Size(84, 42),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 10,
                     ),
-                    child: Text(
-                      alreadyApplied
-                          ? 'Applied'
-                          : (isFull ? 'FULL' : 'Apply'),
-                      style: const TextStyle(
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w700,
-                      ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(Ez.rControl),
+                    ),
+                  ),
+                  child: Text(
+                    alreadyApplied ? 'Applied' : (isFull ? 'Full' : 'Apply'),
+                    style: const TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w700,
                     ),
                   ),
                 ),
@@ -245,40 +259,6 @@ class ShiftCard extends StatelessWidget {
             ),
           ],
         ),
-      ),
-    );
-  }
-}
-
-class _DistanceBadge extends StatelessWidget {
-  final double distanceKm;
-
-  const _DistanceBadge({required this.distanceKm});
-
-  @override
-  Widget build(BuildContext context) {
-    final style = ShiftCard.distanceStyle(distanceKm);
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-      decoration: BoxDecoration(
-        color: style.bg,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: style.border),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(Icons.near_me_rounded, size: 12.5, color: style.fg),
-          const SizedBox(width: 4),
-          Text(
-            ShiftCard.formatDistance(distanceKm),
-            style: TextStyle(
-              fontSize: 11.5,
-              fontWeight: FontWeight.w700,
-              color: style.fg,
-            ),
-          ),
-        ],
       ),
     );
   }
@@ -301,52 +281,36 @@ class _SlotsBadge extends StatelessWidget {
   Widget build(BuildContext context) {
     final Color bg;
     final Color fg;
-    final Color border;
-    final IconData icon;
     final String label;
 
     if (isFull) {
-      bg = AppColors.dangerSoft;
-      fg = AppColors.danger;
-      border = const Color(0xFFFECACA);
-      icon = Icons.block_rounded;
-      label = 'FULL';
+      bg = Ez.dangerSoft;
+      fg = Ez.danger;
+      label = 'Full';
     } else if (isLow) {
-      bg = remaining == 1 ? AppColors.dangerSoft : AppColors.amberSoft;
-      fg = remaining == 1 ? AppColors.danger : AppColors.urgentText;
-      border =
-          remaining == 1 ? const Color(0xFFFECACA) : const Color(0xFFFDE68A);
-      icon = Icons.local_fire_department_rounded;
-      label = remaining == 1 ? 'Only 1 slot left!' : '$remaining slots left!';
+      bg = remaining == 1 ? Ez.dangerSoft : Ez.warningSoft;
+      fg = remaining == 1 ? Ez.danger : Ez.warningFg;
+      label = remaining == 1 ? '1 left' : '$remaining left';
     } else {
-      bg = AppColors.background;
-      fg = AppColors.textSecondary;
-      border = AppColors.border;
-      icon = Icons.people_outline_rounded;
-      label = '$remaining of $total slots left';
+      bg = Ez.canvas;
+      fg = Ez.inkSecondary;
+      label = '$remaining/$total open';
     }
 
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: BoxDecoration(
         color: bg,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: border),
+        borderRadius: BorderRadius.circular(Ez.rChip),
       ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 13, color: fg),
-          const SizedBox(width: 4),
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: 11.5,
-              fontWeight: FontWeight.w700,
-              color: fg,
-            ),
-          ),
-        ],
+      child: Text(
+        label,
+        softWrap: false,
+        style: TextStyle(
+          fontSize: 11,
+          fontWeight: FontWeight.w700,
+          color: fg,
+        ),
       ),
     );
   }

@@ -484,98 +484,276 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          // Avatar + Name + Verified Badge
-          Column(
-            children: [
-              GestureDetector(
-                onTap: _uploadingAvatar ? null : _pickAndUploadAvatar,
-                child: Stack(
-                  children: [
-                    CircleAvatar(
-                      radius: 44,
-                      backgroundColor: AppColors.primarySoft,
-                      backgroundImage: p.avatarUrl != null
-                          ? NetworkImage(p.avatarUrl!)
-                          : null,
-                      child: _uploadingAvatar
-                          ? const CircularProgressIndicator(
-                              color: AppColors.primary)
-                          : p.avatarUrl == null
-                              ? Text(
-                                  p.fullName.isNotEmpty
-                                      ? p.fullName[0].toUpperCase()
-                                      : 'E',
-                                  style: const TextStyle(
-                                    fontSize: 32,
-                                    fontWeight: FontWeight.w800,
-                                    color: AppColors.primaryDark,
-                                  ),
-                                )
-                              : null,
-                    ),
-                    Positioned(
-                      right: 0,
-                      bottom: 0,
-                      child: Container(
-                        padding: const EdgeInsets.all(4),
-                        decoration: BoxDecoration(
-                          color: p.isVerified
-                              ? AppColors.primary
-                              : AppColors.textSecondary,
-                          shape: BoxShape.circle,
-                          border: Border.all(color: Colors.white, width: 2.5),
+          // Hero Gradient Banner with Verification Badges & 3 Glass Stat Tiles
+          Container(
+            padding: const EdgeInsets.all(20),
+            decoration: BoxDecoration(
+              gradient: Ez.hero,
+              borderRadius: BorderRadius.circular(Ez.rSheet),
+              boxShadow: Ez.e3,
+            ),
+            child: Column(
+              children: [
+                GestureDetector(
+                  onTap: _uploadingAvatar ? null : _pickAndUploadAvatar,
+                  child: Stack(
+                    children: [
+                      CircleAvatar(
+                        radius: 42,
+                        backgroundColor: Colors.white.withValues(alpha: 0.2),
+                        backgroundImage: p.avatarUrl != null
+                            ? NetworkImage(p.avatarUrl!)
+                            : null,
+                        child: _uploadingAvatar
+                            ? const CircularProgressIndicator(
+                                color: Colors.white,
+                              )
+                            : p.avatarUrl == null
+                                ? Text(
+                                    p.fullName.isNotEmpty
+                                        ? p.fullName[0].toUpperCase()
+                                        : 'E',
+                                    style: const TextStyle(
+                                      fontSize: 30,
+                                      fontWeight: FontWeight.w800,
+                                      color: Colors.white,
+                                    ),
+                                  )
+                                : null,
+                      ),
+                      Positioned(
+                        right: 0,
+                        bottom: 0,
+                        child: Container(
+                          padding: const EdgeInsets.all(5),
+                          decoration: BoxDecoration(
+                            color: p.isVerified ? Ez.money : Ez.primary,
+                            shape: BoxShape.circle,
+                            border: Border.all(color: Colors.white, width: 2.2),
+                          ),
+                          child: Icon(
+                            p.isVerified
+                                ? Icons.check_rounded
+                                : Icons.camera_alt_rounded,
+                            size: 13,
+                            color: Colors.white,
+                          ),
                         ),
-                        child: Icon(
-                          p.isVerified
-                              ? Icons.check_rounded
-                              : Icons.camera_alt_rounded,
-                          size: 14,
-                          color: Colors.white,
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  p.fullName,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.w800,
+                    color: Colors.white,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  '${p.city} • Member since ${Formatters.monthYear(p.createdAt)}',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: Colors.white.withValues(alpha: 0.85),
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  alignment: WrapAlignment.center,
+                  children: [
+                    if (p.isVerified)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Ez.glassTile(alpha: 0.16),
+                          borderRadius: BorderRadius.circular(Ez.rChip),
+                        ),
+                        child: const Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.verified_rounded,
+                              size: 14,
+                              color: Ez.mintOnBlue,
+                            ),
+                            SizedBox(width: 4),
+                            Text(
+                              'NIC Verified',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    if (p.isUniStudent)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Ez.glassTile(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(Ez.rChip),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(
+                              Icons.school_rounded,
+                              size: 14,
+                              color: Colors.white,
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              p.universityName?.isNotEmpty == true
+                                  ? p.universityName!
+                                  : 'Uni Student',
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    WorkerTierBadge.fromProfile(p, compact: false),
+                    if (p.onTimeStreak > 0)
+                      StreakBadge(streak: p.onTimeStreak, compact: false),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                // Three Glass Stat Tiles (show "New" instead of 0% or 0 stars)
+                Row(
+                  children: [
+                    Expanded(
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          vertical: 12,
+                          horizontal: 8,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Ez.glassTile(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(Ez.rControl),
+                        ),
+                        child: Column(
+                          children: [
+                            Text(
+                              '${p.shiftsCompleted}',
+                              style: const TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.w800,
+                                color: Colors.white,
+                                fontFeatures: EzText.tabular,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              'Shifts',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: Colors.white.withValues(alpha: 0.85),
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          vertical: 12,
+                          horizontal: 8,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Ez.glassTile(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(Ez.rControl),
+                        ),
+                        child: Column(
+                          children: [
+                            Text(
+                              p.shiftsCompleted == 0
+                                  ? 'New'
+                                  : '${p.reliabilityScore}%',
+                              style: const TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.w800,
+                                color: Colors.white,
+                                fontFeatures: EzText.tabular,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              'On-time',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: Colors.white.withValues(alpha: 0.85),
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          vertical: 12,
+                          horizontal: 8,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Ez.glassTile(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(Ez.rControl),
+                        ),
+                        child: Column(
+                          children: [
+                            Text(
+                              p.reviewCount == 0
+                                  ? 'New'
+                                  : '${p.ratingAvg.toStringAsFixed(1)}★',
+                              style: const TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.w800,
+                                color: Colors.white,
+                                fontFeatures: EzText.tabular,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              'Rating',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: Colors.white.withValues(alpha: 0.85),
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ),
                   ],
                 ),
-              ),
-              const SizedBox(height: 12),
-              Text(
-                p.fullName,
-                style: const TextStyle(
-                  fontSize: 20,
-                  fontWeight: FontWeight.w800,
-                  color: AppColors.textPrimary,
-                ),
-              ),
-              const SizedBox(height: 3),
-              Text(
-                '${p.city} • Member since ${Formatters.monthYear(p.createdAt)}',
-                style: const TextStyle(
-                  fontSize: 13,
-                  color: AppColors.textSecondary,
-                ),
-              ),
-              if (p.isUniStudent) ...[
-                const SizedBox(height: 8),
-                SoftPill.uniStudent(
-                  p.universityName?.isNotEmpty == true
-                      ? p.universityName!
-                      : 'University Student',
-                ),
               ],
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                alignment: WrapAlignment.center,
-                children: [
-                  WorkerTierBadge.fromProfile(p, compact: false),
-                  if (p.onTimeStreak > 0)
-                    StreakBadge(streak: p.onTimeStreak, compact: false),
-                ],
-              ),
-            ],
+            ),
           ),
-          const SizedBox(height: 18),
+          const SizedBox(height: 16),
 
           // Non-Blocking Progressive Profile-Strength Nudge
           if (p.completionPercent < 100 && !_nudgeDismissed)

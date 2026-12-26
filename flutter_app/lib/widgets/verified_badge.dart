@@ -42,16 +42,17 @@ class SoftPill extends StatelessWidget {
   factory SoftPill.urgent([String text = 'Urgent']) {
     return SoftPill(
       text: text,
-      bgColor: AppColors.urgentBg,
-      textColor: AppColors.urgentText,
+      bgColor: Ez.warningSoft,
+      textColor: Ez.warningFg,
+      icon: Icons.bolt_rounded,
     );
   }
 
   factory SoftPill.uniStudent([String text = 'Uni Student']) {
     return SoftPill(
       text: text,
-      bgColor: AppColors.uniBlueSoft,
-      textColor: AppColors.uniBlue,
+      bgColor: Ez.tint,
+      textColor: Ez.indigo,
       icon: Icons.school_rounded,
     );
   }
@@ -62,7 +63,7 @@ class SoftPill extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
       decoration: BoxDecoration(
         color: bgColor,
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(Ez.rChip),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -76,7 +77,7 @@ class SoftPill extends StatelessWidget {
             style: TextStyle(
               color: textColor,
               fontSize: 11.5,
-              fontWeight: FontWeight.w600,
+              fontWeight: FontWeight.w700,
             ),
           ),
         ],

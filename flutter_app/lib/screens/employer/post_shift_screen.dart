@@ -41,6 +41,7 @@ class _PostShiftScreenState extends State<PostShiftScreen> {
     ('Other Part-Time Shift', 'Other', Icons.work_outline_rounded),
   ];
 
+  int _stepIndex = 0; // 0 = Role, 1 = When & Where, 2 = Pay & Review
   String _selectedRole = 'Cafe Barista';
   String _selectedCategory = 'Cafe';
   String _workMode = 'physical';
@@ -461,93 +462,159 @@ class _PostShiftScreenState extends State<PostShiftScreen> {
   @override
   Widget build(BuildContext context) {
     final mapCenter = _exactWorkplacePin ?? LatLng(_zoomTown.lat, _zoomTown.lng);
+    final rawPay = double.tryParse(_payCtrl.text.replaceAll(',', '').trim()) ?? 0;
+    final slots = int.tryParse(_slotsCtrl.text.trim()) ?? 1;
+    final perWorkerPay =
+        _payRateType == 'hourly' ? rawPay * _durationHours : rawPay;
+    final totalShiftCost = perWorkerPay * (slots < 1 ? 1 : slots);
+    const stepNames = ['Role', 'When & Where', 'Pay & Review'];
 
     return Scaffold(
-      backgroundColor: AppColors.background,
+      backgroundColor: Ez.canvas,
       body: SafeArea(
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(18, 14, 18, 28),
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 28),
           children: [
             const EarnziLogo(
-              iconSize: 36,
-              fontSize: 21,
+              iconSize: 34,
+              fontSize: 20,
               subtitle: AppConfig.appTagline,
             ),
-            const SizedBox(height: 14),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                decoration: BoxDecoration(
-                  color: AppColors.surface,
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: AppColors.border),
-                ),
-                child: const Text(
-                  'Employer Dashboard',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: AppColors.textSecondary,
+            const SizedBox(height: 12),
+            const Text('Post a Shift', style: EzText.display),
+            const SizedBox(height: 8),
+
+            // 3-Step Wizard Header (preserves all entered data across steps)
+            Row(
+              children: List.generate(3, (i) {
+                final active = i == _stepIndex;
+                final done = i < _stepIndex;
+                return Expanded(
+                  child: GestureDetector(
+                    onTap: () => setState(() => _stepIndex = i),
+                    child: Padding(
+                      padding: EdgeInsets.only(right: i < 2 ? 6 : 0),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Container(
+                            height: 5,
+                            decoration: BoxDecoration(
+                              color: (active || done) ? Ez.primary : Ez.divider,
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                          ),
+                          const SizedBox(height: 5),
+                          Text(
+                            '${i + 1}. ${stepNames[i]}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight:
+                                  active ? FontWeight.w800 : FontWeight.w600,
+                              color: active ? Ez.primaryDeep : Ez.inkSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                );
+              }),
+            ),
+            const SizedBox(height: 16),
+
+            // STEP 1: ROLE (Category, Title, People Needed)
+            if (_stepIndex == 0) ...[
+              const _FieldLabel('Category & Role'),
+              InkWell(
+                onTap: _pickRole,
+                borderRadius: BorderRadius.circular(Ez.rControl),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 14,
+                  ),
+                  decoration: BoxDecoration(
+                    color: Ez.surface,
+                    borderRadius: BorderRadius.circular(Ez.rControl),
+                    border: Border.all(color: Ez.controlBorder),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.work_outline_rounded,
+                        color: Ez.ink,
+                        size: 20,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          '$_selectedRole ($_selectedCategory)',
+                          style: const TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      const Icon(
+                        Icons.keyboard_arrow_down_rounded,
+                        color: Ez.inkSecondary,
+                      ),
+                    ],
                   ),
                 ),
               ),
-            ),
-            const SizedBox(height: 8),
-            const Text(
-              'Post a Shift',
-              style: TextStyle(
-                fontSize: 24,
-                fontWeight: FontWeight.w800,
-                color: AppColors.textPrimary,
-              ),
-            ),
-            const SizedBox(height: 14),
-
-            // Job Role Selector
-            const _FieldLabel('Job Role'),
-            InkWell(
-              onTap: _pickRole,
-              borderRadius: BorderRadius.circular(12),
-              child: Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-                decoration: BoxDecoration(
-                  color: AppColors.surface,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: AppColors.border),
-                ),
-                child: Row(
-                  children: [
-                    const Icon(Icons.work_outline_rounded,
-                        color: AppColors.textPrimary, size: 20),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        _selectedRole,
-                        style: const TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                    const Icon(Icons.keyboard_arrow_down_rounded,
-                        color: AppColors.textSecondary),
-                  ],
+              const SizedBox(height: 12),
+              TextField(
+                controller: _customTitleCtrl,
+                decoration: InputDecoration(
+                  labelText: 'Shift Title (Optional)',
+                  hintText: 'e.g. $_selectedRole - Weekend Shift',
                 ),
               ),
-            ),
-            const SizedBox(height: 12),
-
-            TextField(
-              controller: _customTitleCtrl,
-              decoration: InputDecoration(
-                labelText: 'Custom Shift Title (Optional)',
-                hintText: 'e.g. $_selectedRole - Weekend Shift',
+              const SizedBox(height: 12),
+              TextField(
+                controller: _slotsCtrl,
+                keyboardType: TextInputType.number,
+                onChanged: (_) => setState(() {}),
+                decoration: const InputDecoration(
+                  labelText: 'People Needed',
+                  hintText: 'e.g. 3',
+                  prefixIcon: Icon(Icons.groups_outlined),
+                ),
               ),
-            ),
-            const SizedBox(height: 14),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _descCtrl,
+                maxLines: 3,
+                decoration: const InputDecoration(
+                  labelText: 'Shift Duties',
+                  hintText: 'Brief duties for the shift...',
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _reqCtrl,
+                maxLines: 2,
+                decoration: const InputDecoration(
+                  labelText: 'Dress Code & Requirements (Optional)',
+                  hintText: 'e.g. Smart casual attire, uni students welcome',
+                ),
+              ),
+              const SizedBox(height: 20),
+              FilledButton(
+                onPressed: () => setState(() => _stepIndex = 1),
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size(double.infinity, 52),
+                ),
+                child: const Text('Next: When & Where'),
+              ),
+            ],
+
+            // STEP 2: WHEN & WHERE (Date, Times, Exact Map Pin)
+            if (_stepIndex == 1) ...[
 
             // Date & Time
             const _FieldLabel('Date & Time'),
@@ -598,76 +665,8 @@ class _PostShiftScreenState extends State<PostShiftScreen> {
             ),
             const SizedBox(height: 14),
 
-            // Pay Type Selector (Daily vs Hourly) + LKR Pay + Crew Slots
-            const _FieldLabel('Pay Type (LKR)'),
-            Row(
-              children: [
-                Expanded(
-                  child: ChoiceChip(
-                    label: const Center(child: Text('Daily Shift Pay')),
-                    selected: _payRateType == 'daily',
-                    selectedColor: AppColors.primarySoft,
-                    onSelected: (_) => setState(() {
-                      _payRateType = 'daily';
-                      if (_payCtrl.text == '500') _payCtrl.text = '3200';
-                    }),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: ChoiceChip(
-                    label: const Center(child: Text('Hourly Rate')),
-                    selected: _payRateType == 'hourly',
-                    selectedColor: AppColors.primarySoft,
-                    onSelected: (_) => setState(() {
-                      _payRateType = 'hourly';
-                      if (_payCtrl.text == '3200') _payCtrl.text = '500';
-                    }),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            Row(
-              children: [
-                Expanded(
-                  flex: 2,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      _FieldLabel(
-                        _payRateType == 'hourly'
-                            ? 'Hourly Pay (LKR / hr)'
-                            : 'Daily Pay (LKR)',
-                      ),
-                      TextField(
-                        controller: _payCtrl,
-                        keyboardType: TextInputType.number,
-                        decoration: InputDecoration(
-                          prefixText: 'Rs. ',
-                          hintText: _payRateType == 'hourly' ? '500' : '3200',
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const _FieldLabel('Slots Needed'),
-                      TextField(
-                        controller: _slotsCtrl,
-                        keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(hintText: '3'),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 16),
+            // Pay Type Selector moved into Step 3 (Pay & Review)
+            const SizedBox(height: 14),
 
             // EXACT WORKPLACE LOCATION PICKER (Required for Physical Shifts)
             if (_workMode == 'physical') ...[
@@ -896,6 +895,118 @@ class _PostShiftScreenState extends State<PostShiftScreen> {
               ),
               const SizedBox(height: 14),
             ],
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: () => setState(() => _stepIndex = 0),
+                    child: const Text('Back'),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  flex: 2,
+                  child: FilledButton(
+                    onPressed: () => setState(() => _stepIndex = 2),
+                    child: const Text('Next: Pay & Review'),
+                  ),
+                ),
+              ],
+            ),
+            ],
+
+            // STEP 3: PAY & REVIEW (Total Cost, Perks, Visibility, Urgent Toggle)
+            if (_stepIndex == 2) ...[
+              const _FieldLabel('Pay Type (LKR)'),
+              Row(
+                children: [
+                  Expanded(
+                    child: ChoiceChip(
+                      label: const Center(child: Text('Daily Shift Pay')),
+                      selected: _payRateType == 'daily',
+                      onSelected: (_) => setState(() {
+                        _payRateType = 'daily';
+                        if (_payCtrl.text == '500') _payCtrl.text = '3200';
+                      }),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: ChoiceChip(
+                      label: const Center(child: Text('Hourly Rate')),
+                      selected: _payRateType == 'hourly',
+                      onSelected: (_) => setState(() {
+                        _payRateType = 'hourly';
+                        if (_payCtrl.text == '3200') _payCtrl.text = '500';
+                      }),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: _payCtrl,
+                keyboardType: TextInputType.number,
+                onChanged: (_) => setState(() {}),
+                decoration: InputDecoration(
+                  labelText: _payRateType == 'hourly'
+                      ? 'Hourly Pay (LKR / hr)'
+                      : 'Shift Pay per Worker (LKR)',
+                  prefixText: 'Rs.\u00A0',
+                  hintText: _payRateType == 'hourly' ? '500' : '3200',
+                ),
+              ),
+              const SizedBox(height: 12),
+
+              // Live Total Crew Cost Review Card
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: Ez.moneySoft,
+                  borderRadius: BorderRadius.circular(Ez.rCard),
+                  border: Border.all(color: const Color(0xFFA7F3D0)),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(
+                      Icons.payments_outlined,
+                      color: Ez.money,
+                      size: 22,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            'Estimated Total Crew Cost',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: Ez.money,
+                            ),
+                          ),
+                          Text(
+                            '${slots < 1 ? 1 : slots} worker${slots == 1 ? '' : 's'} × ${Formatters.lkr(perWorkerPay)} (${_durationHours.toStringAsFixed(_durationHours % 1 == 0 ? 0 : 1)}h)',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: Ez.inkSecondary,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Text(
+                      Formatters.lkr(totalShiftCost),
+                      softWrap: false,
+                      style: EzText.moneyInline.copyWith(fontSize: 19),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
 
             // Shift Visibility Selector (Public / Favorites First / Private Only)
             const _FieldLabel('Shift Visibility'),
@@ -1149,15 +1260,15 @@ class _PostShiftScreenState extends State<PostShiftScreen> {
             ),
             const SizedBox(height: 8),
             _ToggleTile(
-              icon: Icons.bolt_rounded,
-              label: 'Instant Payout (Same Day)',
+              icon: Icons.payments_outlined,
+              label: 'Same-Day Direct Pay (Cash / Bank)',
               value: _instantPayout,
               onChanged: (v) => setState(() => _instantPayout = v),
             ),
             const SizedBox(height: 8),
             _ToggleTile(
-              icon: Icons.notification_important_outlined,
-              label: 'Urgent Shift Alert',
+              icon: Icons.bolt_rounded,
+              label: 'Urgent Shift Surge Badge',
               value: _isUrgent,
               onChanged: (v) => setState(() => _isUrgent = v),
             ),
@@ -1165,16 +1276,16 @@ class _PostShiftScreenState extends State<PostShiftScreen> {
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
               decoration: BoxDecoration(
-                color: AppColors.surface,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: AppColors.border),
+                color: Ez.surface,
+                borderRadius: BorderRadius.circular(Ez.rControl),
+                border: Border.all(color: Ez.divider),
               ),
               child: Row(
                 children: [
                   const Icon(
                     Icons.event_repeat_rounded,
                     size: 20,
-                    color: AppColors.textPrimary,
+                    color: Ez.ink,
                   ),
                   const SizedBox(width: 10),
                   const Expanded(
@@ -1192,9 +1303,9 @@ class _PostShiftScreenState extends State<PostShiftScreen> {
                         Text(
                           'Off by default — when enabled, unconfirmed workers are auto-released 2h before start and Standby alerts trigger automatically.',
                           style: TextStyle(
-                            fontSize: 11,
-                            color: AppColors.textSecondary,
-                            height: 1.3,
+                            fontSize: 11.5,
+                            color: Ez.inkSecondary,
+                            height: 1.35,
                           ),
                         ),
                       ],
@@ -1202,7 +1313,7 @@ class _PostShiftScreenState extends State<PostShiftScreen> {
                   ),
                   Switch(
                     value: _autoReleaseUnconfirmed,
-                    activeTrackColor: AppColors.primary,
+                    activeTrackColor: Ez.primary,
                     thumbColor: const WidgetStatePropertyAll(Colors.white),
                     onChanged: (v) =>
                         setState(() => _autoReleaseUnconfirmed = v),
@@ -1210,52 +1321,40 @@ class _PostShiftScreenState extends State<PostShiftScreen> {
                 ],
               ),
             ),
-            const SizedBox(height: 14),
+            const SizedBox(height: 20),
 
-            TextField(
-              controller: _descCtrl,
-              maxLines: 3,
-              decoration: const InputDecoration(
-                labelText: 'Job Description',
-                hintText: 'Brief duties for the shift...',
-              ),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed:
+                        _submitting ? null : () => setState(() => _stepIndex = 1),
+                    child: const Text('Back'),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  flex: 2,
+                  child: FilledButton(
+                    onPressed: _submitting ? null : _submit,
+                    style: FilledButton.styleFrom(
+                      minimumSize: const Size(double.infinity, 52),
+                    ),
+                    child: _submitting
+                        ? const SizedBox(
+                            width: 22,
+                            height: 22,
+                            child: CircularProgressIndicator(
+                              color: Colors.white,
+                              strokeWidth: 2.5,
+                            ),
+                          )
+                        : const Text('Post Shift Now'),
+                  ),
+                ),
+              ],
             ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: _reqCtrl,
-              maxLines: 2,
-              decoration: const InputDecoration(
-                labelText: 'Requirements (Optional)',
-                hintText: 'e.g. Smart casual attire, uni students welcome',
-              ),
-            ),
-            const SizedBox(height: 22),
-
-            SizedBox(
-              height: 54,
-              child: ElevatedButton(
-                onPressed: _submitting ? null : _submit,
-                child: _submitting
-                    ? const SizedBox(
-                        width: 22,
-                        height: 22,
-                        child: CircularProgressIndicator(
-                            color: Colors.white, strokeWidth: 2.5),
-                      )
-                    : const Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Text(
-                            'Post Shift Now',
-                            style: TextStyle(
-                                fontSize: 16, fontWeight: FontWeight.w700),
-                          ),
-                          SizedBox(width: 8),
-                          Icon(Icons.chevron_right_rounded, size: 22),
-                        ],
-                      ),
-              ),
-            ),
+            ],
           ],
         ),
       ),

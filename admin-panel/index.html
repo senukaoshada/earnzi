@@ -5,217 +5,668 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>EarnZI Admin Panel — Verification & Moderation</title>
   <link rel="icon" type="image/png" href="earnzi_icon.png" />
-  <meta name="theme-color" content="#2563EB" />
+  <meta name="theme-color" content="#1D4ED8" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" />
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <style>
     :root {
       --primary: #2563EB;
-      --primary-dark: #1D4ED8;
-      --primary-soft: #EFF6FF;
-      --bg: #F6F8FA;
+      --primary-deep: #1D4ED8;
+      --indigo: #4338CA;
+      --money: #047857;
+      --money-soft: #ECFDF5;
+      --warning: #F59E0B;
+      --warning-soft: #FEF3C7;
+      --warning-fg: #92400E;
+      --danger: #BE123C;
+      --danger-soft: #FFE4E6;
+      --canvas: #F3F5FF;
       --surface: #FFFFFF;
-      --border: #E5E9EF;
-      --text: #0F172A;
-      --muted: #64748B;
-      --danger: #EF4444;
-      --danger-soft: #FEE2E2;
-      --amber: #B45309;
-      --amber-soft: #FEF3C7;
-      --blue: #4F46E5;
-      --blue-soft: #EEF2FF;
+      --tint: #E8EDFF;
+      --ink: #0F172A;
+      --ink-secondary: #475569;
+      --ink-muted: #64748B;
+      --control-border: #7C87A6;
+      --divider: #DDE3F5;
+      --hero-grad: linear-gradient(135deg, #1D4ED8 0%, #4338CA 65%, #3730A3 100%);
+      --e1: 0 4px 12px rgba(30, 58, 138, 0.06);
+      --e2: 0 8px 24px rgba(30, 58, 138, 0.12);
+      --e3: 0 12px 32px rgba(30, 58, 138, 0.20);
     }
-    * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
-    body { background: var(--bg); color: var(--text); min-height: 100vh; }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+    }
+
+    body {
+      background: var(--canvas);
+      color: var(--ink);
+      min-height: 100vh;
+      line-height: 1.5;
+    }
+
     .hidden { display: none !important; }
+    .tabular { font-variant-numeric: tabular-nums; }
+    .nowrap { white-space: nowrap; }
 
     /* Brand */
-    .logo { display: inline-flex; align-items: center; gap: 10px; font-weight: 800; font-size: 20px; }
-    .logo-icon { width: 34px; height: 34px; border-radius: 9px; overflow: hidden; display: grid; place-items: center; }
+    .logo {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 800;
+      font-size: 20px;
+      letter-spacing: -0.3px;
+    }
+    .logo-icon {
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+      overflow: hidden;
+      display: grid;
+      place-items: center;
+      background: #fff;
+      flex-shrink: 0;
+    }
     .logo-icon img { width: 100%; height: 100%; object-fit: cover; display: block; }
-    .logo span.zi { color: var(--primary); }
+    .admin-pill {
+      padding: 4px 12px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.14);
+      border: 1px solid rgba(255, 255, 255, 0.28);
+      color: #FFFFFF;
+      font-size: 12px;
+      font-weight: 700;
+    }
 
-    /* Login Card */
-    .login-wrap { min-height: 100vh; display: grid; place-items: center; padding: 20px; }
-    .login-card { width: 100%; max-width: 410px; background: var(--surface); border: 1px solid var(--border); border-radius: 20px; padding: 30px; box-shadow: 0 12px 32px rgba(0,0,0,.05); }
-    .login-card h2 { margin: 18px 0 6px; font-size: 20px; }
-    .login-card p { color: var(--muted); font-size: 13.5px; margin-bottom: 18px; }
+    /* Login Card (Zero pre-filled / printed admin email!) */
+    .login-wrap {
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      padding: 20px;
+    }
+    .login-card {
+      width: 100%;
+      max-width: 420px;
+      background: var(--surface);
+      border: 1px solid var(--divider);
+      border-radius: 24px;
+      overflow: hidden;
+      box-shadow: var(--e3);
+    }
+    .login-hero {
+      background: var(--hero-grad);
+      padding: 18px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      color: #FFFFFF;
+    }
+    .login-body { padding: 26px 24px 28px; }
+    .login-body h2 { font-size: 22px; font-weight: 800; margin-bottom: 4px; }
+    .login-body p.sub { color: var(--ink-secondary); font-size: 14px; margin-bottom: 20px; }
 
     /* Form Controls */
-    label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 6px; color: var(--text); }
+    label {
+      display: block;
+      font-size: 13px;
+      font-weight: 700;
+      margin-bottom: 6px;
+      color: var(--ink);
+    }
+    .input-wrap {
+      position: relative;
+      margin-bottom: 14px;
+    }
     input, textarea, select {
-      width: 100%; padding: 11px 13px; border: 1px solid var(--border); border-radius: 10px;
-      font-size: 14px; outline: none; margin-bottom: 14px; background: #fff;
+      width: 100%;
+      min-height: 48px;
+      padding: 11px 14px;
+      border: 1.25px solid var(--control-border);
+      border-radius: 12px;
+      font-size: 14px;
+      color: var(--ink);
+      outline: none;
+      background: var(--surface);
+      transition: border-color 0.15s, box-shadow 0.15s;
     }
-    input:focus, textarea:focus { border-color: var(--primary); }
-    .btn {
-      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-      padding: 10px 16px; border-radius: 10px; border: none; font-size: 13.5px;
-      font-weight: 700; cursor: pointer; transition: .15s;
+    input:focus, textarea:focus, select:focus {
+      border-color: var(--primary);
+      box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.14);
     }
-    .btn-primary { background: var(--primary); color: #fff; }
-    .btn-primary:hover { background: var(--primary-dark); }
-    .btn-danger { background: var(--danger); color: #fff; }
-    .btn-outline { background: #fff; color: var(--text); border: 1px solid var(--border); }
-    .btn-outline:hover { background: var(--bg); }
-    .btn-sm { padding: 7px 12px; font-size: 12.5px; border-radius: 8px; }
-    .btn-full { width: 100%; padding: 12px; }
+    .pw-toggle {
+      position: absolute;
+      right: 6px;
+      top: 50%;
+      transform: translateY(-50%);
+      width: 36px;
+      height: 36px;
+      border: none;
+      background: transparent;
+      color: var(--ink-secondary);
+      cursor: pointer;
+      display: grid;
+      place-items: center;
+      border-radius: 8px;
+    }
+    .pw-toggle:hover { background: var(--canvas); color: var(--ink); }
 
-    /* Top Nav */
-    header {
-      background: var(--surface); border-bottom: 1px solid var(--border);
-      padding: 14px 24px; display: flex; align-items: center; justify-content: space-between; gap: 12px;
-      position: sticky; top: 0; z-index: 20;
+    .mfa-notice {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 11px 13px;
+      border-radius: 12px;
+      background: var(--canvas);
+      border: 1px solid var(--divider);
+      color: var(--ink-secondary);
+      font-size: 13px;
+      font-weight: 600;
+      margin-bottom: 18px;
     }
-    .header-right { display: flex; align-items: center; gap: 12px; font-size: 13.5px; color: var(--muted); }
-    .container { max-width: 1160px; margin: 0 auto; padding: 22px 18px 60px; }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      min-height: 48px;
+      padding: 11px 18px;
+      border-radius: 12px;
+      border: none;
+      font-size: 14px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: background 0.15s, transform 0.15s;
+    }
+    .btn:disabled { opacity: 0.6; cursor: not-allowed; }
+    .btn-primary { background: var(--primary); color: #FFFFFF; }
+    .btn-primary:hover:not(:disabled) { background: var(--primary-deep); }
+    .btn-money { background: var(--money); color: #FFFFFF; }
+    .btn-money:hover:not(:disabled) { background: #065F46; }
+    .btn-danger { background: var(--danger); color: #FFFFFF; }
+    .btn-danger:hover:not(:disabled) { background: #9F1239; }
+    .btn-outline {
+      background: var(--surface);
+      color: var(--ink);
+      border: 1.25px solid var(--control-border);
+    }
+    .btn-outline:hover:not(:disabled) { background: var(--canvas); }
+    .btn-on-hero {
+      background: rgba(255, 255, 255, 0.14);
+      color: #FFFFFF;
+      border: 1px solid rgba(255, 255, 255, 0.35);
+      min-height: 38px;
+      padding: 7px 14px;
+      font-size: 13px;
+    }
+    .btn-on-hero:hover { background: rgba(255, 255, 255, 0.24); }
+    .btn-sm { min-height: 38px; padding: 7px 13px; font-size: 13px; }
+    .btn-full { width: 100%; }
+
+    .inline-msg { font-size: 13px; font-weight: 600; margin-top: 12px; }
+    .inline-msg.err { color: var(--danger); }
+    .inline-msg.ok { color: var(--money); }
+
+    /* Dashboard Header (One gradient surface per viewport) */
+    header.dash-header {
+      background: var(--hero-grad);
+      color: #FFFFFF;
+      padding: 16px 24px;
+      position: sticky;
+      top: 0;
+      z-index: 30;
+      box-shadow: var(--e2);
+    }
+    .dash-header-inner {
+      max-width: 1180px;
+      margin: 0 auto;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .header-right {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 13px;
+      color: rgba(255, 255, 255, 0.9);
+      flex-wrap: wrap;
+    }
+
+    .container {
+      max-width: 1180px;
+      margin: 0 auto;
+      padding: 20px 16px 64px;
+    }
 
     /* KPI Stats */
-    .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 14px; margin-bottom: 22px; }
-    .stat-card { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 18px; }
-    .stat-card .label { font-size: 12.5px; color: var(--muted); font-weight: 600; }
-    .stat-card .value { font-size: 28px; font-weight: 900; margin-top: 6px; }
-    .stat-card .value.green { color: var(--primary); }
-    .stat-card .value.amber { color: var(--amber); }
-    .stat-card .value.red { color: var(--danger); }
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+      gap: 12px;
+      margin-bottom: 20px;
+    }
+    .stat-card {
+      background: var(--surface);
+      border: 1px solid var(--divider);
+      border-radius: 16px;
+      padding: 16px;
+      box-shadow: var(--e1);
+    }
+    .stat-card .label { font-size: 12.5px; color: var(--ink-secondary); font-weight: 600; }
+    .stat-card .value { font-size: 28px; font-weight: 800; margin-top: 4px; font-variant-numeric: tabular-nums; }
+    .stat-card .value.primary { color: var(--primary-deep); }
+    .stat-card .value.money { color: var(--money); }
+    .stat-card .value.amber { color: var(--warning-fg); }
+    .stat-card .value.danger { color: var(--danger); }
 
     /* Tabs */
-    .tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 18px; }
-    .tab {
-      padding: 9px 16px; border-radius: 99px; border: 1px solid var(--border);
-      background: var(--surface); color: var(--text); font-weight: 600; font-size: 13.5px; cursor: pointer;
+    .tabs {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-bottom: 18px;
     }
-    .tab.active { background: var(--primary); color: #fff; border-color: var(--primary); }
+    .tab {
+      min-height: 40px;
+      padding: 8px 16px;
+      border-radius: 999px;
+      border: 1.25px solid var(--divider);
+      background: var(--surface);
+      color: var(--ink-secondary);
+      font-weight: 700;
+      font-size: 13.5px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .tab.active {
+      background: var(--primary);
+      color: #FFFFFF;
+      border-color: var(--primary);
+    }
+    .tab-badge {
+      background: var(--danger);
+      color: #FFFFFF;
+      font-size: 11px;
+      font-weight: 800;
+      padding: 1px 7px;
+      border-radius: 999px;
+    }
 
     /* Cards & Lists */
-    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 18px; margin-bottom: 14px; }
-    .row-between { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-    .pill { display: inline-block; padding: 4px 10px; border-radius: 8px; font-size: 11.5px; font-weight: 700; }
-    .pill-green { background: var(--primary-soft); color: var(--primary-dark); }
-    .pill-amber { background: var(--amber-soft); color: var(--amber); }
-    .pill-red { background: var(--danger-soft); color: var(--danger); }
-    .pill-blue { background: var(--blue-soft); color: var(--blue); }
-
-    .docs-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-top: 14px; }
-    .doc-box { border: 1px solid var(--border); border-radius: 12px; padding: 10px; background: var(--bg); }
-    .doc-box h5 { font-size: 12px; color: var(--muted); margin-bottom: 8px; text-transform: uppercase; letter-spacing: .4px; }
-    .doc-box img { width: 100%; max-height: 240px; object-fit: contain; border-radius: 8px; background: #fff; cursor: zoom-in; }
-    .empty { text-align: center; padding: 40px 20px; color: var(--muted); background: var(--surface); border: 1px solid var(--border); border-radius: 16px; }
-    .toast {
-      position: fixed; bottom: 20px; right: 20px; background: var(--text); color: #fff;
-      padding: 12px 18px; border-radius: 12px; font-size: 13.5px; font-weight: 600; z-index: 99;
-      box-shadow: 0 10px 24px rgba(0,0,0,.2);
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--divider);
+      border-radius: 16px;
+      padding: 16px;
+      margin-bottom: 12px;
+      box-shadow: var(--e1);
     }
-    .meta { font-size: 13px; color: var(--muted); margin-top: 4px; }
+    .row-between {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 700;
+    }
+    .pill-blue { background: var(--tint); color: var(--primary-deep); }
+    .pill-money { background: var(--money-soft); color: var(--money); }
+    .pill-amber { background: var(--warning-soft); color: var(--warning-fg); }
+    .pill-danger { background: var(--danger-soft); color: var(--danger); }
+
+    .meta { font-size: 13px; color: var(--ink-secondary); margin-top: 4px; }
     .actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
+
+    /* Watermarked Private NIC Viewer */
+    .docs-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+      gap: 12px;
+      margin-top: 14px;
+    }
+    .doc-box {
+      border: 1px solid var(--divider);
+      border-radius: 12px;
+      padding: 10px;
+      background: var(--canvas);
+    }
+    .doc-box h5 {
+      font-size: 12px;
+      color: var(--ink-secondary);
+      margin-bottom: 8px;
+      font-weight: 700;
+    }
+    .wm-wrap {
+      position: relative;
+      border-radius: 10px;
+      overflow: hidden;
+      background: #FFFFFF;
+      user-select: none;
+    }
+    .wm-wrap img {
+      width: 100%;
+      max-height: 250px;
+      object-fit: contain;
+      display: block;
+    }
+    .wm-overlay {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      display: grid;
+      place-items: center;
+      background: repeating-linear-gradient(
+        -28deg,
+        transparent,
+        transparent 38px,
+        rgba(15, 23, 42, 0.05) 38px,
+        rgba(15, 23, 42, 0.05) 40px
+      );
+    }
+    .wm-text {
+      transform: rotate(-22deg);
+      color: rgba(15, 23, 42, 0.28);
+      font-size: 11px;
+      font-weight: 800;
+      text-align: center;
+      line-height: 1.4;
+      padding: 4px 8px;
+      background: rgba(255, 255, 255, 0.35);
+      border-radius: 6px;
+    }
+
+    /* Reject Reason Modal */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.48);
+      display: grid;
+      place-items: center;
+      padding: 16px;
+      z-index: 60;
+    }
+    .modal-card {
+      background: var(--surface);
+      border-radius: 24px;
+      max-width: 440px;
+      width: 100%;
+      padding: 22px;
+      box-shadow: var(--e3);
+    }
+    .modal-card h3 { font-size: 18px; font-weight: 800; margin-bottom: 8px; }
+
+    .empty {
+      text-align: center;
+      padding: 40px 20px;
+      color: var(--ink-secondary);
+      background: var(--surface);
+      border: 1px solid var(--divider);
+      border-radius: 16px;
+      box-shadow: var(--e1);
+    }
+
+    .toast {
+      position: fixed;
+      bottom: 20px;
+      right: 20px;
+      background: var(--ink);
+      color: #FFFFFF;
+      padding: 12px 18px;
+      border-radius: 12px;
+      font-size: 13.5px;
+      font-weight: 600;
+      z-index: 99;
+      box-shadow: var(--e3);
+    }
   </style>
 </head>
 <body>
 
-  <!-- LOGIN VIEW -->
+  <!-- LOGIN VIEW (P0 Fixed: No pre-filled email, no printed address, MFA ready, rate-limited) -->
   <div id="loginView" class="login-wrap">
     <div class="login-card">
-      <div class="logo">
-        <div class="logo-icon"><img src="earnzi_icon.png" alt="EarnZI" /></div>
-        <div>Earn<span class="zi">ZI</span> <small style="font-size:12px;color:var(--muted);font-weight:600">Admin</small></div>
+      <div class="login-hero">
+        <div class="logo">
+          <div class="logo-icon"><img src="earnzi_icon.png" alt="EarnZI" /></div>
+          <div>EarnZI</div>
+        </div>
+        <span class="admin-pill">Admin</span>
       </div>
-      <h2>Admin Sign In</h2>
-      <p>Sign in with your EarnZI Admin account (<code>senukaoshada777@gmail.com</code>) to approve NIC verifications and moderate shifts.</p>
-      <label for="email">Admin Email</label>
-      <input id="email" type="email" value="senukaoshada777@gmail.com" placeholder="senukaoshada777@gmail.com" />
-      <label for="password">Password</label>
-      <input id="password" type="password" placeholder="Enter your password" style="margin-bottom:6px" />
-      <div style="text-align:right;margin-bottom:14px">
-        <a href="javascript:void(0)" onclick="adminForgotPassword()" style="font-size:12.5px;font-weight:600;color:var(--primary-dark);text-decoration:none">🔑 Forgot Password?</a>
+
+      <div class="login-body">
+        <!-- Step 1: Credentials -->
+        <div id="loginStep1">
+          <h2>Admin Sign In</h2>
+          <p class="sub">Sign in with your admin account.</p>
+
+          <form id="adminLoginForm" autocomplete="on" onsubmit="adminLogin(event)">
+            <label for="email">Admin Email</label>
+            <div class="input-wrap">
+              <input id="email" name="email" type="email" autocomplete="username" placeholder="Enter admin email" required />
+            </div>
+
+            <label for="password">Password</label>
+            <div class="input-wrap" style="margin-bottom:6px">
+              <input id="password" name="password" type="password" autocomplete="current-password" placeholder="Enter your password" style="padding-right:46px" required />
+              <button type="button" class="pw-toggle" aria-label="Toggle password visibility" onclick="togglePasswordVisibility()">
+                <svg id="pwEyeIcon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/>
+                  <circle cx="12" cy="12" r="3"/>
+                </svg>
+              </button>
+            </div>
+
+            <div style="text-align:right;margin-bottom:14px">
+              <button type="button" onclick="adminForgotPassword()" style="background:none;border:none;font-size:13px;font-weight:700;color:var(--primary-deep);cursor:pointer;padding:6px 4px">
+                Forgot Password?
+              </button>
+            </div>
+
+            <div class="mfa-notice">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#475569" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+              </svg>
+              <span>MFA verification required on next step when enrolled</span>
+            </div>
+
+            <button id="loginBtn" type="submit" class="btn btn-primary btn-full">Sign In to Admin Panel</button>
+          </form>
+        </div>
+
+        <!-- Step 2: MFA Challenge (shown automatically if TOTP factor is enrolled) -->
+        <div id="loginStepMfa" class="hidden">
+          <h2>Verify MFA Code</h2>
+          <p class="sub">Enter the 6-digit code from your authenticator app.</p>
+          <form onsubmit="verifyAdminMfa(event)">
+            <label for="mfaCode">Authenticator Code</label>
+            <div class="input-wrap">
+              <input id="mfaCode" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="000000" required />
+            </div>
+            <button id="mfaBtn" type="submit" class="btn btn-primary btn-full">Verify &amp; Continue</button>
+          </form>
+        </div>
+
+        <p id="loginErr" class="inline-msg err"></p>
+        <p id="loginOk" class="inline-msg ok"></p>
       </div>
-      <button id="loginBtn" class="btn btn-primary btn-full" onclick="adminLogin()">Sign In to Admin Panel</button>
-      <p id="loginErr" style="color:var(--danger);margin-top:12px;margin-bottom:0;font-weight:600"></p>
-      <p id="loginOk" style="color:#16A34A;margin-top:12px;margin-bottom:0;font-weight:600"></p>
     </div>
   </div>
 
   <!-- DASHBOARD VIEW -->
   <div id="appView" class="hidden">
-    <header>
-      <div class="logo">
-        <div class="logo-icon"><img src="earnzi_icon.png" alt="EarnZI" /></div>
-        <div>Earn<span class="zi">ZI</span> <small style="font-size:12px;color:var(--muted);font-weight:600">Admin Control</small></div>
-      </div>
-      <div class="header-right">
-        <span id="adminEmailLabel"></span>
-        <button class="btn btn-outline btn-sm" onclick="refreshAll()">↻ Refresh</button>
-        <button class="btn btn-outline btn-sm" onclick="adminLogout()">Sign Out</button>
+    <header class="dash-header">
+      <div class="dash-header-inner">
+        <div class="logo">
+          <div class="logo-icon"><img src="earnzi_icon.png" alt="EarnZI" /></div>
+          <div>EarnZI</div>
+          <span class="admin-pill">Admin Control</span>
+        </div>
+        <div class="header-right">
+          <span id="adminEmailLabel"></span>
+          <button class="btn btn-on-hero" onclick="refreshAll()">Refresh</button>
+          <button class="btn btn-on-hero" onclick="adminLogout()">Sign Out</button>
+        </div>
       </div>
     </header>
 
     <div class="container">
       <!-- KPI CARDS -->
       <div class="stats">
-        <div class="stat-card"><div class="label">Total Users</div><div id="statUsers" class="value">—</div></div>
-        <div class="stat-card"><div class="label">Pending NIC Verifications</div><div id="statPendingVer" class="value amber">—</div></div>
+        <div class="stat-card"><div class="label">Pending Verifications</div><div id="statPendingVer" class="value amber">—</div></div>
+        <div class="stat-card"><div class="label">Open Disputes &amp; Reports</div><div id="statDisputes" class="value danger">—</div></div>
         <div class="stat-card"><div class="label">Pending Employer Shifts</div><div id="statPendingShifts" class="value amber">—</div></div>
-        <div class="stat-card"><div class="label">Live Open Shifts</div><div id="statOpenShifts" class="value green">—</div></div>
-        <div class="stat-card"><div class="label">Reported Shifts</div><div id="statReported" class="value red">—</div></div>
+        <div class="stat-card"><div class="label">Live Open Shifts</div><div id="statOpenShifts" class="value money">—</div></div>
+        <div class="stat-card"><div class="label">Total Users</div><div id="statUsers" class="value primary">—</div></div>
       </div>
 
-      <!-- TABS -->
+      <!-- TABS (Verifications, Disputes, Shifts, Users, Audit Log, APK Control) -->
       <div class="tabs">
-        <button class="tab active" data-tab="verifications" onclick="switchTab('verifications')">🪪 Pending Verifications</button>
-        <button class="tab" data-tab="shifts" onclick="switchTab('shifts')">📋 Pending & Reported Shifts</button>
-        <button class="tab" data-tab="users" onclick="switchTab('users')">👥 All Users</button>
-        <button class="tab" data-tab="config" onclick="switchTab('config')">📱 APK Update Control</button>
+        <button class="tab active" data-tab="verifications" onclick="switchTab('verifications')">
+          Verifications <span id="badgeVer" class="tab-badge hidden">0</span>
+        </button>
+        <button class="tab" data-tab="disputes" onclick="switchTab('disputes')">
+          Disputes <span id="badgeDisp" class="tab-badge hidden">0</span>
+        </button>
+        <button class="tab" data-tab="shifts" onclick="switchTab('shifts')">
+          Shifts <span id="badgeShifts" class="tab-badge hidden">0</span>
+        </button>
+        <button class="tab" data-tab="users" onclick="switchTab('users')">Users</button>
+        <button class="tab" data-tab="audit" onclick="switchTab('audit')">Audit Log</button>
+        <button class="tab" data-tab="config" onclick="switchTab('config')">APK Update Control</button>
       </div>
 
-      <!-- TAB 1: VERIFICATIONS -->
       <section id="tab-verifications"></section>
-
-      <!-- TAB 2: SHIFTS -->
+      <section id="tab-disputes" class="hidden"></section>
       <section id="tab-shifts" class="hidden"></section>
-
-      <!-- TAB 3: USERS -->
       <section id="tab-users" class="hidden"></section>
+      <section id="tab-audit" class="hidden"></section>
 
-      <!-- TAB 4: APP CONFIG -->
       <section id="tab-config" class="hidden">
         <div class="card" style="max-width:600px">
-          <h3 style="margin-bottom:6px">Android APK Auto-Update Control</h3>
-          <p class="meta" style="margin-bottom:16px">Updating these values immediately notifies existing EarnZI APK users and updates the download button on your landing website.</p>
+          <h3 style="margin-bottom:6px">Android APK Update Control</h3>
+          <p class="meta" style="margin-bottom:16px">Control the landing download link, SHA-256 verification checksum, and optional in-app APK update prompt. (Shorebird Silent OTA patches deploy automatically without changing these values.)</p>
           <label for="cfgVersion">Latest Android Version</label>
-          <input id="cfgVersion" placeholder="1.0.0" />
-          <label for="cfgApkUrl">Direct APK Download URL (GitHub Release / R2)</label>
-          <input id="cfgApkUrl" placeholder="https://github.com/.../earnzi-v1.0.0.apk" />
+          <input id="cfgVersion" placeholder="1.0.11" style="margin-bottom:14px" />
+          <label for="cfgApkUrl">Direct Signed APK Download URL (HTTPS)</label>
+          <input id="cfgApkUrl" placeholder="https://github.com/..." style="margin-bottom:14px" />
+          <label for="cfgSha256">APK SHA-256 Checksum (Optional, displayed on Landing)</label>
+          <input id="cfgSha256" placeholder="Published SHA-256 hex digest" style="margin-bottom:14px" />
           <label for="cfgForce">Force Update?</label>
-          <select id="cfgForce">
+          <select id="cfgForce" style="margin-bottom:14px">
             <option value="false">No (Optional update popup)</option>
             <option value="true">Yes (Force update)</option>
           </select>
           <label for="cfgAnnouncement">Top Banner Announcement (Optional)</label>
-          <input id="cfgAnnouncement" placeholder="e.g. New Colombo weekend shifts live!" />
+          <input id="cfgAnnouncement" placeholder="e.g. New Colombo weekend shifts live!" style="margin-bottom:16px" />
           <button class="btn btn-primary" onclick="saveAppConfig()">Save App Config</button>
         </div>
       </section>
     </div>
   </div>
 
+  <!-- Reject Reason Modal -->
+  <div id="rejectModal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <h3>Reject Verification</h3>
+      <p class="meta" style="margin-bottom:14px">Select or enter a clear reason shown to the user so they can re-submit.</p>
+      <label for="rejectPreset">Common Reason</label>
+      <select id="rejectPreset" style="margin-bottom:12px" onchange="applyRejectPreset()">
+        <option value="NIC photo is blurry or cropped. Please upload clear front and back photos.">Blurry or cropped NIC photo</option>
+        <option value="NIC number does not match the uploaded document.">NIC number mismatch</option>
+        <option value="Business proof or Student ID is unclear. Please re-upload.">Unclear supporting document</option>
+        <option value="">Custom reason...</option>
+      </select>
+      <label for="rejectReasonInput">Message to User</label>
+      <textarea id="rejectReasonInput" rows="3" style="margin-bottom:16px"></textarea>
+      <div style="display:flex;gap:10px;justify-content:flex-end">
+        <button class="btn btn-outline btn-sm" onclick="closeRejectModal()">Cancel</button>
+        <button class="btn btn-danger btn-sm" onclick="confirmRejectVerification()">Reject Verification</button>
+      </div>
+    </div>
+  </div>
+
   <div id="toast" class="toast hidden"></div>
 
   <script>
-    // Live EarnZI Backend Credentials
     const SUPABASE_URL = 'https://tfkxpwebcsdmwairlqzr.supabase.co';
     const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InRma3hwd2ViY3NkbXdhaXJscXpyIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTc4NDMwODgsImV4cCI6MjExMzQxOTA4OH0.cdZH0LJ5EGe7m1rNH-una1xtH6yiMMn4BefX5--hlFc';
     const R2_WORKER_URL = 'https://earnzi-r2-worker.senukaoshada777.workers.dev';
 
     const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
     let currentSession = null;
+    let currentAdminEmail = '';
+    let pendingMfaFactorId = null;
+    let pendingRejectUserId = null;
+    let failedAttempts = 0;
+    let lockedUntil = 0;
+    const sessionAuditLog = [];
 
     function showToast(msg) {
       const t = document.getElementById('toast');
       t.textContent = msg;
       t.classList.remove('hidden');
-      setTimeout(() => t.classList.add('hidden'), 3200);
+      setTimeout(() => t.classList.add('hidden'), 3400);
     }
 
     function esc(s) {
       return String(s ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+    }
+
+    function togglePasswordVisibility() {
+      const pw = document.getElementById('password');
+      pw.type = pw.type === 'password' ? 'text' : 'password';
+    }
+
+    function waitingDuration(isoDate) {
+      if (!isoDate) return 'Waiting time unknown';
+      const ms = Math.max(0, Date.now() - new Date(isoDate).getTime());
+      const mins = Math.floor(ms / 60000);
+      if (mins < 60) return `Waiting ${mins}m`;
+      const hrs = Math.floor(mins / 60);
+      if (hrs < 24) return `Waiting ${hrs}h ${mins % 60}m`;
+      const days = Math.floor(hrs / 24);
+      return `Waiting ${days}d ${hrs % 24}h`;
+    }
+
+    async function recordAudit(action, targetId, detail) {
+      const entry = {
+        at: new Date().toISOString(),
+        admin: currentAdminEmail || 'admin',
+        action,
+        targetId,
+        detail
+      };
+      sessionAuditLog.unshift(entry);
+      renderAuditLog();
+      // Attempt server-side audit log if table exists (non-blocking)
+      try {
+        await sb.from('admin_audit_logs').insert({
+          admin_id: currentSession?.user?.id,
+          action,
+          target_id: targetId,
+          detail
+        });
+      } catch (_) {}
     }
 
     async function init() {
@@ -223,17 +674,98 @@
       if (session) await verifyAndEnter(session);
     }
 
-    async function adminLogin() {
-      const email = document.getElementById('email').value.trim();
-      const password = document.getElementById('password').value;
+    async function adminLogin(ev) {
+      if (ev) ev.preventDefault();
       const errEl = document.getElementById('loginErr');
       const okEl = document.getElementById('loginOk');
+      const btn = document.getElementById('loginBtn');
       errEl.textContent = '';
-      if (okEl) okEl.textContent = '';
+      okEl.textContent = '';
+
+      if (Date.now() < lockedUntil) {
+        const secs = Math.ceil((lockedUntil - Date.now()) / 1000);
+        errEl.textContent = `Too many failed attempts. Please wait ${secs}s before trying again.`;
+        return;
+      }
+
+      const email = document.getElementById('email').value.trim();
+      const password = document.getElementById('password').value;
+      if (!email || !password) {
+        errEl.textContent = 'Please enter both your admin email and password.';
+        return;
+      }
+
+      btn.disabled = true;
+      btn.textContent = 'Signing in...';
 
       const { data, error } = await sb.auth.signInWithPassword({ email, password });
-      if (error) { errEl.textContent = error.message; return; }
+      if (error) {
+        failedAttempts += 1;
+        if (failedAttempts >= 5) {
+          lockedUntil = Date.now() + 60000;
+          failedAttempts = 0;
+        }
+        // Generic non-enumerating sign-in error
+        errEl.textContent = 'Invalid admin credentials or access denied.';
+        btn.disabled = false;
+        btn.textContent = 'Sign In to Admin Panel';
+        return;
+      }
+
+      // Check Supabase MFA status (TOTP) if enrolled
+      try {
+        const { data: aal } = await sb.auth.mfa.getAuthenticatorAssuranceLevel();
+        const { data: factors } = await sb.auth.mfa.listFactors();
+        const verifiedTotp = (factors?.totp || []).find(f => f.status === 'verified');
+        if (verifiedTotp && aal?.currentLevel !== 'aal2') {
+          pendingMfaFactorId = verifiedTotp.id;
+          document.getElementById('loginStep1').classList.add('hidden');
+          document.getElementById('loginStepMfa').classList.remove('hidden');
+          btn.disabled = false;
+          btn.textContent = 'Sign In to Admin Panel';
+          return;
+        }
+      } catch (_) {}
+
+      btn.disabled = false;
+      btn.textContent = 'Sign In to Admin Panel';
       await verifyAndEnter(data.session);
+    }
+
+    async function verifyAdminMfa(ev) {
+      ev.preventDefault();
+      const code = document.getElementById('mfaCode').value.trim();
+      const errEl = document.getElementById('loginErr');
+      const btn = document.getElementById('mfaBtn');
+      errEl.textContent = '';
+      if (!pendingMfaFactorId || code.length !== 6) {
+        errEl.textContent = 'Enter a valid 6-digit authenticator code.';
+        return;
+      }
+      btn.disabled = true;
+      btn.textContent = 'Verifying...';
+      const { data: challenge, error: chErr } = await sb.auth.mfa.challenge({ factorId: pendingMfaFactorId });
+      if (chErr) {
+        errEl.textContent = 'MFA challenge failed. Please try again.';
+        btn.disabled = false;
+        btn.textContent = 'Verify & Continue';
+        return;
+      }
+      const { error: verErr } = await sb.auth.mfa.verify({
+        factorId: pendingMfaFactorId,
+        challengeId: challenge.id,
+        code
+      });
+      if (verErr) {
+        errEl.textContent = 'Invalid verification code.';
+        btn.disabled = false;
+        btn.textContent = 'Verify & Continue';
+        return;
+      }
+      const { data: { session } } = await sb.auth.getSession();
+      btn.disabled = false;
+      btn.textContent = 'Verify & Continue';
+      if (session) await verifyAndEnter(session);
     }
 
     async function adminForgotPassword() {
@@ -241,33 +773,33 @@
       const errEl = document.getElementById('loginErr');
       const okEl = document.getElementById('loginOk');
       errEl.textContent = '';
-      if (okEl) okEl.textContent = '';
+      okEl.textContent = '';
 
       if (!email || !email.includes('@')) {
-        errEl.textContent = 'Enter your admin email address first.';
+        errEl.textContent = 'Enter your email address above first.';
         return;
       }
-      const { error } = await sb.auth.resetPasswordForEmail(email, {
+      await sb.auth.resetPasswordForEmail(email, {
         redirectTo: 'https://earnzi.pages.dev/reset-password/'
-      });
-      if (error) {
-        errEl.textContent = error.message;
-        return;
-      }
-      if (okEl) okEl.textContent = 'Reset link sent to ' + email + '. Check your inbox (and Spam folder).';
+      }).catch(() => {});
+      // Never reveal whether an account exists for the email
+      okEl.textContent = 'If an admin account exists for that email, a password reset link has been sent.';
     }
 
     async function verifyAndEnter(session) {
       const { data: profile } = await sb.from('profiles').select('role, email').eq('id', session.user.id).maybeSingle();
       if (!profile || profile.role !== 'admin') {
         await sb.auth.signOut();
-        document.getElementById('loginErr').textContent = 'Access Denied: This account is not an EarnZI Admin. Run the admin promotion SQL in seed_demo.sql first.';
+        document.getElementById('loginErr').textContent = 'Invalid admin credentials or access denied.';
         return;
       }
+      failedAttempts = 0;
       currentSession = session;
-      document.getElementById('adminEmailLabel').textContent = profile.email || session.user.email;
+      currentAdminEmail = profile.email || session.user.email || '';
+      document.getElementById('adminEmailLabel').textContent = currentAdminEmail;
       document.getElementById('loginView').classList.add('hidden');
       document.getElementById('appView').classList.remove('hidden');
+      await recordAudit('ADMIN_SIGN_IN', session.user.id, 'Authenticated into Admin Control Panel');
       await refreshAll();
     }
 
@@ -278,41 +810,62 @@
 
     function switchTab(name) {
       document.querySelectorAll('.tab').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
-      ['verifications', 'shifts', 'users', 'config'].forEach(t => {
+      ['verifications', 'disputes', 'shifts', 'users', 'audit', 'config'].forEach(t => {
         document.getElementById('tab-' + t).classList.toggle('hidden', t !== name);
       });
     }
 
     async function refreshAll() {
-      const [{ data: profiles }, { data: shifts }, { data: configRows }] = await Promise.all([
-        sb.from('profiles').select('*').order('created_at', { ascending: false }),
-        sb.from('shifts').select('*, employer:profiles!shifts_employer_id_fkey(full_name, business_name, email, phone)').order('created_at', { ascending: false }),
-        sb.from('app_config').select('*')
+      const [profRes, shiftRes, cfgRes, earnRes] = await Promise.all([
+        sb.from('profiles').select('*').order('created_at', { ascending: true }),
+        sb.from('shifts').select('*, employer:profiles!shifts_employer_id_fkey(full_name, business_name, email, phone)').order('created_at', { ascending: true }),
+        sb.from('app_config').select('*'),
+        sb.from('earnings').select('*, worker:profiles!earnings_worker_id_fkey(full_name, phone), shift:shifts(title, venue_name, shift_date)').eq('status', 'issue_reported').order('created_at', { ascending: true })
       ]);
 
-      const allProfiles = profiles || [];
-      const allShifts = shifts || [];
-      const pendingVer = allProfiles.filter(p => p.verification_status === 'pending');
-      const pendingShifts = allShifts.filter(s => s.status === 'pending_approval' || s.report_count > 0);
+      const allProfiles = profRes.data || [];
+      const allShifts = shiftRes.data || [];
+      const disputedEarnings = earnRes.data || [];
+
+      // Oldest first for Verifications queue
+      const pendingVer = allProfiles
+        .filter(p => p.verification_status === 'pending')
+        .sort((a, b) => new Date(a.updated_at || a.created_at) - new Date(b.updated_at || b.created_at));
+
+      const reportedShifts = allShifts.filter(s => (s.report_count || 0) > 0);
+      const pendingShifts = allShifts.filter(s => s.status === 'pending_approval');
       const openShifts = allShifts.filter(s => s.status === 'open');
-      const reportedShifts = allShifts.filter(s => s.report_count > 0);
+      const disputeTotal = disputedEarnings.length + reportedShifts.length;
 
       document.getElementById('statUsers').textContent = allProfiles.length;
       document.getElementById('statPendingVer').textContent = pendingVer.length;
-      document.getElementById('statPendingShifts').textContent = allShifts.filter(s => s.status === 'pending_approval').length;
+      document.getElementById('statDisputes').textContent = disputeTotal;
+      document.getElementById('statPendingShifts').textContent = pendingShifts.length;
       document.getElementById('statOpenShifts').textContent = openShifts.length;
-      document.getElementById('statReported').textContent = reportedShifts.length;
+
+      updateBadge('badgeVer', pendingVer.length);
+      updateBadge('badgeDisp', disputeTotal);
+      updateBadge('badgeShifts', pendingShifts.length);
 
       renderVerifications(pendingVer);
-      renderShifts(pendingShifts);
-      renderUsers(allProfiles);
-      renderConfig(configRows || []);
+      renderDisputes(disputedEarnings, reportedShifts);
+      renderShifts(pendingShifts, openShifts);
+      renderUsers([...allProfiles].reverse());
+      renderAuditLog();
+      renderConfig(cfgRes.data || []);
+    }
+
+    function updateBadge(id, count) {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.textContent = count > 9 ? '9+' : String(count);
+      el.classList.toggle('hidden', count <= 0);
     }
 
     function renderVerifications(list) {
       const el = document.getElementById('tab-verifications');
       if (!list.length) {
-        el.innerHTML = '<div class="empty">🎉 No pending NIC verifications right now!</div>';
+        el.innerHTML = '<div class="empty">All verifications reviewed. Queue is empty.</div>';
         return;
       }
       el.innerHTML = list.map(u => `
@@ -320,23 +873,24 @@
           <div class="row-between">
             <div>
               <strong style="font-size:16px">${esc(u.full_name)}</strong>
-              <span class="pill ${u.role === 'employer' ? 'pill-blue' : 'pill-green'}" style="margin-left:6px">${esc(u.role.toUpperCase())}</span>
-              ${u.is_uni_student ? `<span class="pill pill-blue" style="margin-left:4px">🎓 ${esc(u.university_name || 'Uni Student')}</span>` : ''}
-              ${u.business_name ? `<span class="pill pill-amber" style="margin-left:4px">🏢 ${esc(u.business_name)}</span>` : ''}
-              <div class="meta">${esc(u.email)} • ${esc(u.phone || 'No phone')} • ${esc(u.city || '')}</div>
+              <span class="pill pill-blue" style="margin-left:6px">${esc(u.role.toUpperCase())}</span>
+              <span class="pill pill-amber" style="margin-left:4px">${esc(waitingDuration(u.updated_at || u.created_at))}</span>
+              ${u.is_uni_student ? `<span class="pill pill-blue" style="margin-left:4px">Uni Student: ${esc(u.university_name || 'Yes')}</span>` : ''}
+              ${u.business_name ? `<span class="pill pill-amber" style="margin-left:4px">${esc(u.business_name)}</span>` : ''}
+              <div class="meta">${esc(u.email)} • ${esc(u.phone || 'No phone')} • ${esc(u.city || 'Sri Lanka')}</div>
             </div>
-            <button class="btn btn-outline btn-sm" onclick="loadPrivateDocs('${u.id}', ${esc(JSON.stringify({
+            <button class="btn btn-outline btn-sm" onclick="loadPrivateDocs('${u.id}', '${esc(u.full_name)}', ${esc(JSON.stringify({
               avatar: u.avatar_url || '',
               nic_front: u.nic_front_key || '',
               nic_back: u.nic_back_key || '',
               student_id: u.student_id_key || '',
               br_doc: u.br_doc_key || ''
-            }))})">🔓 View Private NIC Docs</button>
+            }))})">View Watermarked NIC Docs</button>
           </div>
           <div class="docs-grid hidden" id="docs-${u.id}"></div>
           <div class="actions">
-            <button class="btn btn-primary btn-sm" onclick="approveVerification('${u.id}')">✅ Approve & Verify</button>
-            <button class="btn btn-danger btn-sm" onclick="rejectVerification('${u.id}')">❌ Reject</button>
+            <button class="btn btn-money btn-sm" onclick="approveVerification('${u.id}', '${esc(u.full_name)}')">Approve &amp; Verify</button>
+            <button class="btn btn-danger btn-sm" onclick="openRejectModal('${u.id}')">Reject with Reason</button>
           </div>
         </div>
       `).join('');
@@ -346,28 +900,38 @@
       const resp = await fetch(`${R2_WORKER_URL}/private-doc?key=${encodeURIComponent(key)}`, {
         headers: { Authorization: `Bearer ${currentSession.access_token}` }
       });
-      if (!resp.ok) throw new Error('Could not load ' + key);
+      if (!resp.ok) throw new Error('Could not load private document');
       const blob = await resp.blob();
       return URL.createObjectURL(blob);
     }
 
-    async function loadPrivateDocs(userId, docs) {
+    async function loadPrivateDocs(userId, userName, docs) {
       const box = document.getElementById('docs-' + userId);
       box.classList.remove('hidden');
-      box.innerHTML = '<div class="meta">Loading encrypted private documents from Cloudflare R2...</div>';
+      box.innerHTML = '<div class="meta">Loading private R2 documents &amp; recording PDPA audit view...</div>';
+
+      await recordAudit('VIEW_PRIVATE_NIC', userId, `Viewed encrypted verification documents for ${userName}`);
 
       const items = [];
-      if (docs.avatar) items.push({ title: 'Profile Photo (Public)', url: docs.avatar, isPublic: true });
+      if (docs.avatar) items.push({ title: 'Profile Photo', url: docs.avatar, isPublic: true });
       if (docs.nic_front) items.push({ title: 'NIC Front (Private R2)', key: docs.nic_front });
       if (docs.nic_back) items.push({ title: 'NIC Back (Private R2)', key: docs.nic_back });
       if (docs.student_id) items.push({ title: 'University Student ID', key: docs.student_id });
-      if (docs.br_doc) items.push({ title: 'Business Proof / BR', key: docs.br_doc });
+      if (docs.br_doc) items.push({ title: 'Business Registration / Proof', key: docs.br_doc });
 
+      const stamp = `${currentAdminEmail} • ${new Date().toISOString().replace('T', ' ').slice(0, 16)} UTC`;
       let html = '';
       for (const item of items) {
         try {
           const src = item.isPublic ? item.url : await fetchPrivateBlobUrl(item.key);
-          html += `<div class="doc-box"><h5>${esc(item.title)}</h5><img src="${src}" onclick="window.open('${src}','_blank')" /></div>`;
+          html += `
+            <div class="doc-box">
+              <h5>${esc(item.title)}</h5>
+              <div class="wm-wrap" oncontextmenu="return false">
+                <img src="${src}" alt="${esc(item.title)}" />
+                ${item.isPublic ? '' : `<div class="wm-overlay"><div class="wm-text">EARNZI VERIFICATION ONLY<br/>${esc(stamp)}</div></div>`}
+              </div>
+            </div>`;
         } catch (e) {
           html += `<div class="doc-box"><h5>${esc(item.title)}</h5><div class="meta">${esc(e.message)}</div></div>`;
         }
@@ -375,52 +939,116 @@
       box.innerHTML = html || '<div class="meta">No documents attached.</div>';
     }
 
-    async function approveVerification(userId) {
+    async function approveVerification(userId, userName) {
       const { error } = await sb.from('profiles').update({
         is_verified: true,
         verification_status: 'approved',
         verification_note: null
       }).eq('id', userId);
-      if (error) { alert(error.message); return; }
-      showToast('User verified! NIC remains safely archived in R2.');
+      if (error) { showToast(error.message); return; }
+      await recordAudit('APPROVE_VERIFICATION', userId, `Approved identity verification for ${userName}`);
+      showToast('User verified. Private NIC archived securely in R2.');
       refreshAll();
     }
 
-    async function rejectVerification(userId) {
-      const reason = prompt('Reason for rejection (shown to user):', 'NIC photo unclear. Please re-upload clear front & back photos.');
-      if (!reason) return;
+    function openRejectModal(userId) {
+      pendingRejectUserId = userId;
+      document.getElementById('rejectPreset').selectedIndex = 0;
+      applyRejectPreset();
+      document.getElementById('rejectModal').classList.remove('hidden');
+    }
+
+    function closeRejectModal() {
+      pendingRejectUserId = null;
+      document.getElementById('rejectModal').classList.add('hidden');
+    }
+
+    function applyRejectPreset() {
+      const preset = document.getElementById('rejectPreset').value;
+      if (preset) document.getElementById('rejectReasonInput').value = preset;
+    }
+
+    async function confirmRejectVerification() {
+      const reason = document.getElementById('rejectReasonInput').value.trim();
+      if (!pendingRejectUserId || !reason) {
+        showToast('Please enter a rejection reason.');
+        return;
+      }
+      const uid = pendingRejectUserId;
       const { error } = await sb.from('profiles').update({
         is_verified: false,
         verification_status: 'rejected',
         verification_note: reason
-      }).eq('id', userId);
-      if (error) { alert(error.message); return; }
-      showToast('Verification rejected.');
+      }).eq('id', uid);
+      if (error) { showToast(error.message); return; }
+      closeRejectModal();
+      await recordAudit('REJECT_VERIFICATION', uid, `Rejected verification: ${reason}`);
+      showToast('Verification rejected and user notified.');
       refreshAll();
     }
 
-    function renderShifts(list) {
+    function renderDisputes(earnings, reportedShifts) {
+      const el = document.getElementById('tab-disputes');
+      if (!earnings.length && !reportedShifts.length) {
+        el.innerHTML = '<div class="empty">No open payment disputes or reported shifts.</div>';
+        return;
+      }
+      let html = '';
+      for (const d of earnings) {
+        html += `
+          <div class="card">
+            <div class="row-between">
+              <div>
+                <strong style="font-size:15.5px">Payment Dispute: ${esc(d.shift?.title || 'Shift')}</strong>
+                <span class="pill pill-danger" style="margin-left:6px">Issue Reported</span>
+                <span class="pill pill-amber" style="margin-left:4px">${esc(waitingDuration(d.updated_at || d.created_at))}</span>
+                <div class="meta">Worker: ${esc(d.worker?.full_name || 'Unknown')} (${esc(d.worker?.phone || '')}) • <span class="nowrap tabular">Rs.&nbsp;${Number(d.calculated_amount || 0).toLocaleString()}</span></div>
+                <div class="meta" style="color:var(--danger);font-weight:600">${esc(d.issue_reason || 'Payment issue')} ${d.issue_note ? '— ' + esc(d.issue_note) : ''}</div>
+              </div>
+            </div>
+          </div>`;
+      }
+      for (const s of reportedShifts) {
+        html += `
+          <div class="card">
+            <div class="row-between">
+              <div>
+                <strong style="font-size:15.5px">Reported Shift: ${esc(s.title)}</strong>
+                <span class="pill pill-danger" style="margin-left:6px">${s.report_count} Reports</span>
+                <div class="meta">${esc(s.venue_name)} • ${esc(s.city)} • <span class="nowrap tabular">Rs.&nbsp;${Number(s.pay_amount || 0).toLocaleString()}</span></div>
+                <div class="meta">Employer: ${esc(s.employer?.business_name || s.employer?.full_name || 'Unknown')}</div>
+              </div>
+            </div>
+            <div class="actions">
+              <button class="btn btn-danger btn-sm" onclick="setShiftStatus('${s.id}','hidden')">Hide / Block Shift</button>
+            </div>
+          </div>`;
+      }
+      el.innerHTML = html;
+    }
+
+    function renderShifts(pendingShifts, openShifts) {
       const el = document.getElementById('tab-shifts');
+      const list = [...pendingShifts, ...openShifts.slice(0, 20)];
       if (!list.length) {
-        el.innerHTML = '<div class="empty">✅ No pending or reported shifts right now.</div>';
+        el.innerHTML = '<div class="empty">No pending or live shifts to moderate.</div>';
         return;
       }
       el.innerHTML = list.map(s => `
         <div class="card">
           <div class="row-between">
             <div>
-              <strong style="font-size:16px">${esc(s.title)}</strong>
-              <span class="pill ${s.report_count > 0 ? 'pill-red' : 'pill-amber'}" style="margin-left:6px">
-                ${s.report_count > 0 ? `🚩 ${s.report_count} Reports` : 'Pending Approval'}
+              <strong style="font-size:15.5px">${esc(s.title)}</strong>
+              <span class="pill ${s.status === 'pending_approval' ? 'pill-amber' : 'pill-money'}" style="margin-left:6px">
+                ${s.status === 'pending_approval' ? 'Pending Approval • ' + waitingDuration(s.created_at) : 'Live Open'}
               </span>
-              <div class="meta">${esc(s.venue_name)} • ${esc(s.city)} • Rs. ${Number(s.pay_amount).toLocaleString()} (${esc(s.shift_date)})</div>
+              <div class="meta">${esc(s.venue_name)} • ${esc(s.city)} • <span class="nowrap tabular">Rs.&nbsp;${Number(s.pay_amount || 0).toLocaleString()}</span> (${esc(s.shift_date)})</div>
               <div class="meta">Employer: ${esc(s.employer?.business_name || s.employer?.full_name || 'Unknown')} (${esc(s.employer?.phone || '')})</div>
-              <p style="margin-top:8px;font-size:13.5px">${esc(s.description)}</p>
             </div>
           </div>
           <div class="actions">
-            ${s.status !== 'open' ? `<button class="btn btn-primary btn-sm" onclick="setShiftStatus('${s.id}','open')">✅ Approve & Go Live</button>` : ''}
-            <button class="btn btn-danger btn-sm" onclick="setShiftStatus('${s.id}','hidden')">🚫 Hide / Block Shift</button>
+            ${s.status !== 'open' ? `<button class="btn btn-money btn-sm" onclick="setShiftStatus('${s.id}','open')">Approve &amp; Go Live</button>` : ''}
+            <button class="btn btn-danger btn-sm" onclick="setShiftStatus('${s.id}','hidden')">Hide / Block Shift</button>
           </div>
         </div>
       `).join('');
@@ -428,7 +1056,8 @@
 
     async function setShiftStatus(shiftId, status) {
       const { error } = await sb.from('shifts').update({ status }).eq('id', shiftId);
-      if (error) { alert(error.message); return; }
+      if (error) { showToast(error.message); return; }
+      await recordAudit('SHIFT_MODERATION', shiftId, `Updated shift status to ${status}`);
       showToast('Shift updated to ' + status);
       refreshAll();
     }
@@ -440,11 +1069,11 @@
           <div class="row-between">
             <div>
               <strong>${esc(u.full_name)}</strong>
-              <span class="pill ${u.is_verified ? 'pill-green' : 'pill-amber'}" style="margin-left:6px">${u.is_verified ? 'Verified' : esc(u.verification_status)}</span>
-              ${u.is_banned ? '<span class="pill pill-red" style="margin-left:4px">BANNED</span>' : ''}
-              <div class="meta">${esc(u.role)} • ${esc(u.email)} • ${esc(u.phone || '')} • ${esc(u.city || '')} • ⭐ ${u.rating_avg} (${u.reliability_score}% Reliability)</div>
+              <span class="pill ${u.is_verified ? 'pill-money' : 'pill-amber'}" style="margin-left:6px">${u.is_verified ? 'Verified' : esc(u.verification_status)}</span>
+              ${u.is_banned ? '<span class="pill pill-danger" style="margin-left:4px">BANNED</span>' : ''}
+              <div class="meta">${esc(u.role)} • ${esc(u.email)} • ${esc(u.phone || '')} • ${esc(u.city || '')} • ${u.shifts_completed > 0 ? `${u.reliability_score}% Reliability` : 'New'}</div>
             </div>
-            <div style="display:flex;gap:8px">
+            <div>
               ${u.role !== 'admin' ? `
                 <button class="btn ${u.is_banned ? 'btn-primary' : 'btn-danger'} btn-sm" onclick="toggleBan('${u.id}', ${!u.is_banned}, '${esc(u.nic_number_hash || '')}')">
                   ${u.is_banned ? 'Unban' : 'Ban User'}
@@ -458,18 +1087,39 @@
 
     async function toggleBan(userId, banState, nicHash) {
       const { error } = await sb.from('profiles').update({ is_banned: banState }).eq('id', userId);
-      if (error) { alert(error.message); return; }
+      if (error) { showToast(error.message); return; }
       if (banState && nicHash) {
         await sb.from('banned_nics').upsert({ nic_hash: nicHash, reason: 'Banned by Admin' });
       }
+      await recordAudit(banState ? 'BAN_USER' : 'UNBAN_USER', userId, banState ? 'User banned and NIC hash blocked' : 'User unbanned');
       showToast(banState ? 'User banned & NIC blocked.' : 'User unbanned.');
       refreshAll();
     }
 
+    function renderAuditLog() {
+      const el = document.getElementById('tab-audit');
+      if (!sessionAuditLog.length) {
+        el.innerHTML = '<div class="empty">No admin audit events recorded in this session yet.</div>';
+        return;
+      }
+      el.innerHTML = sessionAuditLog.map(ev => `
+        <div class="card">
+          <div class="row-between">
+            <div>
+              <span class="pill pill-blue">${esc(ev.action)}</span>
+              <strong style="margin-left:8px;font-size:14px">${esc(ev.detail)}</strong>
+              <div class="meta">Admin: ${esc(ev.admin)} • Target: <code>${esc(ev.targetId)}</code> • ${new Date(ev.at).toLocaleString()}</div>
+            </div>
+          </div>
+        </div>
+      `).join('');
+    }
+
     function renderConfig(rows) {
       const map = Object.fromEntries(rows.map(r => [r.key, r.value]));
-      document.getElementById('cfgVersion').value = map.latest_android_version || '1.0.0';
+      document.getElementById('cfgVersion').value = map.latest_android_version || '1.0.11';
       document.getElementById('cfgApkUrl').value = map.apk_download_url || '';
+      document.getElementById('cfgSha256').value = map.apk_sha256 || '';
       document.getElementById('cfgForce').value = map.force_update || 'false';
       document.getElementById('cfgAnnouncement').value = map.announcement || '';
     }
@@ -478,13 +1128,15 @@
       const updates = [
         { key: 'latest_android_version', value: document.getElementById('cfgVersion').value.trim() },
         { key: 'apk_download_url', value: document.getElementById('cfgApkUrl').value.trim() },
+        { key: 'apk_sha256', value: document.getElementById('cfgSha256').value.trim() },
         { key: 'force_update', value: document.getElementById('cfgForce').value },
         { key: 'announcement', value: document.getElementById('cfgAnnouncement').value.trim() },
       ];
       for (const u of updates) {
         await sb.from('app_config').upsert(u);
       }
-      showToast('App Config saved!');
+      await recordAudit('UPDATE_APP_CONFIG', 'app_config', 'Updated APK configuration');
+      showToast('App Config saved.');
     }
 
     init();

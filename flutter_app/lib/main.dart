@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'config/app_config.dart';
@@ -89,8 +90,28 @@ class _RootGateState extends State<_RootGate> {
   }
 
   Future<void> _handleOAuthOrSessionSignedIn() async {
-    final profile = await EarnziService.instance.getCurrentProfile();
+    var profile = await EarnziService.instance.getCurrentProfile();
     if (!mounted || profile == null) return;
+
+    // Carry chosen role (worker vs employer) across Google OAuth sign-up redirect
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final pendingRole = prefs.getString(AuthScreen.pendingOAuthRoleKey);
+      if (pendingRole != null && pendingRole.isNotEmpty) {
+        await prefs.remove(AuthScreen.pendingOAuthRoleKey);
+        if (!profile.onboardingCompleted &&
+            profile.role != pendingRole &&
+            profile.role != 'admin') {
+          await EarnziService.instance.updateProfile({
+            'role': pendingRole,
+            if (pendingRole == 'employer') 'onboarding_completed': true,
+          });
+          profile = await EarnziService.instance.getCurrentProfile() ?? profile;
+        }
+      }
+    } catch (_) {}
+
+    if (!mounted) return;
     NotificationService.instance.initialize();
     setState(() {
       _profile = profile;

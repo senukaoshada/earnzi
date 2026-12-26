@@ -5,20 +5,20 @@ import '../../models/user_profile.dart';
 import '../../services/supabase_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/cash_receipt_dialog.dart';
+import '../../widgets/ez_components.dart';
 import '../../widgets/notifications_sheet.dart';
 import '../../widgets/report_payment_issue_sheet.dart';
 
-/// Worker Earnings Wallet & Direct Payout Tracker (Feature 1.4).
-/// - Summary: Total Earned (Paid only), This Month (Paid only), Pending (highlighted ONLY when > 0)
-/// - Optional Bank Details (unobtrusive so cash-only workers stay uncluttered)
-/// - Chronological Earnings History with status (`Paid`, `Pending`, `Issue Reported`)
-/// - Cash: Receipt window only (no timed Report Issue button in history)
-/// - Bank Transfer: 48-hour Report Issue window (at most once per shift booking)
+/// Worker Earnings Screen (Direct Payout Tracker):
+/// - Hero gradient card showing Paid This Month in mintOnBlue / white
+/// - Tinted tiles for Due and Paid totals
+/// - Chronological payout list with status and date
 class EarningsScreen extends StatefulWidget {
   final UserProfile profile;
   final VoidCallback? onProfileChanged;
   final int unreadNotifications;
   final VoidCallback? onOpenNotifications;
+  final VoidCallback? onBrowseShifts;
 
   const EarningsScreen({
     super.key,
@@ -26,6 +26,7 @@ class EarningsScreen extends StatefulWidget {
     this.onProfileChanged,
     this.unreadNotifications = 0,
     this.onOpenNotifications,
+    this.onBrowseShifts,
   });
 
   @override
@@ -145,9 +146,9 @@ class _EarningsScreenState extends State<EarningsScreen> {
     final int issueCount = _earnings.where((e) => e.isIssueReported).length;
 
     return Scaffold(
-      backgroundColor: AppColors.background,
+      backgroundColor: Ez.canvas,
       appBar: AppBar(
-        title: const Text('Earnings Wallet'),
+        title: const Text('Earnings'),
         actions: [
           if (widget.onOpenNotifications != null)
             NotificationBellButton(
@@ -157,157 +158,184 @@ class _EarningsScreenState extends State<EarningsScreen> {
         ],
       ),
       body: RefreshIndicator(
-        color: AppColors.primary,
+        color: Ez.primary,
         onRefresh: _load,
         child: ListView(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.all(Ez.s16),
           children: [
-            // Wallet Summary Card
+            // Hero Gradient Card: Paid This Month (one gradient surface per viewport)
             Container(
               padding: const EdgeInsets.all(20),
               decoration: BoxDecoration(
-                color: AppColors.surface,
-                borderRadius: BorderRadius.circular(18),
-                border: Border.all(color: AppColors.border),
+                gradient: Ez.hero,
+                borderRadius: BorderRadius.circular(Ez.rSheet),
+                boxShadow: Ez.e3,
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text(
-                    'Total Earned',
-                    style: TextStyle(
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w600,
-                      color: AppColors.textSecondary,
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    Formatters.lkr(totalEarned),
-                    style: const TextStyle(
-                      fontSize: 32,
-                      fontWeight: FontWeight.w900,
-                      color: AppColors.primary,
-                      letterSpacing: -0.5,
-                    ),
-                  ),
-                  const SizedBox(height: 14),
                   Row(
                     children: [
-                      Expanded(
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 10,
-                          ),
-                          decoration: BoxDecoration(
-                            color: AppColors.background,
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(color: AppColors.border),
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const Text(
-                                'This Month',
-                                style: TextStyle(
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.w600,
-                                  color: AppColors.textSecondary,
-                                ),
-                              ),
-                              const SizedBox(height: 3),
-                              Text(
-                                Formatters.lkr(thisMonthEarned),
-                                style: const TextStyle(
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w800,
-                                  color: AppColors.textPrimary,
-                                ),
-                              ),
-                            ],
+                      Text(
+                        'Paid this month',
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.white.withValues(alpha: 0.88),
+                        ),
+                      ),
+                      const Spacer(),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Ez.glassTile(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(Ez.rChip),
+                        ),
+                        child: Text(
+                          Formatters.monthYear(now),
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            color: Colors.white,
                           ),
                         ),
                       ),
-                      if (pendingTotal > 0) ...[
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 10,
-                            ),
-                            decoration: BoxDecoration(
-                              color: AppColors.amberSoft,
-                              borderRadius: BorderRadius.circular(12),
-                              border: Border.all(
-                                color: const Color(0xFFFDE68A),
-                              ),
-                            ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  'Pending ($pendingCount)',
-                                  style: const TextStyle(
-                                    fontSize: 11.5,
-                                    fontWeight: FontWeight.w700,
-                                    color: AppColors.urgentText,
-                                  ),
-                                ),
-                                const SizedBox(height: 3),
-                                Text(
-                                  Formatters.lkr(pendingTotal),
-                                  style: const TextStyle(
-                                    fontSize: 16,
-                                    fontWeight: FontWeight.w900,
-                                    color: AppColors.urgentText,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ],
                     ],
                   ),
-                  if (issueCount > 0) ...[
-                    const SizedBox(height: 12),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 11,
-                        vertical: 8,
-                      ),
-                      decoration: BoxDecoration(
-                        color: AppColors.dangerSoft,
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Row(
-                        children: [
-                          const Icon(
-                            Icons.report_problem_rounded,
-                            size: 16,
-                            color: AppColors.danger,
-                          ),
-                          const SizedBox(width: 7),
-                          Expanded(
-                            child: Text(
-                              '$issueCount shift payout under employer review (excluded from confirmed totals).',
-                              style: const TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w700,
-                                color: AppColors.danger,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
+                  const SizedBox(height: 8),
+                  Text(
+                    Formatters.lkr(thisMonthEarned),
+                    softWrap: false,
+                    style: EzText.moneyHero.copyWith(color: Ez.mintOnBlue),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'All-time paid: ${Formatters.lkr(totalEarned)}',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: Colors.white.withValues(alpha: 0.85),
+                      fontFeatures: EzText.tabular,
                     ),
-                  ],
+                  ),
                 ],
               ),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: Ez.s12),
+
+            // Tinted Stat Tiles for Due & Paid
+            Row(
+              children: [
+                Expanded(
+                  child: Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: pendingTotal > 0 ? Ez.warningSoft : Ez.tint,
+                      borderRadius: BorderRadius.circular(Ez.rCard),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          pendingCount > 0 ? 'Due ($pendingCount)' : 'Due',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: pendingTotal > 0
+                                ? Ez.warningFg
+                                : Ez.primaryDeep,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          Formatters.lkr(pendingTotal),
+                          softWrap: false,
+                          style: TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w800,
+                            fontFeatures: EzText.tabular,
+                            color: pendingTotal > 0
+                                ? Ez.warningFg
+                                : Ez.primaryDeep,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(width: Ez.s12),
+                Expanded(
+                  child: Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: Ez.moneySoft,
+                      borderRadius: BorderRadius.circular(Ez.rCard),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Paid total',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: Ez.money,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          Formatters.lkr(totalEarned),
+                          softWrap: false,
+                          style: const TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w800,
+                            fontFeatures: EzText.tabular,
+                            color: Ez.money,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            if (issueCount > 0) ...[
+              const SizedBox(height: Ez.s12),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 10,
+                ),
+                decoration: BoxDecoration(
+                  color: Ez.dangerSoft,
+                  borderRadius: BorderRadius.circular(Ez.rControl),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(
+                      Icons.report_problem_rounded,
+                      size: 18,
+                      color: Ez.danger,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        '$issueCount shift payout under review (excluded from paid totals).',
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                          color: Ez.danger,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+            const SizedBox(height: Ez.s12),
 
             // Optional Bank Details Entry (Clean & unobtrusive for cash-only workers)
             InkWell(
@@ -411,39 +439,20 @@ class _EarningsScreenState extends State<EarningsScreen> {
               )
             else if (_earnings.isEmpty)
               Container(
-                padding: const EdgeInsets.all(24),
                 decoration: BoxDecoration(
-                  color: AppColors.surface,
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: AppColors.border),
+                  color: Ez.surface,
+                  borderRadius: BorderRadius.circular(Ez.rCard),
+                  border: Border.all(color: Ez.divider),
+                  boxShadow: Ez.e1,
                 ),
-                child: const Column(
-                  children: [
-                    Icon(
-                      Icons.account_balance_wallet_outlined,
-                      size: 40,
-                      color: AppColors.textMuted,
-                    ),
-                    SizedBox(height: 10),
-                    Text(
-                      'No shift earnings yet',
-                      style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w700,
-                        color: AppColors.textPrimary,
-                      ),
-                    ),
-                    SizedBox(height: 4),
-                    Text(
-                      'Once an employer confirms your shift check-out, your LKR earnings and payout status will appear here live.',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontSize: 13,
-                        color: AppColors.textSecondary,
-                        height: 1.4,
-                      ),
-                    ),
-                  ],
+                child: EzEmptyState(
+                  icon: Icons.payments_outlined,
+                  headline: 'Your first payout starts with one shift.',
+                  subtitle:
+                      'Employers pay you directly via Cash or Bank Transfer once your completed hours are approved.',
+                  actionLabel:
+                      widget.onBrowseShifts != null ? 'Browse Paid Shifts' : null,
+                  onAction: widget.onBrowseShifts,
                 ),
               )
             else
