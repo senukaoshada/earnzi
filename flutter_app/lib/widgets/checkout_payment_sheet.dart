@@ -145,6 +145,18 @@ class _CheckoutPaymentSheetState extends State<_CheckoutPaymentSheet> {
   }
 
   Future<void> _submit() async {
+    final payingNow = !_isCheckout || _payNow;
+    if (payingNow &&
+        _paymentMethod == 'bank_transfer' &&
+        _noteCtrl.text.trim().length < 3) {
+      HapticFeedback.vibrate();
+      setState(() {
+        _error =
+            'Please enter a bank transfer reference (e.g. BOC Ref #1234) before marking paid.';
+      });
+      return;
+    }
+
     setState(() {
       _submitting = true;
       _error = null;
@@ -718,9 +730,13 @@ class _CheckoutPaymentSheetState extends State<_CheckoutPaymentSheet> {
                 controller: _noteCtrl,
                 maxLength: 200,
                 decoration: InputDecoration(
-                  labelText: _isResolving
-                      ? 'Resolution Reference / Note (Optional)'
-                      : 'Reference / Note (Optional)',
+                  labelText: _paymentMethod == 'bank_transfer'
+                      ? (_isResolving
+                          ? 'Bank Transfer Reference (Required)'
+                          : 'Bank Transfer Reference (Required)')
+                      : (_isResolving
+                          ? 'Resolution Reference / Note (Optional)'
+                          : 'Reference / Note (Optional)'),
                   hintText: _paymentMethod == 'bank_transfer'
                       ? 'e.g. Commercial Bank Ref #448920'
                       : 'e.g. Paid in cash at venue',

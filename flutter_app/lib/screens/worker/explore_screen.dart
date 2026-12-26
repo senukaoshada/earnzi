@@ -9,32 +9,36 @@ import '../../models/standby_alert_model.dart';
 import '../../models/town_model.dart';
 import '../../models/user_profile.dart';
 import '../../services/location_service.dart';
+import '../../services/notification_service.dart';
 import '../../services/supabase_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/earnzi_logo.dart';
 import '../../widgets/ez_components.dart';
 import '../../widgets/location_picker_sheet.dart';
+import '../../widgets/notifications_sheet.dart';
 import '../../widgets/phase2_worker_cards.dart';
 import '../../widgets/quick_signup_sheet.dart';
 import '../../widgets/shift_card.dart';
 import '../../widgets/shift_chat_sheet.dart';
 import '../../widgets/shift_map_view.dart';
 import '../../widgets/shift_stepper.dart';
-import '../../widgets/trust_badges.dart';
 import 'shift_detail_screen.dart';
 
-/// Worker Smart Shift Discovery & Location Filter Screen.
-/// - Supports Guest Browsing First with a clean header Sign In button.
-/// - Defaults to fast, low-data List View with a toggle to OpenStreetMap Map View.
-/// - 3-tier location priority: Manual Session -> One-Time Foreground GPS -> Saved Home Town.
-/// - Hybrid nearest-first PostGIS feed with 20-item infinite scroll & 15 km distance divider.
-/// - Live Supabase Realtime slot & FULL status updates.
+/// Worker Explore Screen (List + Full-Bleed Map) following the EarnZI Blueprint:
+/// - Same segmented List | Map control & NotificationBellButton in both views
+/// - Explicit radius chips (5 km, 10 km, 25 km, All) + category chips with icons & edge fade
+/// - Perks ("Meals included", "Transport included") inside the Filter sheet
+/// - Pinned Next Shift hero gradient card on top when a shift is booked
+/// - Helpful empty state ("No shifts within X km yet", "Show all of Sri Lanka",
+///   "Alert me about urgent shifts", and category tiles)
 class ExploreScreen extends StatefulWidget {
   final UserProfile? profile;
   final VoidCallback onOpenProfile;
   final VoidCallback? onProfileChanged;
   final void Function({bool signUp}) onOpenAuth;
   final ValueChanged<UserProfile> onAuthenticated;
+  final int unreadNotifications;
+  final VoidCallback? onOpenNotifications;
 
   const ExploreScreen({
     super.key,
@@ -43,6 +47,8 @@ class ExploreScreen extends StatefulWidget {
     required this.onOpenAuth,
     required this.onAuthenticated,
     this.onProfileChanged,
+    this.unreadNotifications = 0,
+    this.onOpenNotifications,
   });
 
   @override
@@ -52,22 +58,21 @@ class ExploreScreen extends StatefulWidget {
 class _ExploreScreenState extends State<ExploreScreen> {
   static const _pageSize = 20;
   static const _categories = [
-    'All',
     'Events',
-    'Retail',
     'Cafe',
-    'Delivery',
+    'Retail',
     'Promotions',
+    'Delivery',
     'Tutoring',
     'Online',
   ];
+  static const List<double?> _radiusOptions = [5.0, 10.0, 25.0, null];
 
-  // View mode (List View default for fast loading & low data)
   bool _showMap = false;
 
   // Location state (3-tier priority)
   List<SriLankaTown> _towns = SriLankaTown.builtInFallbackTowns;
-  ActiveLocation? _manualOverride; // Temporary session-only manual selection
+  ActiveLocation? _manualOverride;
   ActiveLocation _activeLocation = const ActiveLocation(
     lat: 6.9271,
     lng: 79.8612,
@@ -76,8 +81,8 @@ class _ExploreScreenState extends State<ExploreScreen> {
   );
   bool _dismissedHomeBanner = false;
 
-  // Filters
-  double? _radiusKm; // null = All (no cutoff, hybrid nearest-first)
+  // Filters (default 10 km radius so radius chips match empty state & map peek)
+  double? _radiusKm = 10.0;
   bool _mealsOnly = false;
   bool _transportOnly = false;
   bool _urgentOnly = false;
@@ -94,14 +99,11 @@ class _ExploreScreenState extends State<ExploreScreen> {
   List<StandbyAlertModel> _standbyAlerts = [];
   Set<String> _appliedShiftIds = {};
   final Set<String> _busyPhase2Ids = {};
-  bool _togglingStandby = false;
-  bool _standbyOptInLocal = false;
   bool _loading = true;
   bool _loadingMore = false;
   bool _hasMore = true;
   String? _loadError;
 
-  // Realtime channels
   RealtimeChannel? _shiftsChannel;
   RealtimeChannel? _invitesChannel;
   RealtimeChannel? _standbyChannel;
@@ -109,7 +111,6 @@ class _ExploreScreenState extends State<ExploreScreen> {
   @override
   void initState() {
     super.initState();
-    _standbyOptInLocal = widget.profile?.standbyAlertsEnabled == true;
     _scrollCtrl.addListener(_onScroll);
     _initLocationAndFeed();
     _subscribeRealtime();
@@ -120,9 +121,6 @@ class _ExploreScreenState extends State<ExploreScreen> {
     super.didUpdateWidget(oldWidget);
     final oldP = oldWidget.profile;
     final newP = widget.profile;
-    if (oldP?.standbyAlertsEnabled != newP?.standbyAlertsEnabled) {
-      _standbyOptInLocal = newP?.standbyAlertsEnabled == true;
-    }
     final profileChanged = oldP?.id != newP?.id ||
         oldP?.homeTownId != newP?.homeTownId ||
         oldP?.homeLat != newP?.homeLat ||
@@ -179,40 +177,39 @@ class _ExploreScreenState extends State<ExploreScreen> {
     } catch (_) {}
   }
 
-  Future<void> _toggleStandbyOptIn(bool enabled) async {
-    setState(() {
-      _togglingStandby = true;
-      _standbyOptInLocal = enabled;
-    });
+  Future<void> _enableUrgentAlertsFromEmptyState() async {
+    if (widget.profile == null) {
+      widget.onOpenAuth(signUp: true);
+      return;
+    }
+    final perm = await NotificationService.instance.requestNotificationPermission();
     try {
-      await EarnziService.instance.setStandbyAlertsEnabled(enabled);
+      await EarnziService.instance.setStandbyAlertsEnabled(true);
       widget.onProfileChanged?.call();
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              enabled
-                  ? '⚡ Urgent Standby Alerts enabled! You\'ll be notified of nearby surge-pay shifts.'
-                  : 'Urgent Standby Alerts turned off.',
-            ),
-            backgroundColor: enabled ? AppColors.emerald : AppColors.primaryDark,
-            behavior: SnackBarBehavior.floating,
+      HapticFeedback.mediumImpact();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            perm == 'denied'
+                ? 'Urgent Standby Alerts saved, but notifications are blocked in system settings.'
+                : 'Urgent Standby Alerts turned on. We’ll notify you about surge shifts nearby.',
           ),
-        );
-      }
+          backgroundColor: perm == 'denied' ? Ez.warn : Ez.money,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
     } catch (e) {
+      HapticFeedback.vibrate();
       if (mounted) {
-        setState(() => _standbyOptInLocal = !enabled);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(e.toString().replaceFirst('Exception: ', '')),
-            backgroundColor: AppColors.danger,
+            backgroundColor: Ez.danger,
             behavior: SnackBarBehavior.floating,
           ),
         );
       }
-    } finally {
-      if (mounted) setState(() => _togglingStandby = false);
     }
   }
 
@@ -220,22 +217,25 @@ class _ExploreScreenState extends State<ExploreScreen> {
     setState(() => _busyPhase2Ids.add(app.id));
     try {
       await EarnziService.instance.workerConfirmAttendance(app.id);
+      HapticFeedback.mediumImpact();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text('Attendance confirmed! Employer notified.'),
-            backgroundColor: AppColors.emerald,
+            backgroundColor: Ez.money,
             behavior: SnackBarBehavior.floating,
           ),
         );
       }
+      widget.onProfileChanged?.call();
       await _reloadPhase2Banners();
     } catch (e) {
+      HapticFeedback.vibrate();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(e.toString().replaceFirst('Exception: ', '')),
-            backgroundColor: AppColors.danger,
+            backgroundColor: Ez.danger,
             behavior: SnackBarBehavior.floating,
           ),
         );
@@ -249,22 +249,25 @@ class _ExploreScreenState extends State<ExploreScreen> {
     setState(() => _busyPhase2Ids.add(app.id));
     try {
       await EarnziService.instance.workerMarkHeadingToWorkplace(app.id);
+      HapticFeedback.mediumImpact();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text('Status updated to En Route! Employer notified.'),
-            backgroundColor: AppColors.primaryDark,
+            backgroundColor: Ez.blue,
             behavior: SnackBarBehavior.floating,
           ),
         );
       }
+      widget.onProfileChanged?.call();
       await _reloadPhase2Banners();
     } catch (e) {
+      HapticFeedback.vibrate();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(e.toString().replaceFirst('Exception: ', '')),
-            backgroundColor: AppColors.danger,
+            backgroundColor: Ez.danger,
             behavior: SnackBarBehavior.floating,
           ),
         );
@@ -274,7 +277,6 @@ class _ExploreScreenState extends State<ExploreScreen> {
     }
   }
 
-
   Future<void> _respondInvite(ShiftInviteModel invite, bool accept) async {
     setState(() => _busyPhase2Ids.add(invite.id));
     try {
@@ -282,6 +284,7 @@ class _ExploreScreenState extends State<ExploreScreen> {
         invite.id,
         accept: accept,
       );
+      HapticFeedback.mediumImpact();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -290,18 +293,19 @@ class _ExploreScreenState extends State<ExploreScreen> {
                   ? 'Private shift invite accepted! View it in My Shifts.'
                   : 'Private shift invite declined.',
             ),
-            backgroundColor: accept ? AppColors.emerald : AppColors.primaryDark,
+            backgroundColor: accept ? Ez.money : Ez.blue,
             behavior: SnackBarBehavior.floating,
           ),
         );
       }
       await _loadFeed(reset: true);
     } catch (e) {
+      HapticFeedback.vibrate();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(e.toString().replaceFirst('Exception: ', '')),
-            backgroundColor: AppColors.danger,
+            backgroundColor: Ez.danger,
             behavior: SnackBarBehavior.floating,
           ),
         );
@@ -317,26 +321,28 @@ class _ExploreScreenState extends State<ExploreScreen> {
       final res =
           await EarnziService.instance.workerRespondStandbyShift(alert.shiftId);
       final instant = res['instant_accepted'] == true;
+      HapticFeedback.mediumImpact();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
               instant
-                  ? '⚡ Urgent Standby Shift confirmed immediately! View it in My Shifts.'
-                  : 'Response sent! Employer can approve you in 1 tap from their Urgent Standby list.',
+                  ? 'Urgent Standby Shift confirmed immediately! View it in My Shifts.'
+                  : 'Response sent! Employer can approve you in 1 tap.',
             ),
-            backgroundColor: instant ? AppColors.emerald : AppColors.primaryDark,
+            backgroundColor: instant ? Ez.money : Ez.blue,
             behavior: SnackBarBehavior.floating,
           ),
         );
       }
       await _loadFeed(reset: true);
     } catch (e) {
+      HapticFeedback.vibrate();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(e.toString().replaceFirst('Exception: ', '')),
-            backgroundColor: AppColors.danger,
+            backgroundColor: Ez.danger,
             behavior: SnackBarBehavior.floating,
           ),
         );
@@ -388,7 +394,6 @@ class _ExploreScreenState extends State<ExploreScreen> {
   }
 
   Future<void> _refreshFeed() async {
-    // Re-fetch one-time foreground GPS on pull-to-refresh if no manual override
     if (_manualOverride == null) {
       final resolved = await LocationService.instance.resolveFeedLocation(
         profile: widget.profile,
@@ -477,16 +482,10 @@ class _ExploreScreenState extends State<ExploreScreen> {
         _loading = false;
         _loadingMore = false;
         if (reset && _shifts.isEmpty) {
-          _loadError = 'Could not load nearby shifts. Check your connection and retry.';
+          _loadError =
+              'Could not load nearby shifts. Check your connection and retry.';
         }
       });
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Could not load shifts: $e'),
-          backgroundColor: AppColors.danger,
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
     }
   }
 
@@ -557,17 +556,6 @@ class _ExploreScreenState extends State<ExploreScreen> {
         try {
           await EarnziService.instance.saveHomeTown(result.savedHomeTown!);
           widget.onProfileChanged?.call();
-          if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text(
-                  'Home Town saved as ${result.savedHomeTown!.nameEn}!',
-                ),
-                backgroundColor: AppColors.emerald,
-                behavior: SnackBarBehavior.floating,
-              ),
-            );
-          }
         } catch (_) {}
       }
       setState(() {
@@ -585,7 +573,6 @@ class _ExploreScreenState extends State<ExploreScreen> {
     }
 
     if (result.manualLocation != null) {
-      // Temporary session-only override (never modifies saved Home Town)
       setState(() {
         _manualOverride = result.manualLocation;
         _activeLocation = result.manualLocation!;
@@ -610,8 +597,7 @@ class _ExploreScreenState extends State<ExploreScreen> {
       final res = await EarnziService.instance.bookShiftSlot(shift.id);
       if (!mounted) return;
       final autoBooked = res['auto_booked'] == true;
-      final showNudge = res['instant_book_nudge'] == true;
-      final shiftsNeeded = (res['shifts_needed_for_gold'] as num?)?.toInt() ?? 10;
+      HapticFeedback.mediumImpact();
       final idx = _shifts.indexWhere((s) => s.id == shift.id);
       setState(() {
         _appliedShiftIds.add(shift.id);
@@ -628,35 +614,56 @@ class _ExploreScreenState extends State<ExploreScreen> {
           );
         }
       });
-      final String msg;
-      if (autoBooked) {
-        msg =
-            'Instant Booked for "${shift.title}"! Your slot is confirmed immediately.';
-      } else if (showNudge) {
-        msg = shiftsNeeded > 0
-            ? 'Applied to Pending Review! Complete $shiftsNeeded more shift${shiftsNeeded == 1 ? '' : 's'} with 90%+ Reliability to unlock Gold Tier & Instant Booking.'
-            : 'Applied to Pending Review! Reach 90%+ Reliability to unlock Gold Tier & Instant Booking.';
-      } else {
-        msg = 'Application sent for "${shift.title}"! Check My Shifts.';
-      }
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(msg),
-          backgroundColor: autoBooked ? AppColors.emerald : AppColors.primaryDark,
+          content: Text(
+            autoBooked
+                ? 'Instant Booked for "${shift.title}"! View it in My Shifts.'
+                : 'Application sent for "${shift.title}"! Check My Shifts.',
+          ),
+          backgroundColor: autoBooked ? Ez.money : Ez.blue,
           behavior: SnackBarBehavior.floating,
-          duration: Duration(seconds: showNudge ? 5 : 4),
         ),
       );
+      widget.onProfileChanged?.call();
+      _reloadPhase2Banners();
     } catch (e) {
+      HapticFeedback.vibrate();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(e.toString().replaceFirst('Exception: ', '')),
-          backgroundColor: AppColors.danger,
+          backgroundColor: Ez.danger,
           behavior: SnackBarBehavior.floating,
         ),
       );
     }
+  }
+
+  Future<void> _chatAboutShift(ShiftModel shift) async {
+    if (widget.profile == null) {
+      await showQuickSignUpSheet(
+        context: context,
+        shift: shift,
+        onChooseEmailSignUp: () => widget.onOpenAuth(signUp: true),
+        onChooseSignIn: () => widget.onOpenAuth(signUp: false),
+        onDemoAuthenticated: widget.onAuthenticated,
+      );
+      return;
+    }
+    final existing = _myApps.where((a) => a.shiftId == shift.id).toList();
+    if (existing.isEmpty) {
+      _openShiftDetails(shift);
+      return;
+    }
+    showShiftChatSheet(
+      context: context,
+      shiftId: shift.id,
+      applicationId: existing.first.id,
+      peerId: shift.employerId,
+      peerName: shift.employerName,
+      shiftTitle: shift.title,
+    );
   }
 
   Future<void> _openShiftDetails(ShiftModel shift) async {
@@ -679,6 +686,25 @@ class _ExploreScreenState extends State<ExploreScreen> {
     }
   }
 
+  void _widenRadius() {
+    setState(() {
+      if (_radiusKm == null) {
+        _selectedCategory = 'All';
+        _mealsOnly = false;
+        _transportOnly = false;
+        _urgentOnly = false;
+        _workMode = null;
+        _minPay = null;
+        _searchCtrl.clear();
+      } else if (_radiusKm! < 25.0) {
+        _radiusKm = 25.0;
+      } else {
+        _radiusKm = null;
+      }
+    });
+    _loadFeed(reset: true);
+  }
+
   void _openFilterSheet() {
     final minPayCtrl = TextEditingController(
       text: _minPay != null && _minPay! > 0 ? _minPay!.round().toString() : '',
@@ -686,19 +712,21 @@ class _ExploreScreenState extends State<ExploreScreen> {
     String tempCat = _selectedCategory;
     String? tempMode = _workMode;
     bool tempUrgent = _urgentOnly;
+    bool tempMeals = _mealsOnly;
+    bool tempTransport = _transportOnly;
 
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: AppColors.surface,
+      backgroundColor: Ez.surface,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(Ez.rHero)),
       ),
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setModalState) => Padding(
           padding: EdgeInsets.fromLTRB(
             20,
-            20,
+            16,
             20,
             20 + MediaQuery.of(ctx).viewInsets.bottom,
           ),
@@ -707,17 +735,20 @@ class _ExploreScreenState extends State<ExploreScreen> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                Center(
+                  child: Container(
+                    width: 40,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: Ez.border,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
                 Row(
                   children: [
-                    const Expanded(
-                      child: Text(
-                        'More Filters',
-                        style: TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                    ),
+                    Expanded(child: Text('Filters', style: EzText.title)),
                     TextButton(
                       onPressed: () {
                         minPayCtrl.clear();
@@ -725,6 +756,8 @@ class _ExploreScreenState extends State<ExploreScreen> {
                           tempCat = 'All';
                           tempMode = null;
                           tempUrgent = false;
+                          tempMeals = false;
+                          tempTransport = false;
                         });
                       },
                       child: const Text('Reset'),
@@ -732,11 +765,12 @@ class _ExploreScreenState extends State<ExploreScreen> {
                   ],
                 ),
                 const SizedBox(height: 12),
-
-                // Minimum Pay (LKR)
-                const Text(
+                Text(
                   'Minimum Pay (LKR)',
-                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+                  style: EzText.meta.copyWith(
+                    fontWeight: FontWeight.w700,
+                    color: Ez.ink,
+                  ),
                 ),
                 const SizedBox(height: 8),
                 TextField(
@@ -747,32 +781,41 @@ class _ExploreScreenState extends State<ExploreScreen> {
                     hintText: 'e.g. 2000',
                   ),
                 ),
-                const SizedBox(height: 14),
-
-                // Category
-                const Text(
-                  'Category',
-                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+                const SizedBox(height: 16),
+                Text(
+                  'Perks',
+                  style: EzText.meta.copyWith(
+                    fontWeight: FontWeight.w700,
+                    color: Ez.ink,
+                  ),
                 ),
                 const SizedBox(height: 8),
                 Wrap(
                   spacing: 8,
-                  runSpacing: 6,
-                  children: _categories.map((cat) {
-                    return ChoiceChip(
-                      label: Text(cat),
-                      selected: tempCat == cat,
-                      selectedColor: AppColors.primarySoft,
-                      onSelected: (_) => setModalState(() => tempCat = cat),
-                    );
-                  }).toList(),
+                  runSpacing: 8,
+                  children: [
+                    FilterChip(
+                      avatar: const Icon(Icons.restaurant_rounded, size: 16),
+                      label: const Text('Meals included'),
+                      selected: tempMeals,
+                      onSelected: (v) => setModalState(() => tempMeals = v),
+                    ),
+                    FilterChip(
+                      avatar: const Icon(Icons.directions_car_rounded, size: 16),
+                      label: const Text('Transport included'),
+                      selected: tempTransport,
+                      onSelected: (v) =>
+                          setModalState(() => tempTransport = v),
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 14),
-
-                // Work Mode
-                const Text(
+                const SizedBox(height: 16),
+                Text(
                   'Work Mode',
-                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+                  style: EzText.meta.copyWith(
+                    fontWeight: FontWeight.w700,
+                    color: Ez.ink,
+                  ),
                 ),
                 const SizedBox(height: 8),
                 Wrap(
@@ -781,20 +824,17 @@ class _ExploreScreenState extends State<ExploreScreen> {
                     ChoiceChip(
                       label: const Text('All'),
                       selected: tempMode == null,
-                      selectedColor: AppColors.primarySoft,
                       onSelected: (_) => setModalState(() => tempMode = null),
                     ),
                     ChoiceChip(
-                      label: const Text('Physical / On-site'),
+                      label: const Text('On-site'),
                       selected: tempMode == 'physical',
-                      selectedColor: AppColors.primarySoft,
                       onSelected: (_) =>
                           setModalState(() => tempMode = 'physical'),
                     ),
                     ChoiceChip(
-                      label: const Text('Online / Remote'),
+                      label: const Text('Remote'),
                       selected: tempMode == 'online',
-                      selectedColor: AppColors.primarySoft,
                       onSelected: (_) =>
                           setModalState(() => tempMode = 'online'),
                     ),
@@ -803,11 +843,11 @@ class _ExploreScreenState extends State<ExploreScreen> {
                 const SizedBox(height: 10),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
-                  activeTrackColor: AppColors.primary,
+                  activeTrackColor: Ez.blue,
                   thumbColor: const WidgetStatePropertyAll(Colors.white),
-                  title: const Text(
-                    'Urgent Shifts Only',
-                    style: TextStyle(fontWeight: FontWeight.w600),
+                  title: Text(
+                    'Urgent Surge Shifts Only',
+                    style: EzText.body.copyWith(fontWeight: FontWeight.w600),
                   ),
                   value: tempUrgent,
                   onChanged: (v) => setModalState(() => tempUrgent = v),
@@ -816,7 +856,7 @@ class _ExploreScreenState extends State<ExploreScreen> {
                 SizedBox(
                   width: double.infinity,
                   height: 48,
-                  child: ElevatedButton(
+                  child: FilledButton(
                     onPressed: () {
                       final parsedPay = double.tryParse(
                         minPayCtrl.text.replaceAll(',', '').trim(),
@@ -826,6 +866,8 @@ class _ExploreScreenState extends State<ExploreScreen> {
                         _selectedCategory = tempCat;
                         _workMode = tempMode;
                         _urgentOnly = tempUrgent;
+                        _mealsOnly = tempMeals;
+                        _transportOnly = tempTransport;
                         _minPay = (parsedPay != null && parsedPay > 0)
                             ? parsedPay
                             : null;
@@ -850,460 +892,223 @@ class _ExploreScreenState extends State<ExploreScreen> {
 
   bool get _hasAdvancedFilters =>
       _urgentOnly ||
+      _mealsOnly ||
+      _transportOnly ||
       _workMode != null ||
-      _selectedCategory != 'All' ||
       (_minPay != null && _minPay! > 0);
 
-  @override
-  Widget build(BuildContext context) {
-    // Calculate where jobs cross the 15 km threshold for the subtle distance divider
-    int? beyond15Index;
-    bool sawWithin15 = false;
-    for (int i = 0; i < _shifts.length; i++) {
-      final d = _shifts[i].distanceKm;
-      if (d != null && d <= 15.0) {
-        sawWithin15 = true;
-      } else if (d != null && d > 15.0) {
-        if (sawWithin15) {
-          beyond15Index = i;
-        }
-        break;
-      }
+  /// Same segmented List / Map control used in both Explore List and Explore Map.
+  Widget _buildListMapToggle() {
+    return Container(
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: Ez.bg,
+        borderRadius: BorderRadius.circular(Ez.rTile),
+        border: Border.all(color: Ez.border),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _SegmentBtn(
+            label: 'List',
+            selected: !_showMap,
+            onTap: () {
+              if (_showMap) {
+                HapticFeedback.selectionClick();
+                setState(() => _showMap = false);
+              }
+            },
+          ),
+          _SegmentBtn(
+            label: 'Map',
+            selected: _showMap,
+            onTap: () {
+              if (!_showMap) {
+                HapticFeedback.selectionClick();
+                setState(() => _showMap = true);
+              }
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTrailingAction() {
+    if (widget.profile == null) {
+      return FilledButton(
+        onPressed: () => widget.onOpenAuth(signUp: false),
+        style: FilledButton.styleFrom(
+          minimumSize: const Size(0, 38),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(Ez.rPill),
+          ),
+        ),
+        child: const Text('Sign In', style: TextStyle(fontSize: 13)),
+      );
     }
+    return NotificationBellButton(
+      unreadCount: widget.unreadNotifications,
+      onTap: widget.onOpenNotifications ?? widget.onOpenProfile,
+    );
+  }
 
-    return Scaffold(
-      backgroundColor: AppColors.background,
-      body: SafeArea(
-        child: Column(
-          children: [
-            // Fixed Top Header: Brand + Map/List Toggle + Active Location Chip + Quick Filter Chips
-            Container(
-              color: AppColors.surface,
-              padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      const EarnziLogo(iconSize: 30, fontSize: 19),
-                      const Spacer(),
-                      // List / Map Toggle Button
-                      InkWell(
-                        onTap: () => setState(() => _showMap = !_showMap),
-                        borderRadius: BorderRadius.circular(20),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 6,
-                          ),
-                          decoration: BoxDecoration(
-                            color: _showMap
-                                ? AppColors.primary
-                                : AppColors.primarySoft,
-                            borderRadius: BorderRadius.circular(20),
-                            border: Border.all(
-                              color: _showMap
-                                  ? AppColors.primary
-                                  : AppColors.primaryBorder,
-                            ),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(
-                                _showMap
-                                    ? Icons.view_list_rounded
-                                    : Icons.map_outlined,
-                                size: 16,
-                                color: _showMap
-                                    ? Colors.white
-                                    : AppColors.primaryDark,
-                              ),
-                              const SizedBox(width: 5),
-                              Text(
-                                _showMap ? 'List View' : 'Map View',
-                                style: TextStyle(
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.w700,
-                                  color: _showMap
-                                      ? Colors.white
-                                      : AppColors.primaryDark,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      if (widget.profile == null)
-                        InkWell(
-                          onTap: () => widget.onOpenAuth(signUp: false),
-                          borderRadius: BorderRadius.circular(20),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 6,
-                            ),
-                            decoration: BoxDecoration(
-                              color: AppColors.primary,
-                              borderRadius: BorderRadius.circular(20),
-                            ),
-                            child: const Text(
-                              'Sign In',
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w700,
-                                color: Colors.white,
-                              ),
-                            ),
-                          ),
-                        )
-                      else
-                        GestureDetector(
-                          onTap: widget.onOpenProfile,
-                          child: CircleAvatar(
-                            radius: 17,
-                            backgroundColor: AppColors.primarySoft,
-                            backgroundImage: widget.profile!.avatarUrl != null
-                                ? NetworkImage(widget.profile!.avatarUrl!)
-                                : null,
-                            child: widget.profile!.avatarUrl == null
-                                ? Text(
-                                    widget.profile!.fullName.isNotEmpty
-                                        ? widget.profile!.fullName[0]
-                                            .toUpperCase()
-                                        : 'E',
-                                    style: const TextStyle(
-                                      color: AppColors.primaryDark,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  )
-                                : null,
-                          ),
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-
-                  // Active Location Chip + One-Tap "Use Current Location" reset
-                  Row(
-                    children: [
-                      Flexible(
-                        child: InkWell(
-                          onTap: _openLocationPicker,
-                          borderRadius: BorderRadius.circular(20),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 7,
-                            ),
-                            decoration: BoxDecoration(
-                              color: _activeLocation.isGps
-                                  ? AppColors.emeraldSoft
-                                  : AppColors.primarySoft,
-                              borderRadius: BorderRadius.circular(20),
-                              border: Border.all(
-                                color: _activeLocation.isGps
-                                    ? const Color(0xFFA7F3D0)
-                                    : AppColors.primaryBorder,
-                              ),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(
-                                  _activeLocation.isGps
-                                      ? Icons.my_location_rounded
-                                      : Icons.location_on_rounded,
-                                  size: 15,
-                                  color: _activeLocation.isGps
-                                      ? AppColors.emerald
-                                      : AppColors.primary,
-                                ),
-                                const SizedBox(width: 5),
-                                Flexible(
-                                  child: Text(
-                                    _activeLocation.chipText,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: 12.5,
-                                      fontWeight: FontWeight.w700,
-                                      color: _activeLocation.isGps
-                                          ? const Color(0xFF047857)
-                                          : AppColors.primaryDark,
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(width: 2),
-                                Icon(
-                                  Icons.keyboard_arrow_down_rounded,
-                                  size: 16,
-                                  color: _activeLocation.isGps
-                                      ? const Color(0xFF047857)
-                                      : AppColors.primaryDark,
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                      if (_activeLocation.isManual) ...[
-                        const SizedBox(width: 6),
-                        InkWell(
-                          onTap: _useCurrentLocation,
-                          borderRadius: BorderRadius.circular(18),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 7,
-                            ),
-                            decoration: BoxDecoration(
-                              color: AppColors.surface,
-                              borderRadius: BorderRadius.circular(18),
-                              border: Border.all(color: AppColors.border),
-                            ),
-                            child: const Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(
-                                  Icons.gps_fixed_rounded,
-                                  size: 14,
-                                  color: AppColors.primary,
-                                ),
-                                SizedBox(width: 4),
-                                Text(
-                                  'Use GPS',
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w700,
-                                    color: AppColors.primaryDark,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-
-                  // Search Bar + Advanced Filter Button
-                  TextField(
-                    controller: _searchCtrl,
-                    onSubmitted: (_) => _loadFeed(reset: true),
-                    onChanged: (v) {
-                      if (v.isEmpty) _loadFeed(reset: true);
-                    },
-                    decoration: InputDecoration(
-                      isDense: true,
-                      hintText: 'Search shifts, roles, venues...',
-                      prefixIcon: const Icon(
-                        Icons.search_rounded,
-                        color: AppColors.textSecondary,
-                      ),
-                      suffixIcon: IconButton(
-                        tooltip: 'More Filters',
-                        icon: Stack(
-                          clipBehavior: Clip.none,
-                          children: [
-                            Icon(
-                              Icons.tune_rounded,
-                              color: _hasAdvancedFilters
-                                  ? AppColors.primary
-                                  : AppColors.textSecondary,
-                            ),
-                            if (_hasAdvancedFilters)
-                              const Positioned(
-                                right: -2,
-                                top: -2,
-                                child: CircleAvatar(
-                                  radius: 4,
-                                  backgroundColor: AppColors.primary,
-                                ),
-                              ),
-                          ],
-                        ),
-                        onPressed: _openFilterSheet,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-
-                  // Category Filter Chips with Category Tints + Quick Perks
-                  SizedBox(
-                    height: 38,
-                    child: ListView(
-                      scrollDirection: Axis.horizontal,
-                      children: [
-                        for (final cat in _categories) ...[
-                          _QuickFilterChip(
-                            label: cat == 'Online' ? 'Remote' : cat,
-                            icon: cat == 'All'
-                                ? Icons.grid_view_rounded
-                                : EzCategoryStyle.of(cat).icon,
-                            selected: _selectedCategory == cat,
-                            onTap: () {
-                              HapticFeedback.selectionClick();
-                              setState(() => _selectedCategory = cat);
-                              _loadFeed(reset: true);
-                            },
-                          ),
-                          const SizedBox(width: 8),
-                        ],
-                        _QuickFilterChip(
-                          label: 'Meals',
-                          icon: Icons.restaurant_rounded,
-                          selected: _mealsOnly,
-                          onTap: () {
-                            HapticFeedback.selectionClick();
-                            setState(() => _mealsOnly = !_mealsOnly);
-                            _loadFeed(reset: true);
-                          },
-                        ),
-                        const SizedBox(width: 8),
-                        _QuickFilterChip(
-                          label: 'Transport',
-                          icon: Icons.directions_car_rounded,
-                          selected: _transportOnly,
-                          onTap: () {
-                            HapticFeedback.selectionClick();
-                            setState(() => _transportOnly = !_transportOnly);
-                            _loadFeed(reset: true);
-                          },
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
+  Widget _buildSearchBar({bool compact = false}) {
+    return TextField(
+      controller: _searchCtrl,
+      onSubmitted: (_) => _loadFeed(reset: true),
+      onChanged: (v) {
+        if (v.isEmpty) _loadFeed(reset: true);
+      },
+      decoration: InputDecoration(
+        isDense: true,
+        filled: true,
+        fillColor: compact ? Ez.bg : Ez.surface,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        hintText: compact ? 'Search shifts, roles...' : 'Search shifts, roles, venues...',
+        prefixIcon: const Icon(Icons.search_rounded, color: Ez.ink2, size: 20),
+        suffixIcon: IconButton(
+          tooltip: 'Filters',
+          icon: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              Icon(
+                Icons.tune_rounded,
+                color: _hasAdvancedFilters ? Ez.blue : Ez.ink2,
+                size: 20,
               ),
-            ),
-
-            // Compact Glanceable Worker Trust & Streak Summary Bar (signed-in workers)
-            if (widget.profile != null && widget.profile!.isWorker)
-              InkWell(
-                onTap: widget.onOpenProfile,
-                child: Container(
-                  color: AppColors.surface,
-                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 8,
-                    ),
-                    decoration: BoxDecoration(
-                      color: AppColors.background,
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: AppColors.border),
-                    ),
-                    child: Row(
-                      children: [
-                        WorkerTierBadge.fromProfile(
-                          widget.profile!,
-                          compact: true,
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            widget.profile!.isNewWorker
-                                ? '${widget.profile!.shiftsCompleted}/3 shifts to Silver'
-                                : '${widget.profile!.reliabilityScore}% Reliability • ${widget.profile!.shiftsCompleted} shifts',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w700,
-                              color: AppColors.textPrimary,
-                            ),
-                          ),
-                        ),
-                        if (widget.profile!.onTimeStreak > 0) ...[
-                          const SizedBox(width: 6),
-                          StreakBadge(
-                            streak: widget.profile!.onTimeStreak,
-                            compact: true,
-                          ),
-                        ],
-                        const SizedBox(width: 4),
-                        const Icon(
-                          Icons.chevron_right_rounded,
-                          size: 16,
-                          color: AppColors.textMuted,
-                        ),
-                      ],
-                    ),
-                  ),
+              if (_hasAdvancedFilters)
+                const Positioned(
+                  right: -2,
+                  top: -2,
+                  child: CircleAvatar(radius: 4, backgroundColor: Ez.blue),
                 ),
-              ),
+            ],
+          ),
+          onPressed: _openFilterSheet,
+        ),
+      ),
+    );
+  }
 
-            // Non-blocking prompt when GPS is unavailable & Home Town isn't saved yet
-            if (_activeLocation.needsHomeTownPrompt && !_dismissedHomeBanner)
-              Container(
-                color: AppColors.primarySoft,
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+  Widget _buildFadingRow({required Widget child}) {
+    return ShaderMask(
+      shaderCallback: (rect) => const LinearGradient(
+        begin: Alignment.centerLeft,
+        end: Alignment.centerRight,
+        colors: [Colors.white, Colors.white, Colors.transparent],
+        stops: [0.0, 0.90, 1.0],
+      ).createShader(rect),
+      blendMode: BlendMode.dstIn,
+      child: child,
+    );
+  }
+
+  Widget _buildRadiusRow() {
+    return SizedBox(
+      height: 36,
+      child: _buildFadingRow(
+        child: ListView(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.only(right: 24),
+          children: [
+            for (final km in _radiusOptions) ...[
+              _RadiusChip(
+                label: km == null ? 'All' : '${km.round()} km',
+                selected: _radiusKm == km,
+                onTap: () {
+                  HapticFeedback.selectionClick();
+                  setState(() => _radiusKm = km);
+                  _loadFeed(reset: true);
+                },
+              ),
+              const SizedBox(width: 8),
+            ],
+            InkWell(
+              onTap: _openLocationPicker,
+              borderRadius: BorderRadius.circular(Ez.rPill),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+                decoration: BoxDecoration(
+                  color: Ez.surface,
+                  borderRadius: BorderRadius.circular(Ez.rPill),
+                  border: Border.all(color: Ez.border),
+                ),
                 child: Row(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
+                    Icon(
+                      _activeLocation.isGps
+                          ? Icons.my_location_rounded
+                          : Icons.location_on_outlined,
+                      size: 14,
+                      color: Ez.blue,
+                    ),
+                    const SizedBox(width: 4),
+                    Text(
+                      _activeLocation.label,
+                      style: EzText.chip.copyWith(color: Ez.ink),
+                    ),
+                    const SizedBox(width: 2),
                     const Icon(
-                      Icons.home_outlined,
-                      size: 18,
-                      color: AppColors.primaryDark,
-                    ),
-                    const SizedBox(width: 8),
-                    const Expanded(
-                      child: Text(
-                        'Set your Home Town for accurate nearby shift distances.',
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w600,
-                          color: AppColors.primaryDark,
-                        ),
-                      ),
-                    ),
-                    TextButton(
-                      onPressed: _openLocationPicker,
-                      style: TextButton.styleFrom(
-                        visualDensity: VisualDensity.compact,
-                      ),
-                      child: const Text('Pick Town'),
-                    ),
-                    IconButton(
-                      visualDensity: VisualDensity.compact,
-                      icon: const Icon(Icons.close, size: 16),
-                      onPressed: () =>
-                          setState(() => _dismissedHomeBanner = true),
+                      Icons.keyboard_arrow_down_rounded,
+                      size: 15,
+                      color: Ez.ink2,
                     ),
                   ],
                 ),
               ),
-
-            const Divider(height: 1, color: AppColors.border),
-
-            // Body: Default List View OR OpenStreetMap Map View
-            Expanded(
-              child: _showMap
-                  ? ShiftMapView(
-                      activeLocation: _activeLocation,
-                      shifts: _shifts,
-                      appliedShiftIds: _appliedShiftIds,
-                      onMapPanned: (lat, lng) {
-                        setState(() {
-                          _manualOverride = ActiveLocation(
-                            lat: lat,
-                            lng: lng,
-                            label: 'Map Area',
-                            source: LocationSource.manualPin,
-                          );
-                          _activeLocation = _manualOverride!;
-                        });
-                        _loadFeed(reset: true);
-                      },
-                      onOpenShift: _openShiftDetails,
-                      onApplyShift: _quickApply,
-                    )
-                  : _buildListView(beyond15Index),
             ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCategoryRow({bool floatingOnMap = false}) {
+    return SizedBox(
+      height: 38,
+      child: _buildFadingRow(
+        child: ListView(
+          scrollDirection: Axis.horizontal,
+          padding: EdgeInsets.only(
+            left: floatingOnMap ? 12 : 0,
+            right: 28,
+          ),
+          children: [
+            if (floatingOnMap) ...[
+              _CategoryFilterPill(
+                label: _radiusKm == null ? 'All' : '${_radiusKm!.round()} km',
+                icon: Icons.radar_rounded,
+                selected: true,
+                floating: true,
+                onTap: () {
+                  HapticFeedback.selectionClick();
+                  final idx = _radiusOptions.indexOf(_radiusKm);
+                  final next = _radiusOptions[(idx + 1) % _radiusOptions.length];
+                  setState(() => _radiusKm = next);
+                  _loadFeed(reset: true);
+                },
+              ),
+              const SizedBox(width: 8),
+            ],
+            for (final cat in _categories) ...[
+              _CategoryFilterPill(
+                label: cat == 'Online' ? 'Remote' : cat,
+                icon: EzCategoryStyle.of(cat).icon,
+                selected: _selectedCategory == cat,
+                floating: floatingOnMap,
+                onTap: () {
+                  HapticFeedback.selectionClick();
+                  setState(() {
+                    _selectedCategory = _selectedCategory == cat ? 'All' : cat;
+                  });
+                  _loadFeed(reset: true);
+                },
+              ),
+              const SizedBox(width: 8),
+            ],
           ],
         ),
       ),
@@ -1326,7 +1131,8 @@ class _ExploreScreenState extends State<ExploreScreen> {
         setState(() => _busyPhase2Ids.add(app.id));
         try {
           await EarnziService.instance.workerRequestCheckIn(app.id);
-          HapticFeedback.mediumImpact();
+          HapticFeedback.heavyImpact();
+          widget.onProfileChanged?.call();
           await _reloadPhase2Banners();
         } catch (e) {
           HapticFeedback.vibrate();
@@ -1354,7 +1160,7 @@ class _ExploreScreenState extends State<ExploreScreen> {
                   : 'Check out of shift?',
             ),
             content: const Text(
-              'Your employer will review and approve your shift hours next.',
+              'Your employer will review and confirm your hours next.',
             ),
             actions: [
               TextButton(
@@ -1372,7 +1178,8 @@ class _ExploreScreenState extends State<ExploreScreen> {
         setState(() => _busyPhase2Ids.add(app.id));
         try {
           await EarnziService.instance.workerRequestCheckOut(app.id);
-          HapticFeedback.mediumImpact();
+          HapticFeedback.heavyImpact();
+          widget.onProfileChanged?.call();
           await _reloadPhase2Banners();
         } catch (e) {
           HapticFeedback.vibrate();
@@ -1398,10 +1205,14 @@ class _ExploreScreenState extends State<ExploreScreen> {
     final activeApps = _myApps
         .where((a) =>
             a.shift != null &&
-            (a.isBooked || a.isCheckInPending || a.isCheckedIn || a.isCheckOutPending) &&
+            (a.isBooked ||
+                a.isCheckInPending ||
+                a.isCheckedIn ||
+                a.isCheckOutPending) &&
             !a.isCompleted &&
             !a.isAbsent &&
-            !a.isCancelled)
+            !a.isCancelled &&
+            !(a.shift?.hasEnded == true && a.checkInAt == null))
         .toList();
     if (activeApps.isEmpty) return null;
     activeApps.sort((a, b) {
@@ -1415,75 +1226,59 @@ class _ExploreScreenState extends State<ExploreScreen> {
 
     return Container(
       margin: const EdgeInsets.only(bottom: Ez.s12),
-      padding: const EdgeInsets.all(Ez.s16),
+      padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
         gradient: Ez.hero,
-        borderRadius: BorderRadius.circular(Ez.rSheet),
-        boxShadow: Ez.e3,
+        borderRadius: BorderRadius.circular(Ez.rHero),
+        boxShadow: Ez.e2,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                decoration: BoxDecoration(
-                  color: Ez.glassTile(alpha: 0.16),
-                  borderRadius: BorderRadius.circular(Ez.rChip),
-                ),
-                child: const Text(
-                  'Next Shift',
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w700,
-                    color: Colors.white,
-                  ),
-                ),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+            decoration: BoxDecoration(
+              color: Ez.glass,
+              borderRadius: BorderRadius.circular(Ez.rPill),
+            ),
+            child: Text(
+              'NEXT SHIFT',
+              style: EzText.chip.copyWith(
+                color: Colors.white,
+                fontWeight: FontWeight.w700,
               ),
-              const Spacer(),
-              Text(
-                Formatters.lkr(shift.payAmount + next.surgeBonusAmount),
-                softWrap: false,
-                style: const TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w800,
-                  color: Ez.mintOnBlue,
-                  fontFeatures: EzText.tabular,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: Ez.s12),
-          Text(
-            shift.title,
-            style: const TextStyle(
-              fontSize: 17,
-              fontWeight: FontWeight.w800,
-              color: Colors.white,
             ),
           ),
-          const SizedBox(height: 2),
+          const SizedBox(height: 12),
           Text(
-            '${shift.venueName} • ${Formatters.shortDate(shift.shiftDate)} • ${Formatters.cleanTimeText(shift.startTime)}',
-            style: TextStyle(
-              fontSize: 12.5,
-              color: Colors.white.withValues(alpha: 0.88),
-              fontWeight: FontWeight.w500,
+            '${shift.title} · ${shift.city}',
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: EzText.cardTitle.copyWith(color: Colors.white, fontSize: 18),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            '${Formatters.shortDate(shift.shiftDate)} · ${Formatters.cleanTimeText(shift.startTime)} – ${Formatters.cleanTimeText(shift.endTime)}',
+            style: EzText.meta.copyWith(color: Colors.white),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            Formatters.payWithRule(
+              shift.payAmount + next.surgeBonusAmount,
+              shift.payRateType,
+              hourlyRate: shift.hourlyRate,
+            ),
+            style: EzText.title.copyWith(
+              color: Colors.white,
+              fontWeight: FontWeight.w800,
+              fontFeatures: EzText.tabular,
             ),
           ),
           const SizedBox(height: Ez.s16),
           ShiftPathStepper.fromState(state, onGradient: true),
           const SizedBox(height: Ez.s12),
-          Text(
-            state.hint,
-            style: TextStyle(
-              fontSize: 12.5,
-              color: Colors.white.withValues(alpha: 0.92),
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-          const SizedBox(height: Ez.s12),
+          ShiftHintLine(hint: state.hint, onGradient: true),
+          const SizedBox(height: Ez.s16),
           ShiftActionBar(
             primaryAction: state.primaryAction,
             busy: _busyPhase2Ids.contains(next.id),
@@ -1503,66 +1298,133 @@ class _ExploreScreenState extends State<ExploreScreen> {
     );
   }
 
-  List<Widget> _buildPhase2HeaderWidgets() {
-    if (widget.profile == null || !widget.profile!.isWorker) return const [];
-    final nextHero = _buildNextShiftHeroCard();
-
-    final widgets = <Widget>[
-      if (nextHero != null) nextHero,
-      StandbyOptInCard(
-        enabled: _standbyOptInLocal,
-        busy: _togglingStandby,
-        onChanged: _toggleStandbyOptIn,
-      ),
-      const SizedBox(height: 12),
-    ];
-
-    for (final inv in _invites) {
-      widgets.add(
-        PrivateShiftInviteCard(
-          invite: inv,
-          busy: _busyPhase2Ids.contains(inv.id),
-          onAccept: () => _respondInvite(inv, true),
-          onDecline: () => _respondInvite(inv, false),
+  Widget _buildMapTopOverlay() {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          margin: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+          padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
+          decoration: BoxDecoration(
+            color: Ez.surface,
+            borderRadius: BorderRadius.circular(Ez.rCard),
+            boxShadow: Ez.e1,
+            border: Border.all(color: Ez.border),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                children: [
+                  const EarnziLogo(iconSize: 28, fontSize: 18),
+                  const Spacer(),
+                  _buildListMapToggle(),
+                  const SizedBox(width: 4),
+                  _buildTrailingAction(),
+                ],
+              ),
+              const SizedBox(height: 8),
+              _buildSearchBar(compact: true),
+            ],
+          ),
         ),
-      );
-    }
+        _buildCategoryRow(floatingOnMap: true),
+      ],
+    );
+  }
 
-    for (final alert in _standbyAlerts) {
-      widgets.add(
-        UrgentStandbyAlertCard(
-          alert: alert,
-          busy: _busyPhase2Ids.contains(alert.id),
-          onRespond: () => _respondStandby(alert),
-          onTapDetails:
-              alert.shift != null ? () => _openShiftDetails(alert.shift!) : null,
-        ),
-      );
-    }
+  Widget _buildEmptyState() {
+    final isFilteredAll = _radiusKm == null;
+    final headline = isFilteredAll
+        ? 'No open shifts right now'
+        : 'No shifts within ${_radiusKm!.round()} km yet';
+    final subtitle = isFilteredAll
+        ? 'Check back soon or turn on Urgent Standby Alerts for new shifts.'
+        : 'Expand to all of Sri Lanka or pick a category below.';
 
-    if (_shifts.isNotEmpty &&
-        (nextHero != null ||
-            _invites.isNotEmpty ||
-            _standbyAlerts.isNotEmpty)) {
-      widgets.add(
-        Padding(
-          padding: const EdgeInsets.only(top: 2, bottom: 10),
-          child: Text(
-            'Nearby Shifts (${_shifts.length})',
-            style: const TextStyle(
-              fontSize: 15,
-              fontWeight: FontWeight.w800,
+    return EzEmptyState(
+      icon: Icons.location_searching_rounded,
+      headline: headline,
+      subtitle: subtitle,
+      actionLabel: isFilteredAll ? 'Reset filters' : 'Show all of Sri Lanka',
+      onAction: () {
+        HapticFeedback.selectionClick();
+        setState(() {
+          _radiusKm = null;
+          _selectedCategory = 'All';
+          _mealsOnly = false;
+          _transportOnly = false;
+          _urgentOnly = false;
+          _workMode = null;
+          _minPay = null;
+          _searchCtrl.clear();
+        });
+        _loadFeed(reset: true);
+      },
+      secondaryLabel: 'Alert me about urgent shifts',
+      onSecondary: _enableUrgentAlertsFromEmptyState,
+      fallback: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Browse by category',
+            style: EzText.meta.copyWith(
+              fontWeight: FontWeight.w700,
               color: Ez.ink,
             ),
           ),
-        ),
-      );
-    }
-
-    return widgets;
+          const SizedBox(height: 10),
+          GridView.count(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            crossAxisCount: 2,
+            mainAxisSpacing: 10,
+            crossAxisSpacing: 10,
+            childAspectRatio: 2.7,
+            children: [
+              for (final cat in ['Events', 'Cafe', 'Retail', 'Promotions'])
+                InkWell(
+                  onTap: () {
+                    HapticFeedback.selectionClick();
+                    setState(() {
+                      _radiusKm = null;
+                      _selectedCategory = cat;
+                    });
+                    _loadFeed(reset: true);
+                  },
+                  borderRadius: BorderRadius.circular(Ez.rTile),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    decoration: BoxDecoration(
+                      color: Ez.surface,
+                      borderRadius: BorderRadius.circular(Ez.rTile),
+                      border: Border.all(color: Ez.border),
+                    ),
+                    child: Row(
+                      children: [
+                        EzCategoryTile(category: cat, size: 34),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            cat,
+                            style: EzText.meta.copyWith(
+                              fontWeight: FontWeight.w700,
+                              color: Ez.ink,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
   }
 
-  Widget _buildListView(int? beyond15Index) {
+  Widget _buildListBody() {
     if (_loading) {
       return const EzShiftSkeletonList(count: 3, showStepperDots: false);
     }
@@ -1573,204 +1435,307 @@ class _ExploreScreenState extends State<ExploreScreen> {
       );
     }
 
-    final headerWidgets = _buildPhase2HeaderWidgets();
+    final nextHero =
+        widget.profile != null && widget.profile!.isWorker
+            ? _buildNextShiftHeroCard()
+            : null;
 
-    if (_shifts.isEmpty && headerWidgets.length <= 2) {
-      return RefreshIndicator(
-        color: AppColors.primary,
-        onRefresh: _refreshFeed,
-        child: ListView(
-          physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.fromLTRB(16, 14, 16, 32),
-          children: [
-            ...headerWidgets,
-            const SizedBox(height: 44),
-            const Icon(
-              Icons.location_searching_rounded,
-              size: 48,
-              color: AppColors.textMuted,
+    return RefreshIndicator(
+      color: Ez.blue,
+      onRefresh: _refreshFeed,
+      child: ListView(
+        controller: _scrollCtrl,
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
+        children: [
+          if (nextHero != null) nextHero,
+
+          for (final inv in _invites)
+            PrivateShiftInviteCard(
+              invite: inv,
+              busy: _busyPhase2Ids.contains(inv.id),
+              onAccept: () => _respondInvite(inv, true),
+              onDecline: () => _respondInvite(inv, false),
             ),
-            const SizedBox(height: 12),
-            Text(
-              _radiusKm != null
-                  ? 'No open shifts within ${_radiusKm!.round()} km right now'
-                  : 'No open shifts match your filters right now',
-              textAlign: TextAlign.center,
-              style: const TextStyle(
-                fontSize: 15.5,
-                fontWeight: FontWeight.w700,
-                color: AppColors.textPrimary,
+
+          for (final alert in _standbyAlerts)
+            UrgentStandbyAlertCard(
+              alert: alert,
+              busy: _busyPhase2Ids.contains(alert.id),
+              onRespond: () => _respondStandby(alert),
+              onTapDetails: alert.shift != null
+                  ? () => _openShiftDetails(alert.shift!)
+                  : null,
+            ),
+
+          if (_shifts.isEmpty)
+            _buildEmptyState()
+          else ...[
+            if (nextHero != null || _invites.isNotEmpty || _standbyAlerts.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 4, bottom: 10),
+                child: Text(
+                  _radiusKm != null
+                      ? '${_shifts.length} shift${_shifts.length == 1 ? '' : 's'} within ${_radiusKm!.round()} km'
+                      : '${_shifts.length} open shift${_shifts.length == 1 ? '' : 's'}',
+                  style: EzText.meta.copyWith(
+                    fontWeight: FontWeight.w700,
+                    color: Ez.ink2,
+                  ),
+                ),
               ),
-            ),
-            const SizedBox(height: 6),
-            const Text(
-              'Try expanding your radius to All to see the nearest shifts across Sri Lanka.',
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 13, color: AppColors.textSecondary),
-            ),
-            const SizedBox(height: 14),
-            Center(
-              child: ElevatedButton(
-                onPressed: () {
-                  setState(() {
-                    _radiusKm = null;
-                    _mealsOnly = false;
-                    _transportOnly = false;
-                    _urgentOnly = false;
-                    _selectedCategory = 'All';
-                    _workMode = null;
-                    _minPay = null;
-                    _searchCtrl.clear();
-                  });
-                  _loadFeed(reset: true);
-                },
-                child: const Text('Show Nearest Shifts (All)'),
+            for (int i = 0; i < _shifts.length; i++) ...[
+              ShiftCard(
+                shift: _shifts[i],
+                alreadyApplied: _appliedShiftIds.contains(_shifts[i].id),
+                onTap: () => _openShiftDetails(_shifts[i]),
+                onApply: () => _quickApply(_shifts[i]),
               ),
-            ),
+              if (i < _shifts.length - 1) const SizedBox(height: Ez.s12),
+            ],
+            if (_loadingMore)
+              const Padding(
+                padding: EdgeInsets.all(20),
+                child: Center(
+                  child: CircularProgressIndicator(color: Ez.blue),
+                ),
+              ),
           ],
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_showMap) {
+      return Scaffold(
+        backgroundColor: Ez.bg,
+        body: ShiftMapView(
+          activeLocation: _activeLocation,
+          shifts: _shifts,
+          appliedShiftIds: _appliedShiftIds,
+          radiusKm: _radiusKm,
+          topOverlay: _buildMapTopOverlay(),
+          onWidenRadius: _widenRadius,
+          onLocateMe: _useCurrentLocation,
+          onMapPanned: (lat, lng) {
+            setState(() {
+              _manualOverride = ActiveLocation(
+                lat: lat,
+                lng: lng,
+                label: 'Map Area',
+                source: LocationSource.manualPin,
+              );
+              _activeLocation = _manualOverride!;
+            });
+            _loadFeed(reset: true);
+          },
+          onOpenShift: _openShiftDetails,
+          onApplyShift: _quickApply,
+          onChatShift: _chatAboutShift,
         ),
       );
     }
 
-    return RefreshIndicator(
-      color: AppColors.primary,
-      onRefresh: _refreshFeed,
-      child: ListView.builder(
-        controller: _scrollCtrl,
-        physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.fromLTRB(16, 14, 16, 28),
-        itemCount:
-            headerWidgets.length + _shifts.length + (_loadingMore ? 1 : 0),
-        itemBuilder: (_, idx) {
-          if (idx < headerWidgets.length) {
-            return headerWidgets[idx];
-          }
-          final i = idx - headerWidgets.length;
-          if (i >= _shifts.length) {
-            return const Padding(
-              padding: EdgeInsets.symmetric(vertical: 18),
-              child: Center(
-                child: CircularProgressIndicator(color: AppColors.primary),
+    return Scaffold(
+      backgroundColor: Ez.bg,
+      body: SafeArea(
+        child: Column(
+          children: [
+            Container(
+              color: Ez.surface,
+              padding: const EdgeInsets.fromLTRB(16, 10, 12, 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const EarnziLogo(iconSize: 30, fontSize: 19),
+                      const Spacer(),
+                      _buildListMapToggle(),
+                      const SizedBox(width: 4),
+                      _buildTrailingAction(),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Padding(
+                    padding: const EdgeInsets.only(right: 4),
+                    child: _buildSearchBar(),
+                  ),
+                  const SizedBox(height: 10),
+                  _buildRadiusRow(),
+                  const SizedBox(height: 8),
+                  _buildCategoryRow(),
+                ],
               ),
-            );
-          }
+            ),
 
-          final shift = _shifts[i];
-          final applied = _appliedShiftIds.contains(shift.id);
-
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (beyond15Index == i) const _DistanceSectionDivider(),
-              Padding(
-                padding: const EdgeInsets.only(bottom: 12),
-                child: ShiftCard(
-                  shift: shift,
-                  alreadyApplied: applied,
-                  onApply: () => _quickApply(shift),
-                  onTap: () => _openShiftDetails(shift),
+            if (_activeLocation.needsHomeTownPrompt && !_dismissedHomeBanner)
+              Container(
+                color: Ez.blueTint,
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                child: Row(
+                  children: [
+                    const Icon(Icons.home_outlined, size: 18, color: Ez.blue),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Set your Home Town for accurate nearby shift distances.',
+                        style: EzText.chip.copyWith(color: Ez.ink),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: _openLocationPicker,
+                      style: TextButton.styleFrom(
+                        minimumSize: const Size(0, 36),
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                      ),
+                      child: const Text('Pick Town'),
+                    ),
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      icon: const Icon(Icons.close, size: 16),
+                      onPressed: () =>
+                          setState(() => _dismissedHomeBanner = true),
+                    ),
+                  ],
                 ),
               ),
-            ],
-          );
-        },
+
+            const Divider(height: 1, color: Ez.border),
+            Expanded(child: _buildListBody()),
+          ],
+        ),
       ),
     );
   }
 }
 
-class _QuickFilterChip extends StatelessWidget {
+class _SegmentBtn extends StatelessWidget {
   final String label;
-  final IconData? icon;
   final bool selected;
   final VoidCallback onTap;
 
-  const _QuickFilterChip({
+  const _SegmentBtn({
     required this.label,
-    this.icon,
     required this.selected,
     required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    return InkWell(
       onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 7),
+      borderRadius: BorderRadius.circular(9),
+      child: AnimatedContainer(
+        duration: ezMotion(context, 160),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
         decoration: BoxDecoration(
-          color: selected ? AppColors.primary : AppColors.surface,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(
-            color: selected ? AppColors.primary : AppColors.border,
-          ),
+          color: selected ? Ez.blue : Colors.transparent,
+          borderRadius: BorderRadius.circular(9),
         ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (icon != null) ...[
-              Icon(
-                icon,
-                size: 14,
-                color: selected ? Colors.white : AppColors.textSecondary,
-              ),
-              const SizedBox(width: 5),
-            ],
-            Text(
-              label,
-              style: TextStyle(
-                color: selected ? Colors.white : AppColors.textPrimary,
-                fontSize: 12.5,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ],
+        child: Text(
+          label,
+          style: EzText.chip.copyWith(
+            fontWeight: FontWeight.w700,
+            color: selected ? Colors.white : Ez.ink2,
+          ),
         ),
       ),
     );
   }
 }
 
-class _DistanceSectionDivider extends StatelessWidget {
-  const _DistanceSectionDivider();
+class _RadiusChip extends StatelessWidget {
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _RadiusChip({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(0, 6, 0, 14),
-      child: Row(
-        children: [
-          const Expanded(child: Divider(color: AppColors.border, thickness: 1)),
-          Container(
-            margin: const EdgeInsets.symmetric(horizontal: 10),
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-            decoration: BoxDecoration(
-              color: AppColors.amberSoft,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: const Color(0xFFFDE68A)),
-            ),
-            child: const Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  Icons.alt_route_rounded,
-                  size: 13,
-                  color: AppColors.urgentText,
-                ),
-                SizedBox(width: 5),
-                Text(
-                  'Jobs further from your area (15+ km)',
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.urgentText,
-                  ),
-                ),
-              ],
-            ),
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(Ez.rPill),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+        decoration: BoxDecoration(
+          color: selected ? Ez.blue : Ez.surface,
+          borderRadius: BorderRadius.circular(Ez.rPill),
+          border: Border.all(color: selected ? Ez.blue : Ez.border),
+        ),
+        child: Text(
+          label,
+          style: EzText.chip.copyWith(
+            fontWeight: FontWeight.w700,
+            color: selected ? Colors.white : Ez.ink,
           ),
-          const Expanded(child: Divider(color: AppColors.border, thickness: 1)),
-        ],
+        ),
+      ),
+    );
+  }
+}
+
+class _CategoryFilterPill extends StatelessWidget {
+  final String label;
+  final IconData icon;
+  final bool selected;
+  final bool floating;
+  final VoidCallback onTap;
+
+  const _CategoryFilterPill({
+    required this.label,
+    required this.icon,
+    required this.selected,
+    this.floating = false,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(Ez.rPill),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+        decoration: BoxDecoration(
+          color: selected
+              ? (floating ? Ez.blue : Ez.blueTint)
+              : Ez.surface,
+          borderRadius: BorderRadius.circular(Ez.rPill),
+          border: Border.all(
+            color: selected ? Ez.blue : Ez.border,
+          ),
+          boxShadow: floating ? Ez.e1 : null,
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              icon,
+              size: 15,
+              color: selected
+                  ? (floating ? Colors.white : Ez.blue)
+                  : Ez.ink2,
+            ),
+            const SizedBox(width: 5),
+            Text(
+              label,
+              style: EzText.chip.copyWith(
+                fontWeight: FontWeight.w600,
+                color: selected
+                    ? (floating ? Colors.white : Ez.blue)
+                    : Ez.ink,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

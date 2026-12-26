@@ -309,8 +309,8 @@ class _ManualAttendanceSheetState extends State<_ManualAttendanceSheet> {
                     ),
                     Text(
                       widget.shift?.payRateType.toLowerCase() == 'hourly'
-                          ? 'Employer-entered • hourly pay: the worker will be asked to confirm these hours'
-                          : 'Employer-entered • flat pay is not changed by these times',
+                          ? 'Times added by employer • hourly pay: the worker will be asked to confirm these hours'
+                          : 'Times added by employer • flat pay is not changed by these times',
                       style: const TextStyle(
                         fontSize: 12,
                         color: AppColors.textSecondary,

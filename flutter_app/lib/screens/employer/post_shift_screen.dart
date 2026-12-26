@@ -395,8 +395,11 @@ class _PostShiftScreenState extends State<PostShiftScreen> {
       );
       return;
     }
-    if (_workMode == 'physical' && _venueCtrl.text.trim().isEmpty) {
-      _snack('Please enter the Venue / Business name.', isError: true);
+    if (_workMode == 'physical' && _venueCtrl.text.trim().length < 3) {
+      _snack(
+        'Please enter a Venue / Business name (at least 3 characters).',
+        isError: true,
+      );
       return;
     }
     // Strictly block posting without exact workplace destination coordinates!
@@ -426,6 +429,13 @@ class _PostShiftScreenState extends State<PostShiftScreen> {
     final title = _customTitleCtrl.text.trim().isNotEmpty
         ? _customTitleCtrl.text.trim()
         : '$_selectedRole - $city';
+    if (title.trim().length < 4) {
+      _snack(
+        'Shift title must be at least 4 characters.',
+        isError: true,
+      );
+      return;
+    }
 
     final transportAmt =
         double.tryParse(_transportAmountCtrl.text.replaceAll(',', '').trim()) ??

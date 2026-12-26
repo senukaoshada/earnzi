@@ -1,18 +1,22 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../models/notification_model.dart';
 import '../services/supabase_service.dart';
 import '../theme/app_theme.dart';
 import 'ez_components.dart';
 
-/// Compact bell icon with unread badge used in Worker and Employer headers.
+/// Shared bell icon with Material 3 Badge (offset so the bell is never covered).
+/// Used on every main screen (Explore, My Shifts, Earnings, Profile, Employer).
 class NotificationBellButton extends StatelessWidget {
   final int unreadCount;
   final VoidCallback onTap;
+  final bool onDark;
 
   const NotificationBellButton({
     super.key,
     required this.unreadCount,
     required this.onTap,
+    this.onDark = false,
   });
 
   @override
@@ -20,26 +24,30 @@ class NotificationBellButton extends StatelessWidget {
     return IconButton(
       tooltip: 'Notifications',
       constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-      onPressed: onTap,
+      onPressed: () {
+        HapticFeedback.selectionClick();
+        onTap();
+      },
       icon: Badge(
         isLabelVisible: unreadCount > 0,
-        backgroundColor: Ez.danger,
+        backgroundColor: Ez.rose,
         textColor: Colors.white,
         offset: const Offset(6, -6),
         label: Text(
           unreadCount > 9 ? '9+' : '$unreadCount',
           style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w800),
         ),
-        child: const Icon(
+        child: Icon(
           Icons.notifications_none_rounded,
-          color: AppColors.textPrimary,
+          color: onDark ? Colors.white : Ez.ink,
         ),
       ),
     );
   }
 }
 
-/// Realtime In-App Notifications Inbox Bottom Sheet.
+/// Realtime In-App Notifications Inbox Bottom Sheet grouped into
+/// "Needs action" and "Updates", each opening its relevant shift.
 Future<void> showNotificationsSheet({
   required BuildContext context,
   required List<AppNotification> initialNotifications,
@@ -77,6 +85,21 @@ class _NotificationsSheetState extends State<_NotificationsSheet> {
   late List<AppNotification> _items;
   bool _loading = false;
 
+  static const _actionTypes = {
+    'confirm_attendance_t3h',
+    'unconfirmed_no_show_risk',
+    'standby_urgent_shift',
+    'standby_response',
+    'favorite_shift_invite',
+    'check_in_requested',
+    'check_out_requested',
+    'time_confirmation',
+    'time_disputed',
+    'absence_disputed',
+    'payment_issue_reported',
+    'payment_received',
+  };
+
   @override
   void initState() {
     super.initState();
@@ -95,6 +118,7 @@ class _NotificationsSheetState extends State<_NotificationsSheet> {
   }
 
   Future<void> _markAllRead() async {
+    HapticFeedback.selectionClick();
     await EarnziService.instance.markAllNotificationsRead();
     if (!mounted) return;
     setState(() {
@@ -121,6 +145,9 @@ class _NotificationsSheetState extends State<_NotificationsSheet> {
       case 'unconfirmed_no_show_risk':
       case 'released_unconfirmed':
       case 'auto_released_standby':
+      case 'absence_disputed':
+      case 'time_confirmation':
+      case 'time_disputed':
         return Icons.warning_amber_rounded;
       case 'standby_urgent_shift':
       case 'standby_filled':
@@ -146,13 +173,6 @@ class _NotificationsSheetState extends State<_NotificationsSheet> {
         return Icons.schedule_rounded;
       case 'payment_issue_reported':
         return Icons.report_problem_rounded;
-      case 'check_in_reverted':
-      case 'check_out_reverted':
-      case 'marked_absent':
-      case 'booking_removed':
-      case 'worker_cancelled':
-      case 'shift_cancelled':
-        return Icons.info_outline_rounded;
       case 'shift_message':
         return Icons.chat_bubble_outline_rounded;
       default:
@@ -163,12 +183,14 @@ class _NotificationsSheetState extends State<_NotificationsSheet> {
   Color _colorFor(String type) {
     switch (type) {
       case 'tier_upgrade':
-        return const Color(0xFF4338CA);
+        return Ez.indigo;
       case 'streak_milestone':
-        return const Color(0xFFEA580C);
+      case 'standby_urgent_shift':
+      case 'standby_response':
+        return Ez.coral;
       case 'favorite_shift_invite':
       case 'worker_en_route':
-        return AppColors.primary;
+        return Ez.blue;
       case 'invite_accepted':
       case 'attendance_confirmed':
       case 'standby_filled':
@@ -181,40 +203,94 @@ class _NotificationsSheetState extends State<_NotificationsSheet> {
       case 'manual_check_out':
       case 'payment_received':
       case 'payment_issue_resolved':
-        return AppColors.emerald;
+        return Ez.money;
       case 'confirm_attendance_t3h':
-      case 'standby_urgent_shift':
-      case 'standby_response':
       case 'auto_released_standby':
       case 'earning_pending':
-      case 'booking_removed':
-      case 'worker_cancelled':
-      case 'shift_cancelled':
-      case 'invite_declined':
-        return AppColors.urgentText;
+      case 'time_confirmation':
+        return Ez.warn;
       case 'unconfirmed_no_show_risk':
       case 'released_unconfirmed':
-      case 'check_in_reverted':
-      case 'check_out_reverted':
       case 'marked_absent':
+      case 'absence_disputed':
+      case 'time_disputed':
       case 'payment_issue_reported':
-        return AppColors.danger;
+        return Ez.danger;
       default:
-        return AppColors.primary;
+        return Ez.blue;
     }
+  }
+
+  Widget _buildRow(AppNotification n) {
+    final accent = _colorFor(n.type);
+    return ListTile(
+      tileColor: n.isRead ? null : Ez.blueTint.withValues(alpha: 0.65),
+      leading: Container(
+        width: 40,
+        height: 40,
+        decoration: BoxDecoration(
+          color: accent.withValues(alpha: 0.12),
+          borderRadius: BorderRadius.circular(Ez.rTile),
+        ),
+        child: Icon(_iconFor(n.type), color: accent, size: 20),
+      ),
+      title: Text(
+        n.title,
+        style: EzText.body.copyWith(
+          fontSize: 14,
+          fontWeight: n.isRead ? FontWeight.w600 : FontWeight.w700,
+          color: Ez.ink,
+        ),
+      ),
+      subtitle: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const SizedBox(height: 2),
+          Text(
+            n.body,
+            style: EzText.meta.copyWith(color: Ez.ink2),
+          ),
+          const SizedBox(height: 3),
+          Text(
+            Formatters.timeAgo(n.createdAt),
+            style: EzText.chip.copyWith(color: Ez.ink3),
+          ),
+        ],
+      ),
+      trailing: const Icon(
+        Icons.chevron_right_rounded,
+        size: 18,
+        color: Ez.ink3,
+      ),
+      onTap: () async {
+        HapticFeedback.selectionClick();
+        if (!n.isRead) {
+          await EarnziService.instance.markNotificationRead(n.id);
+          widget.onUpdated();
+        }
+        if (mounted) Navigator.pop(context);
+        widget.onSelectNotification?.call(n);
+      },
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final hasUnread = _items.any((n) => !n.isRead);
+    final needsAction =
+        _items.where((n) => !n.isRead && _actionTypes.contains(n.type)).toList();
+    final needsActionIds = needsAction.map((n) => n.id).toSet();
+    final updates =
+        _items.where((n) => !needsActionIds.contains(n.id)).toList();
 
     return Container(
       constraints: BoxConstraints(
-        maxHeight: MediaQuery.of(context).size.height * 0.78,
+        maxHeight: MediaQuery.of(context).size.height * 0.80,
       ),
       decoration: const BoxDecoration(
-        color: AppColors.surface,
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        color: Ez.surface,
+        borderRadius: BorderRadius.vertical(top: Radius.circular(Ez.rHero)),
+        boxShadow: Ez.e3,
       ),
       padding: EdgeInsets.only(
         bottom: MediaQuery.of(context).padding.bottom + 12,
@@ -227,7 +303,7 @@ class _NotificationsSheetState extends State<_NotificationsSheet> {
             width: 40,
             height: 4,
             decoration: BoxDecoration(
-              color: AppColors.border,
+              color: Ez.border,
               borderRadius: BorderRadius.circular(2),
             ),
           ),
@@ -235,14 +311,7 @@ class _NotificationsSheetState extends State<_NotificationsSheet> {
             padding: const EdgeInsets.fromLTRB(18, 12, 12, 10),
             child: Row(
               children: [
-                const Text(
-                  'Notifications',
-                  style: TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.w800,
-                    color: AppColors.textPrimary,
-                  ),
-                ),
+                Text('Notifications', style: EzText.title),
                 const Spacer(),
                 if (hasUnread)
                   TextButton(
@@ -256,82 +325,76 @@ class _NotificationsSheetState extends State<_NotificationsSheet> {
               ],
             ),
           ),
-          const Divider(height: 1, color: AppColors.border),
+          const Divider(height: 1, color: Ez.border),
           if (_loading && _items.isEmpty)
             const Padding(
               padding: EdgeInsets.all(36),
-              child: CircularProgressIndicator(color: AppColors.primary),
+              child: CircularProgressIndicator(color: Ez.blue),
             )
           else if (_items.isEmpty)
             EzEmptyState(
               icon: Icons.notifications_none_rounded,
-              headline: 'You’re all caught up.',
+              headline: 'You’re all caught up',
               subtitle:
-                  'Shift confirmations, check-in updates, and payout notices appear here in realtime.',
-              actionLabel: 'Back to Home',
+                  'Shift confirmations, check-in updates, and payout notices appear here.',
+              actionLabel: 'Close',
               onAction: () => Navigator.pop(context),
             )
           else
             Flexible(
-              child: ListView.separated(
+              child: ListView(
                 shrinkWrap: true,
                 padding: const EdgeInsets.symmetric(vertical: 8),
-                itemCount: _items.length,
-                separatorBuilder: (_, __) =>
-                    const Divider(height: 1, color: AppColors.border),
-                itemBuilder: (_, i) {
-                  final n = _items[i];
-                  final accent = _colorFor(n.type);
-                  return ListTile(
-                    tileColor: n.isRead ? null : AppColors.primarySoft.withValues(alpha: 0.45),
-                    leading: Container(
-                      width: 38,
-                      height: 38,
-                      decoration: BoxDecoration(
-                        color: accent.withValues(alpha: 0.12),
-                        borderRadius: BorderRadius.circular(11),
-                      ),
-                      child: Icon(_iconFor(n.type), color: accent, size: 20),
-                    ),
-                    title: Text(
-                      n.title,
-                      style: TextStyle(
-                        fontSize: 13.5,
-                        fontWeight: n.isRead ? FontWeight.w600 : FontWeight.w800,
-                        color: AppColors.textPrimary,
-                      ),
-                    ),
-                    subtitle: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const SizedBox(height: 2),
-                        Text(
-                          n.body,
-                          style: const TextStyle(
-                            fontSize: 12.5,
-                            color: AppColors.textSecondary,
+                children: [
+                  if (needsAction.isNotEmpty) ...[
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 8,
+                            height: 8,
+                            decoration: const BoxDecoration(
+                              color: Ez.rose,
+                              shape: BoxShape.circle,
+                            ),
                           ),
-                        ),
-                        const SizedBox(height: 3),
-                        Text(
-                          Formatters.timeAgo(n.createdAt),
-                          style: const TextStyle(
-                            fontSize: 11,
-                            color: AppColors.textMuted,
+                          const SizedBox(width: 8),
+                          Text(
+                            'Needs action (${needsAction.length})',
+                            style: EzText.meta.copyWith(
+                              fontWeight: FontWeight.w700,
+                              color: Ez.ink,
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
-                    onTap: () async {
-                      if (!n.isRead) {
-                        await EarnziService.instance.markNotificationRead(n.id);
-                        widget.onUpdated();
-                      }
-                      if (context.mounted) Navigator.pop(context);
-                      widget.onSelectNotification?.call(n);
-                    },
-                  );
-                },
+                    for (int i = 0; i < needsAction.length; i++) ...[
+                      _buildRow(needsAction[i]),
+                      if (i < needsAction.length - 1)
+                        const Divider(height: 1, color: Ez.border),
+                    ],
+                    const SizedBox(height: 12),
+                  ],
+                  if (updates.isNotEmpty) ...[
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
+                      child: Text(
+                        'Updates',
+                        style: EzText.meta.copyWith(
+                          fontWeight: FontWeight.w700,
+                          color: Ez.ink2,
+                        ),
+                      ),
+                    ),
+                    for (int i = 0; i < updates.length; i++) ...[
+                      _buildRow(updates[i]),
+                      if (i < updates.length - 1)
+                        const Divider(height: 1, color: Ez.border),
+                    ],
+                  ],
+                ],
               ),
             ),
         ],

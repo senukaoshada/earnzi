@@ -1,22 +1,19 @@
 ﻿import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../models/earning_model.dart';
 import '../models/earning_trust_info.dart';
 import '../services/supabase_service.dart';
 import '../theme/app_theme.dart';
 
 /// Worker-facing transparency panel for a single completed-shift earning:
-///  * the exact pay rule used ("flat fee" vs "hours × rate")
-///  * the audit trail of any hours an employer entered or edited
+///  * the exact pay rule used ("Flat shift pay" vs "hours × rate")
+///  * unusual short-hours review notice if flagged by the server
+///  * "Times added by employer" audit trail (who & when)
 ///  * Confirm / Dispute actions when hourly pay depends on employer-entered hours
-///  * "Marked paid" vs "Receipt confirmed" payment state
-///
-/// All state comes from the backend (`get_earning_trust_info`); nothing is
-/// decided on the client clock.
+///  * "Marked paid" vs "Receipt confirmed" payment state ("I Got the Money")
 class EarningTrustPanel extends StatefulWidget {
   final EarningModel earning;
   final EarningTrustInfo info;
-
-  /// Called after any successful action so the parent can reload.
   final Future<void> Function() onChanged;
 
   const EarningTrustPanel({
@@ -33,12 +30,11 @@ class EarningTrustPanel extends StatefulWidget {
 class _EarningTrustPanelState extends State<EarningTrustPanel> {
   bool _busy = false;
 
-  String _payRuleLabel() => widget.earning.payRuleLabel;
-
   String _time(DateTime? dt) => dt == null ? '—' : Formatters.clockTime(dt);
 
   String _editLine(TimeEditEntry edit) {
     final who = edit.editedByRole == 'admin' ? 'EarnZI support' : 'Employer';
+    final when = Formatters.clockTimeWithDate(edit.createdAt);
     final parts = <String>[];
     if (edit.changedCheckIn) {
       parts.add(
@@ -50,8 +46,8 @@ class _EarningTrustPanelState extends State<EarningTrustPanel> {
         'check-out ${_time(edit.oldCheckOutAt)} → ${_time(edit.newCheckOutAt)}',
       );
     }
-    final changed = parts.isEmpty ? 'times' : parts.join(', ');
-    return '$who set $changed';
+    final changed = parts.isEmpty ? 'shift times' : parts.join(', ');
+    return 'Times added by $who ($when): $changed';
   }
 
   Future<void> _run(Future<void> Function() action, String doneMessage) async {
@@ -59,15 +55,18 @@ class _EarningTrustPanelState extends State<EarningTrustPanel> {
     setState(() => _busy = true);
     try {
       await action();
+      HapticFeedback.mediumImpact();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(doneMessage),
+          backgroundColor: Ez.money,
           behavior: SnackBarBehavior.floating,
         ),
       );
       await widget.onChanged();
     } catch (err) {
+      HapticFeedback.vibrate();
       if (!mounted) return;
       final msg = err.toString().replaceFirst('Exception: ', '');
       ScaffoldMessenger.of(context).showSnackBar(
@@ -88,7 +87,8 @@ class _EarningTrustPanelState extends State<EarningTrustPanel> {
       context: context,
       builder: (ctx) {
         return AlertDialog(
-          title: const Text('What is wrong with the hours?'),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          title: Text('Dispute shift times', style: EzText.title),
           content: TextField(
             controller: controller,
             maxLength: 300,
@@ -105,7 +105,7 @@ class _EarningTrustPanelState extends State<EarningTrustPanel> {
             ),
             FilledButton(
               onPressed: () => Navigator.of(ctx).pop(controller.text.trim()),
-              child: const Text('Send'),
+              child: const Text('Dispute'),
             ),
           ],
         );
@@ -118,7 +118,7 @@ class _EarningTrustPanelState extends State<EarningTrustPanel> {
         widget.earning.applicationId,
         note,
       ),
-      'Sent to your employer. We will keep your earning on hold until it is sorted.',
+      'Sent to your employer. Held for review until resolved.',
     );
   }
 
@@ -133,16 +133,14 @@ class _EarningTrustPanelState extends State<EarningTrustPanel> {
         children: [
           const Padding(
             padding: EdgeInsets.only(top: 1),
-            child: Icon(Icons.calculate_outlined, size: 15, color: Ez.inkMuted),
+            child: Icon(Icons.calculate_outlined, size: 15, color: Ez.ink3),
           ),
           const SizedBox(width: 6),
           Expanded(
             child: Text(
-              _payRuleLabel(),
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-                color: Ez.inkSecondary,
+              e.payRuleLabel,
+              style: EzText.chip.copyWith(
+                color: Ez.ink2,
                 fontFeatures: EzText.tabular,
               ),
             ),
@@ -151,26 +149,51 @@ class _EarningTrustPanelState extends State<EarningTrustPanel> {
       ),
     ];
 
-    // Edit trail (always visible when the employer changed any time)
+    // Unusual short-hours review notice
+    if (e.needsReview) {
+      children.add(const SizedBox(height: 8));
+      children.add(
+        Container(
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            color: Ez.warnTint,
+            borderRadius: BorderRadius.circular(Ez.rTile),
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Icon(Icons.policy_outlined, size: 16, color: Ez.warn),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  e.reviewReason?.trim().isNotEmpty == true
+                      ? 'Held for review: ${e.reviewReason}'
+                      : 'Held for review: worked duration is much shorter than scheduled.',
+                  style: EzText.chip.copyWith(color: Ez.warn),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    // "Times added by employer" audit trail
     if (info.hasEdits) {
       children.add(const SizedBox(height: 6));
       for (final edit in info.edits) {
         children.add(
           Padding(
-            padding: const EdgeInsets.only(bottom: 2),
+            padding: const EdgeInsets.only(bottom: 3),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Icon(Icons.edit_note_rounded, size: 15, color: Ez.warningFg),
+                const Icon(Icons.edit_note_rounded, size: 15, color: Ez.warn),
                 const SizedBox(width: 6),
                 Expanded(
                   child: Text(
                     _editLine(edit),
-                    style: const TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w600,
-                      color: Ez.warningFg,
-                    ),
+                    style: EzText.chip.copyWith(color: Ez.warn),
                   ),
                 ),
               ],
@@ -180,32 +203,30 @@ class _EarningTrustPanelState extends State<EarningTrustPanel> {
       }
     }
 
-    // Worker confirmation of employer-entered hours (hourly pay only)
+    // Worker Confirm / Dispute when employer added hours on an hourly shift
     if (info.needsTimeConfirmation) {
       children.add(const SizedBox(height: 8));
       children.add(
         Container(
           padding: const EdgeInsets.all(10),
           decoration: BoxDecoration(
-            color: Ez.warningSoft,
-            borderRadius: BorderRadius.circular(Ez.rControl),
+            color: Ez.warnTint,
+            borderRadius: BorderRadius.circular(Ez.rTile),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
-                'Please confirm your hours',
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w800,
-                  color: Ez.warningFg,
+              Text(
+                'Times added by employer',
+                style: EzText.meta.copyWith(
+                  fontWeight: FontWeight.w700,
+                  color: Ez.warn,
                 ),
               ),
               const SizedBox(height: 2),
               Text(
-                'Your employer entered these hours. Your pay of '
-                '${Formatters.lkr(e.baseAmount)} depends on them.',
-                style: const TextStyle(fontSize: 12, color: Ez.warningFg),
+                'Confirm these hours for ${Formatters.lkr(e.baseAmount)}, or dispute if incorrect.',
+                style: EzText.chip.copyWith(color: Ez.warn),
               ),
               const SizedBox(height: 8),
               Row(
@@ -213,7 +234,7 @@ class _EarningTrustPanelState extends State<EarningTrustPanel> {
                   Expanded(
                     child: OutlinedButton(
                       onPressed: _busy ? null : _dispute,
-                      child: const Text('Something is wrong'),
+                      child: const Text('Dispute'),
                     ),
                   ),
                   const SizedBox(width: Ez.s8),
@@ -226,7 +247,7 @@ class _EarningTrustPanelState extends State<EarningTrustPanel> {
                                     .workerConfirmShiftTimes(e.applicationId),
                                 'Hours confirmed. Thank you!',
                               ),
-                      child: const Text('Hours are correct'),
+                      child: const Text('Confirm'),
                     ),
                   ),
                 ],
@@ -241,85 +262,68 @@ class _EarningTrustPanelState extends State<EarningTrustPanel> {
         Container(
           padding: const EdgeInsets.all(10),
           decoration: BoxDecoration(
-            color: Ez.dangerSoft,
-            borderRadius: BorderRadius.circular(Ez.rControl),
+            color: Ez.dangerTint,
+            borderRadius: BorderRadius.circular(Ez.rTile),
           ),
           child: Text(
             'You disputed these hours'
             '${(info.timeDisputeNote ?? '').trim().isEmpty ? '' : ': "${info.timeDisputeNote!.trim()}"'}.'
             ' Your employer has been notified.',
-            style: const TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-              color: Ez.danger,
-            ),
+            style: EzText.chip.copyWith(color: Ez.danger),
           ),
         ),
       );
     } else if (info.timesConfirmed) {
       children.add(const SizedBox(height: 6));
       children.add(
-        const Row(
+        Row(
           children: [
-            Icon(Icons.check_circle_rounded, size: 15, color: Ez.money),
-            SizedBox(width: 6),
+            const Icon(Icons.check_circle_rounded, size: 15, color: Ez.money),
+            const SizedBox(width: 6),
             Text(
-              'You confirmed these hours',
-              style: TextStyle(
-                fontSize: 11.5,
-                fontWeight: FontWeight.w700,
-                color: Ez.money,
-              ),
+              'Hours confirmed by you',
+              style: EzText.chip.copyWith(color: Ez.money, fontWeight: FontWeight.w700),
             ),
           ],
         ),
       );
     }
 
-    // Payment receipt state: "Marked paid" until the worker confirms
+    // Payment confirmation state ("I Got the Money")
     if (e.isPaid) {
       children.add(const SizedBox(height: 8));
       if (info.paymentConfirmed || e.cashReceiptDismissedAt != null) {
         children.add(
-          const Row(
+          Row(
             children: [
-              Icon(Icons.verified_rounded, size: 15, color: Ez.money),
-              SizedBox(width: 6),
+              const Icon(Icons.verified_rounded, size: 15, color: Ez.money),
+              const SizedBox(width: 6),
               Text(
-                'Receipt confirmed by you',
-                style: TextStyle(
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w700,
-                  color: Ez.money,
-                ),
+                'Payment confirmed by you',
+                style: EzText.chip.copyWith(color: Ez.money, fontWeight: FontWeight.w700),
               ),
             ],
           ),
         );
       } else if (!e.isCash) {
         children.add(
-          Row(
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const Expanded(
-                child: Text(
-                  'Marked paid by employer. Check your bank, then confirm.',
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w600,
-                    color: Ez.inkSecondary,
-                  ),
-                ),
+              Text(
+                'Employer says they paid by bank transfer. Check your bank, then confirm.',
+                style: EzText.chip.copyWith(color: Ez.ink2),
               ),
-              const SizedBox(width: Ez.s8),
-              TextButton(
+              const SizedBox(height: 8),
+              FilledButton(
                 onPressed: _busy
                     ? null
                     : () => _run(
                           () => EarnziService.instance
                               .workerConfirmPaymentReceived(e.applicationId),
-                          'Thanks. Receipt confirmed.',
+                          'Payment confirmed.',
                         ),
-                child: Text('I received ${Formatters.lkr(e.calculatedAmount)}'),
+                child: const Text('I Got the Money'),
               ),
             ],
           ),
@@ -329,11 +333,11 @@ class _EarningTrustPanelState extends State<EarningTrustPanel> {
 
     return Container(
       margin: const EdgeInsets.only(top: 10),
-      padding: const EdgeInsets.all(10),
+      padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: Ez.canvas,
-        borderRadius: BorderRadius.circular(Ez.rControl),
-        border: Border.all(color: Ez.divider),
+        color: Ez.bg,
+        borderRadius: BorderRadius.circular(Ez.rTile),
+        border: Border.all(color: Ez.border),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,

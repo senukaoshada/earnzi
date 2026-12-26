@@ -5,42 +5,42 @@ export 'ez_tokens.dart';
 
 /// Compatibility aliases backed directly by [Ez] design system tokens.
 class AppColors {
-  static const Color primary = Ez.primary;
+  static const Color primary = Ez.blue;
   static const Color primaryDark = Ez.primaryDeep;
-  static const Color primarySoft = Ez.tint;
+  static const Color primarySoft = Ez.blueTint;
   static const Color primaryBorder = Color(0xFFBFDBFE);
 
-  static const Color background = Ez.canvas;
+  static const Color background = Ez.bg;
   static const Color surface = Ez.surface;
-  static const Color border = Ez.divider;
+  static const Color border = Ez.border;
   static const Color controlBorder = Ez.controlBorder;
 
   static const Color textPrimary = Ez.ink;
-  static const Color textSecondary = Ez.inkSecondary;
-  static const Color textMuted = Ez.inkMuted;
+  static const Color textSecondary = Ez.ink2;
+  static const Color textMuted = Ez.ink3;
 
-  static const Color urgentBg = Ez.warningSoft;
-  static const Color urgentText = Ez.warningFg;
+  static const Color urgentBg = Ez.warnTint;
+  static const Color urgentText = Ez.warn;
   static const Color starGold = Ez.warning;
 
   static const Color emerald = Ez.money;
-  static const Color emeraldSoft = Ez.moneySoft;
+  static const Color emeraldSoft = Ez.moneyTint;
   static const Color amber = Ez.warning;
-  static const Color amberSoft = Ez.warningSoft;
+  static const Color amberSoft = Ez.warnTint;
 
   static const Color danger = Ez.danger;
-  static const Color dangerSoft = Ez.dangerSoft;
+  static const Color dangerSoft = Ez.dangerTint;
   static const Color uniBlue = Ez.indigo;
-  static const Color uniBlueSoft = Ez.tint;
+  static const Color uniBlueSoft = Ez.blueTint;
 }
 
 class AppTheme {
   static ThemeData get lightTheme {
     final scheme = ColorScheme.fromSeed(
-      seedColor: Ez.primary,
+      seedColor: Ez.blue,
       brightness: Brightness.light,
     ).copyWith(
-      primary: Ez.primary,
+      primary: Ez.blue,
       onPrimary: Colors.white,
       secondary: Ez.indigo,
       surface: Ez.surface,
@@ -51,25 +51,40 @@ class AppTheme {
     return ThemeData(
       useMaterial3: true,
       brightness: Brightness.light,
-      fontFamily: 'PlusJakartaSans',
+      fontFamily: 'Inter',
       fontFamilyFallback: const ['NotoSansSinhala', 'NotoSansTamil'],
-      scaffoldBackgroundColor: Ez.canvas,
+      scaffoldBackgroundColor: Ez.bg,
       colorScheme: scheme,
       extensions: const [EzColors.light],
-      dividerColor: Ez.divider,
-      appBarTheme: const AppBarTheme(
+      dividerColor: Ez.border,
+      appBarTheme: AppBarTheme(
         backgroundColor: Ez.surface,
         foregroundColor: Ez.ink,
         elevation: 0,
         scrolledUnderElevation: 0.5,
         centerTitle: false,
-        titleTextStyle: TextStyle(
-          fontFamily: 'PlusJakartaSans',
-          fontFamilyFallback: ['NotoSansSinhala', 'NotoSansTamil'],
-          color: Ez.ink,
-          fontSize: 19,
-          fontWeight: FontWeight.w700,
-        ),
+        titleTextStyle: EzText.title,
+      ),
+      navigationBarTheme: NavigationBarThemeData(
+        backgroundColor: Ez.surface,
+        indicatorColor: Ez.blueTint,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        height: 68,
+        labelTextStyle: WidgetStateProperty.resolveWith((states) {
+          final selected = states.contains(WidgetState.selected);
+          return EzText.chip.copyWith(
+            fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
+            color: selected ? Ez.blue : Ez.ink2,
+          );
+        }),
+        iconTheme: WidgetStateProperty.resolveWith((states) {
+          final selected = states.contains(WidgetState.selected);
+          return IconThemeData(
+            color: selected ? Ez.blue : Ez.ink2,
+            size: 24,
+          );
+        }),
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
@@ -80,53 +95,49 @@ class AppTheme {
           vertical: 14,
         ),
         border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(Ez.rControl),
-          borderSide: const BorderSide(color: Ez.controlBorder, width: 1.2),
+          borderRadius: BorderRadius.circular(Ez.rInput),
+          borderSide: const BorderSide(color: Ez.border, width: 1.2),
         ),
         enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(Ez.rControl),
-          borderSide: const BorderSide(color: Ez.controlBorder, width: 1.2),
+          borderRadius: BorderRadius.circular(Ez.rInput),
+          borderSide: const BorderSide(color: Ez.border, width: 1.2),
         ),
         focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(Ez.rControl),
-          borderSide: const BorderSide(color: Ez.primary, width: 1.8),
+          borderRadius: BorderRadius.circular(Ez.rInput),
+          borderSide: const BorderSide(color: Ez.blue, width: 1.8),
         ),
         errorBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(Ez.rControl),
+          borderRadius: BorderRadius.circular(Ez.rInput),
           borderSide: const BorderSide(color: Ez.danger, width: 1.4),
         ),
         focusedErrorBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(Ez.rControl),
+          borderRadius: BorderRadius.circular(Ez.rInput),
           borderSide: const BorderSide(color: Ez.danger, width: 1.8),
         ),
-        labelStyle: const TextStyle(
-          color: Ez.inkSecondary,
-          fontSize: 14,
-          fontWeight: FontWeight.w500,
-        ),
-        hintStyle: const TextStyle(color: Ez.inkMuted, fontSize: 14),
+        labelStyle: EzText.meta.copyWith(color: Ez.ink2),
+        hintStyle: EzText.body.copyWith(color: Ez.ink3),
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
-          backgroundColor: Ez.primary,
+          backgroundColor: Ez.blue,
           foregroundColor: Colors.white,
           minimumSize: const Size(48, 48),
           padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 13),
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(Ez.rControl),
+            borderRadius: BorderRadius.circular(Ez.rButton),
           ),
           textStyle: EzText.button,
         ),
       ),
       elevatedButtonTheme: ElevatedButtonThemeData(
         style: ElevatedButton.styleFrom(
-          backgroundColor: Ez.primary,
+          backgroundColor: Ez.blue,
           foregroundColor: Colors.white,
           elevation: 0,
           minimumSize: const Size(48, 48),
           padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 13),
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(Ez.rControl),
+            borderRadius: BorderRadius.circular(Ez.rButton),
           ),
           textStyle: EzText.button,
         ),
@@ -134,35 +145,31 @@ class AppTheme {
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
           foregroundColor: Ez.ink,
-          side: const BorderSide(color: Ez.controlBorder, width: 1.2),
+          side: const BorderSide(color: Ez.border, width: 1.3),
           minimumSize: const Size(48, 48),
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(Ez.rControl),
+            borderRadius: BorderRadius.circular(Ez.rButton),
           ),
           textStyle: EzText.button,
         ),
       ),
       textButtonTheme: TextButtonThemeData(
         style: TextButton.styleFrom(
-          foregroundColor: Ez.primaryDeep,
+          foregroundColor: Ez.blue,
           minimumSize: const Size(48, 48),
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(Ez.rControl),
+            borderRadius: BorderRadius.circular(Ez.rButton),
           ),
           textStyle: EzText.button,
         ),
       ),
       chipTheme: ChipThemeData(
         shape: const StadiumBorder(),
-        side: const BorderSide(color: Ez.divider),
-        selectedColor: Ez.tint,
-        labelStyle: const TextStyle(
-          fontSize: 13,
-          fontWeight: FontWeight.w600,
-          color: Ez.ink,
-        ),
+        side: const BorderSide(color: Ez.border),
+        selectedColor: Ez.blueTint,
+        labelStyle: EzText.chip.copyWith(color: Ez.ink),
       ),
     );
   }
@@ -185,10 +192,37 @@ class Formatters {
     return 'Rs.\u00A0${intVal < 0 ? '-' : ''}${buf.toString()}';
   }
 
+  /// Compact map pin label e.g. "Rs. 3.2k" or "Rs. 850".
+  static String compactK(num amount) {
+    final val = amount.round();
+    if (val >= 1000) {
+      final k = val / 1000.0;
+      final str = k % 1 == 0 ? k.toStringAsFixed(0) : k.toStringAsFixed(1);
+      return 'Rs.\u00A0${str}k';
+    }
+    return 'Rs.\u00A0$val';
+  }
+
+  /// Explicit pay string showing fixed vs hourly rule ("Rs. 3,200 fixed" or "Rs. 500 per hour").
+  static String payWithRule(num payAmount, String payRateType, {num? hourlyRate}) {
+    if (payRateType.toLowerCase() == 'hourly') {
+      final rate = (hourlyRate != null && hourlyRate > 0) ? hourlyRate : payAmount;
+      return '${lkr(rate)} per hour';
+    }
+    return '${lkr(payAmount)} fixed';
+  }
+
   static const _months = [
     'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
     'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'
   ];
+
+  static const _fullMonths = [
+    'January', 'February', 'March', 'April', 'May', 'June',
+    'July', 'August', 'September', 'October', 'November', 'December'
+  ];
+
+  static const _weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
   static String shortDate(DateTime date) {
     final now = DateTime.now();
@@ -201,8 +235,19 @@ class Formatters {
     return label;
   }
 
+  /// E.g., "Fri 25 Dec"
+  static String weekdayShortDate(DateTime date) {
+    final wd = _weekdays[(date.weekday - 1).clamp(0, 6)];
+    return '$wd ${date.day}\u00A0${_months[date.month - 1]}';
+  }
+
   static String monthYear(DateTime date) {
     return '${_months[date.month - 1]} ${date.year}';
+  }
+
+  /// E.g., "December 2026"
+  static String fullMonthYear(DateTime date) {
+    return '${_fullMonths[date.month - 1]} ${date.year}';
   }
 
   static String clockTime(DateTime dt) {
@@ -237,6 +282,7 @@ class Formatters {
     final h = safe ~/ 60;
     final m = safe % 60;
     if (h == 0) return '${m}m';
+    if (m == 0) return '${h}h';
     return '${h}h ${m.toString().padLeft(2, '0')}m';
   }
 
