@@ -99,6 +99,15 @@ jobs:
           ])
           if 'android:host="login-callback"' not in txt:
               txt = txt.replace("</activity>", oauth_intent, 1)
+          # Default FCM notification channel for high-importance heads-up alerts
+          fcm_channel_meta = (
+              '        <meta-data\n'
+              '            android:name="com.google.firebase.messaging.default_notification_channel_id"\n'
+              '            android:value="earnzi_urgent_alerts" />\n'
+              '    </application>'
+          )
+          if 'default_notification_channel_id' not in txt:
+              txt = txt.replace("</application>", fcm_channel_meta, 1)
           manifest.write_text(txt)
 
           # Apply official EarnZI Blue Launcher Icon to all Android mipmap densities
@@ -119,13 +128,45 @@ jobs:
                       im.resize((sz, sz), Image.LANCZOS).save(out, "PNG")
               print("Applied EarnZI blue launcher icons to all mipmap densities!")
 
-          # Ensure minSdk is at least 23 for Firebase / modern Android plugins
+          # Ensure minSdk >= 23 and enable core library desugaring (required by flutter_local_notifications)
           for gradle_name in ["android/app/build.gradle.kts", "android/app/build.gradle"]:
               p = Path(gradle_name)
               if p.exists():
                   g = p.read_text()
                   g = re.sub(r'minSdk\s*=\s*flutter\.minSdkVersion', 'minSdk = 23', g)
                   g = re.sub(r'minSdkVersion\s+flutter\.minSdkVersion', 'minSdkVersion 23', g)
+                  if gradle_name.endswith(".kts"):
+                      if "isCoreLibraryDesugaringEnabled" not in g:
+                          g = g.replace(
+                              "compileOptions {",
+                              "compileOptions {\n        isCoreLibraryDesugaringEnabled = true",
+                              1,
+                          )
+                      if "desugar_jdk_libs" not in g:
+                          if "dependencies {" in g:
+                              g = g.replace(
+                                  "dependencies {",
+                                  'dependencies {\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")',
+                                  1,
+                              )
+                          else:
+                              g += '\ndependencies {\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")\n}\n'
+                  else:
+                      if "coreLibraryDesugaringEnabled" not in g:
+                          g = g.replace(
+                              "compileOptions {",
+                              "compileOptions {\n        coreLibraryDesugaringEnabled true",
+                              1,
+                          )
+                      if "desugar_jdk_libs" not in g:
+                          if "dependencies {" in g:
+                              g = g.replace(
+                                  "dependencies {",
+                                  'dependencies {\n    coreLibraryDesugaring "com.android.tools:desugar_jdk_libs:2.1.4"',
+                                  1,
+                              )
+                          else:
+                              g += '\ndependencies {\n    coreLibraryDesugaring "com.android.tools:desugar_jdk_libs:2.1.4"\n}\n'
                   p.write_text(g)
           print("AndroidManifest & Gradle configured successfully.")
           EOF

@@ -1901,6 +1901,71 @@ class EarnziService {
   final Map<String, ({String url, DateTime expiresAt})> _signedVoiceUrlCache =
       {};
 
+  /// Resolves the shift chat context (`shiftId`, `applicationId`, `peerId`,
+  /// `peerName`, `shiftTitle`) for a given `applicationId` so tapping a native
+  /// chat push notification opens the exact chat thread cleanly.
+  Future<
+      ({
+        String shiftId,
+        String applicationId,
+        String peerId,
+        String peerName,
+        String shiftTitle,
+      })?> fetchChatContextByApplicationId(String applicationId) async {
+    if (applicationId.isEmpty) return null;
+    if (!isLive) {
+      final app = _demoApplications
+          .where((a) => a.id == applicationId)
+          .firstOrNull;
+      if (app == null) return null;
+      return (
+        shiftId: app.shiftId,
+        applicationId: app.id,
+        peerId: app.shift?.employerId ?? app.workerId,
+        peerName: app.shift?.employerName ?? app.workerName ?? 'EarnZI User',
+        shiftTitle: app.shift?.title ?? 'Shift Chat',
+      );
+    }
+
+    final uid = _db.auth.currentUser?.id;
+    if (uid == null) return null;
+
+    try {
+      // 1. Check worker's own applications first (uses existing privacy-safe RPC)
+      final myApps = await fetchMyApplications();
+      for (final a in myApps) {
+        if (a.id == applicationId) {
+          final shift = a.shift;
+          return (
+            shiftId: a.shiftId,
+            applicationId: a.id,
+            peerId: shift?.employerId ?? '',
+            peerName: shift?.employerName ?? 'Employer',
+            shiftTitle: shift?.title ?? 'Shift Chat',
+          );
+        }
+      }
+
+      // 2. Otherwise check employer's shifts & applicants (privacy-safe RPCs)
+      final myShifts = await fetchEmployerShifts();
+      for (final s in myShifts) {
+        final applicants = await fetchShiftApplicants(s.id);
+        for (final a in applicants) {
+          if (a.id == applicationId) {
+            return (
+              shiftId: s.id,
+              applicationId: a.id,
+              peerId: a.workerId,
+              peerName: a.workerName ?? 'Worker',
+              shiftTitle: s.title,
+            );
+          }
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
   Future<List<ShiftMessage>> fetchShiftMessages(String applicationId) async {
     if (!isLive) {
       return _demoMessages

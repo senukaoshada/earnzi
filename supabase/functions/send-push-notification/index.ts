@@ -122,15 +122,44 @@ Deno.serve(async (req) => {
       );
     }
 
+    // Only genuinely urgent alerts (personal chat + time-sensitive shift/payment alerts)
+    // trigger native OS heads-up FCM pushes. Routine/non-urgent notifications remain
+    // quiet inside the in-app Notifications Page and Bell badge.
+    const URGENT_PUSH_TYPES = new Set([
+      // Personal In-App Chat (text & voice notes)
+      'shift_message',
+      // Booking & Standby
+      'application_accepted',
+      'backup_accepted',
+      'instant_booked',
+      'standby_urgent_shift',
+      'standby_accepted',
+      'standby_response',
+      'favorite_shift_invite',
+      'shift_cancelled',
+      // Attendance & Time confirmation
+      'confirm_attendance_t3h',
+      'unconfirmed_no_show_risk',
+      'check_in_requested',
+      'check_out_requested',
+      'time_confirmation',
+      'time_disputed',
+      'absence_disputed',
+      // Payments & Disputes
+      'payment_received',
+      'payment_issue_reported',
+      'payment_issue_resolved',
+    ]);
+
+    if (!URGENT_PUSH_TYPES.has(record.type)) {
+      return new Response(
+        JSON.stringify({ ok: true, skipped: 'non_urgent_type', type: record.type }),
+        { headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+
     const sa: ServiceAccount = JSON.parse(saRaw);
     const accessToken = await getFirebaseAccessToken(sa);
-
-    const isUrgent = [
-      'standby_urgent_shift',
-      'unconfirmed_no_show_risk',
-      'confirm_attendance_t3h',
-      'favorite_shift_invite',
-    ].includes(record.type);
 
     const fcmRes = await fetch(
       `https://fcm.googleapis.com/v1/projects/${sa.project_id}/messages:send`,
@@ -152,9 +181,18 @@ Deno.serve(async (req) => {
               type: record.type ?? 'general',
               shift_id: record.shift_id ?? '',
               application_id: record.application_id ?? '',
+              title: record.title ?? '',
+              body: record.body ?? '',
             },
             android: {
-              priority: isUrgent ? 'high' : 'normal',
+              priority: 'high',
+              notification: {
+                channel_id: 'earnzi_urgent_alerts',
+                sound: 'default',
+                default_sound: true,
+                default_vibrate_timings: true,
+                notification_priority: 'PRIORITY_MAX',
+              },
             },
           },
         }),

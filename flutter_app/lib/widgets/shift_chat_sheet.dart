@@ -3,6 +3,7 @@ import 'dart:ui' show FontFeature;
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../models/shift_message_model.dart';
+import '../services/active_chat_tracker.dart';
 import '../services/supabase_service.dart';
 import '../services/voice_recorder_service.dart';
 import '../theme/app_theme.dart';
@@ -76,6 +77,7 @@ class _ShiftChatSheetState extends State<_ShiftChatSheet> {
   @override
   void initState() {
     super.initState();
+    ActiveChatTracker.enter(widget.applicationId);
     _inputCtrl.addListener(_onInputChanged);
     _loadMessages();
     _channel = EarnziService.instance.subscribeToShiftMessagesRealtime(
@@ -111,6 +113,7 @@ class _ShiftChatSheetState extends State<_ShiftChatSheet> {
 
   @override
   void dispose() {
+    ActiveChatTracker.leave(widget.applicationId);
     _recordTimer?.cancel();
     _ampSub?.cancel();
     _recorder.dispose();
