@@ -32,6 +32,23 @@ class EmployerProfileScreen extends StatefulWidget {
     this.onViewShifts,
   });
 
+  /// Formats local or international SL phone numbers cleanly as `+94 70 569 1210`.
+  static String formatPhone(String raw) {
+    final digits = raw.replaceAll(RegExp(r'\D'), '');
+    if (digits.isEmpty) return 'Not added';
+    String local9;
+    if (digits.startsWith('94') && digits.length == 11) {
+      local9 = digits.substring(2);
+    } else if (digits.startsWith('0') && digits.length == 10) {
+      local9 = digits.substring(1);
+    } else if (digits.length == 9) {
+      local9 = digits;
+    } else {
+      return raw.trim();
+    }
+    return '+94 ${local9.substring(0, 2)} ${local9.substring(2, 5)} ${local9.substring(5)}';
+  }
+
   @override
   State<EmployerProfileScreen> createState() => _EmployerProfileScreenState();
 }
@@ -67,23 +84,6 @@ class _EmployerProfileScreenState extends State<EmployerProfileScreen> {
     } catch (_) {
       if (mounted) setState(() => _loadedShifts = true);
     }
-  }
-
-  /// Formats local or international SL phone numbers cleanly as `+94 70 569 1210`.
-  static String formatPhone(String raw) {
-    final digits = raw.replaceAll(RegExp(r'\D'), '');
-    if (digits.isEmpty) return 'Not added';
-    String local9;
-    if (digits.startsWith('94') && digits.length == 11) {
-      local9 = digits.substring(2);
-    } else if (digits.startsWith('0') && digits.length == 10) {
-      local9 = digits.substring(1);
-    } else if (digits.length == 9) {
-      local9 = digits;
-    } else {
-      return raw.trim();
-    }
-    return '+94 ${local9.substring(0, 2)} ${local9.substring(2, 5)} ${local9.substring(5)}';
   }
 
   Future<void> _openVerification() async {
@@ -193,7 +193,9 @@ class _EmployerProfileScreenState extends State<EmployerProfileScreen> {
     final p = widget.profile;
     final displayName =
         p.businessName?.trim().isNotEmpty == true ? p.businessName! : p.fullName;
-    final formattedPhone = formatPhone(p.phone.isNotEmpty ? p.phone : p.whatsapp);
+    final formattedPhone = EmployerProfileScreen.formatPhone(
+      p.phone.isNotEmpty ? p.phone : p.whatsapp,
+    );
 
     // Honest stats from real records ("—" when no data; never invent scores)
     final totalShifts = _shifts.length;
