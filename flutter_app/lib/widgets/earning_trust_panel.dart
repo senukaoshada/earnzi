@@ -34,7 +34,9 @@ class _EarningTrustPanelState extends State<EarningTrustPanel> {
 
   String _editLine(TimeEditEntry edit) {
     final who = edit.editedByRole == 'admin' ? 'EarnZI support' : 'Employer';
-    final when = Formatters.clockTimeWithDate(edit.createdAt);
+    final when = edit.createdAt != null
+        ? ' (${Formatters.clockTimeWithDate(edit.createdAt!)})'
+        : '';
     final parts = <String>[];
     if (edit.changedCheckIn) {
       parts.add(
@@ -47,7 +49,7 @@ class _EarningTrustPanelState extends State<EarningTrustPanel> {
       );
     }
     final changed = parts.isEmpty ? 'shift times' : parts.join(', ');
-    return 'Times added by $who ($when): $changed';
+    return 'Times added by $who$when: $changed';
   }
 
   Future<void> _run(Future<void> Function() action, String doneMessage) async {
