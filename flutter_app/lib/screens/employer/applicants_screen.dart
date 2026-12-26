@@ -1290,24 +1290,18 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
           child: ListView(
             padding: const EdgeInsets.all(16),
             children: [
-              // Header
+              // Header: EarnZI logo left | named pill shift switcher + bell right
               Row(
                 children: [
-                  EarnziLogo(
-                    iconSize: 34,
-                    fontSize: 19,
-                    subtitle:
-                        widget.crewOnly ? 'My Crew' : 'Employer Dashboard',
+                  const EarnziLogo(
+                    iconSize: 32,
+                    fontSize: 18,
+                    subtitle: 'Employer Dashboard',
                   ),
                   const Spacer(),
-                  if (widget.onOpenNotifications != null)
-                    NotificationBellButton(
-                      unreadCount: widget.unreadNotifications,
-                      onTap: widget.onOpenNotifications!,
-                    ),
-                  if (_shifts.length > 1 && !widget.crewOnly)
-                    TextButton.icon(
-                      onPressed: () {
+                  if (_shifts.length > 1 && !widget.crewOnly) ...[
+                    InkWell(
+                      onTap: () {
                         showModalBottomSheet<void>(
                           context: context,
                           builder: (ctx) => SafeArea(
@@ -1318,7 +1312,7 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
                                   ListTile(
                                     title: Text(s.title),
                                     subtitle: Text(
-                                      '${s.slotsFilled}/${s.slotsTotal} Filled • ${s.status.toUpperCase()}',
+                                      '${s.slotsFilled}/${s.slotsTotal} Filled · ${s.hasEnded ? 'ENDED' : s.status.toUpperCase()}',
                                     ),
                                     trailing: s.id == _activeShift?.id
                                         ? const Icon(
@@ -1337,21 +1331,55 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
                           ),
                         );
                       },
-                      icon: const Icon(Icons.expand_more_rounded, size: 18),
-                      label: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 150),
-                        child: Text(
-                          _activeShift?.title ?? 'Switch shift',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
+                      borderRadius: BorderRadius.circular(Ez.rChip),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 11,
+                          vertical: 7,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Ez.surface,
+                          borderRadius: BorderRadius.circular(Ez.rChip),
+                          border: Border.all(color: Ez.divider),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 120),
+                              child: Text(
+                                _activeShift?.title ?? 'Switch shift',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: Ez.ink,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 2),
+                            const Icon(
+                              Icons.arrow_drop_down_rounded,
+                              size: 18,
+                              color: Ez.inkSecondary,
+                            ),
+                          ],
                         ),
                       ),
+                    ),
+                    const SizedBox(width: 4),
+                  ],
+                  if (widget.onOpenNotifications != null)
+                    NotificationBellButton(
+                      unreadCount: widget.unreadNotifications,
+                      onTap: widget.onOpenNotifications!,
                     ),
                 ],
               ),
               const SizedBox(height: 12),
 
-              // Brand-Gradient Next Shift Hero Card with Glass Stat Tiles
+              // Brand-Gradient Next Shift Hero Card with Centered Glass Stat Tiles & Full-Width CTA
               if (active != null && !widget.crewOnly)
                 Container(
                   padding: const EdgeInsets.all(18),
@@ -1367,88 +1395,95 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Row(
-                                  children: [
-                                    const EzLiveDot(onDark: true),
-                                    const SizedBox(width: 8),
-                                    EzStatusChip(
-                                      status: active.status,
-                                      hasEnded: active.hasEnded,
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: 8),
-                                Text(
-                                  active.title,
-                                  style: const TextStyle(
-                                    fontSize: 18,
-                                    fontWeight: FontWeight.w800,
-                                    color: Colors.white,
-                                  ),
-                                ),
-                                const SizedBox(height: 3),
-                                Text(
-                                  '${Formatters.shortDate(active.shiftDate)} · ${Formatters.cleanTimeText(active.startTime)} – ${Formatters.cleanTimeText(active.endTime)}',
-                                  style: TextStyle(
-                                    fontSize: 12.5,
-                                    fontWeight: FontWeight.w600,
-                                    color: Colors.white.withValues(alpha: 0.88),
-                                  ),
-                                ),
-                              ],
+                            child: Text(
+                              active.title,
+                              style: const TextStyle(
+                                fontSize: 20,
+                                fontWeight: FontWeight.w800,
+                                color: Colors.white,
+                              ),
                             ),
                           ),
-                          if ((active.status == 'open' ||
-                                  active.status == 'filled') &&
-                              !active.hasEnded)
+                          if (active.workMode == 'physical')
                             IconButton(
-                              tooltip: 'Shift settings',
-                              onPressed: () => _openShiftSettingsSheet(active),
+                              tooltip: 'Open in Maps',
+                              constraints: const BoxConstraints(
+                                minWidth: 36,
+                                minHeight: 36,
+                              ),
+                              padding: EdgeInsets.zero,
+                              onPressed: () =>
+                                  MapLauncherService.openShiftDirections(
+                                context,
+                                active,
+                              ),
                               icon: const Icon(
-                                Icons.tune_rounded,
+                                Icons.directions_rounded,
                                 color: Colors.white,
+                                size: 20,
                               ),
                             ),
                         ],
                       ),
-                      const SizedBox(height: 14),
-                      // 3 Glass Stat Tiles: Filled | Working | Starts in
+                      const SizedBox(height: 4),
                       Row(
                         children: [
-                          Expanded(
-                            child: _HeroGlassStat(
-                              label: 'Filled',
-                              value: '${active.slotsFilled}/${active.slotsTotal}',
-                            ),
+                          Icon(
+                            Icons.calendar_today_outlined,
+                            size: 13.5,
+                            color: Colors.white.withValues(alpha: 0.85),
                           ),
-                          const SizedBox(width: 8),
+                          const SizedBox(width: 6),
                           Expanded(
-                            child: _HeroGlassStat(
-                              label: 'Working',
-                              value:
-                                  '${bookedCrew.where((a) => a.isCheckedIn).length}',
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: _HeroGlassStat(
-                              label: active.hasEnded ? 'Status' : 'Starts',
-                              value: active.hasEnded
-                                  ? 'Ended'
-                                  : active.timeUntilStartLabel
-                                      .replaceFirst('Starts in ', ''),
+                            child: Text(
+                              '${Formatters.shortDate(active.shiftDate)} · ${Formatters.cleanTimeText(active.startTime)} – ${Formatters.cleanTimeText(active.endTime)}',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                                color: Colors.white.withValues(alpha: 0.90),
+                              ),
                             ),
                           ),
                         ],
                       ),
-                      const SizedBox(height: 12),
+                      const SizedBox(height: 10),
                       Wrap(
                         spacing: 6,
                         runSpacing: 6,
                         children: [
+                          if ((active.status == 'open' ||
+                                  active.status == 'filled') &&
+                              !active.hasEnded)
+                            InkWell(
+                              onTap: () => _openShiftSettingsSheet(active),
+                              borderRadius: BorderRadius.circular(Ez.rChip),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 4,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: Ez.glassTile(alpha: 0.18),
+                                  borderRadius: BorderRadius.circular(Ez.rChip),
+                                  border: Border.all(color: Ez.glassEdge),
+                                ),
+                                child: Text(
+                                  active.autoReleaseUnconfirmed
+                                      ? 'Auto-Release: On'
+                                      : 'Auto-Release: Off',
+                                  style: const TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                              ),
+                            )
+                          else
+                            EzStatusChip(
+                              status: active.status,
+                              hasEnded: active.hasEnded,
+                            ),
                           if (!active.employerVerified)
                             const SoftPill(
                               text: 'Unverified employer',
@@ -1458,45 +1493,6 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
                             ),
                           if (active.isInstantBook)
                             const InstantBookBadge(compact: true),
-                          if ((active.status == 'open' ||
-                                  active.status == 'filled') &&
-                              !active.hasEnded)
-                            InkWell(
-                              onTap: () => _openShiftSettingsSheet(active),
-                              borderRadius: BorderRadius.circular(Ez.rChip),
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 9,
-                                  vertical: 4,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: Ez.glassTile(alpha: 0.16),
-                                  borderRadius: BorderRadius.circular(Ez.rChip),
-                                  border: Border.all(color: Ez.glassEdge),
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    const Icon(
-                                      Icons.event_repeat_rounded,
-                                      size: 13,
-                                      color: Colors.white,
-                                    ),
-                                    const SizedBox(width: 4),
-                                    Text(
-                                      active.autoReleaseUnconfirmed
-                                          ? 'Auto-release: On'
-                                          : 'Auto-release: Off',
-                                      style: const TextStyle(
-                                        fontSize: 11.5,
-                                        fontWeight: FontWeight.w700,
-                                        color: Colors.white,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
                           if (active.isPrivateFavorites)
                             const SoftPill(
                               text: 'Private · Favorites Only',
@@ -1516,79 +1512,61 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
                               textColor: Ez.warningFg,
                               icon: Icons.bolt_rounded,
                             ),
-                          if (pendingCheckIns.isNotEmpty)
-                            SoftPill.urgent(
-                              '${pendingCheckIns.length} Check-in Pending',
-                            ),
-                          if (pendingCheckOuts.isNotEmpty)
-                            SoftPill.urgent(
-                              '${pendingCheckOuts.length} Check-out Pending',
-                            ),
-                          if (issueReportedApps.isNotEmpty)
-                            SoftPill(
-                              text: '${issueReportedApps.length} Payment Issue',
-                              bgColor: Ez.dangerSoft,
-                              textColor: Ez.danger,
-                            ),
-                          if (pendingPayoutApps.isNotEmpty)
-                            SoftPill.urgent(
-                              '${pendingPayoutApps.length} Unpaid',
-                            ),
                         ],
                       ),
-                      if (active.workMode == 'physical' ||
-                          ((active.status == 'open' &&
-                                  !active.hasEnded &&
-                                  active.slotsRemaining > 0))) ...[
-                        const SizedBox(height: 12),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: [
-                            if (active.status == 'open' &&
-                                !active.hasEnded &&
-                                active.slotsRemaining > 0)
-                              FilledButton.icon(
-                                onPressed: () => _openStandbySheet(active),
-                                style: FilledButton.styleFrom(
-                                  backgroundColor: Colors.white,
-                                  foregroundColor: Ez.primaryDeep,
-                                  minimumSize: const Size(0, 40),
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 14,
-                                    vertical: 8,
-                                  ),
-                                ),
-                                icon: const Icon(Icons.bolt_rounded, size: 16),
-                                label: Text(
-                                  active.standbyActive
-                                      ? 'Update Standby'
-                                      : 'Call Standby Pool',
-                                ),
+                      const SizedBox(height: 14),
+                      // 3 Centered Glass Stat Tiles: Filled | Working | Starts in
+                      Row(
+                        children: [
+                          Expanded(
+                            child: _HeroGlassStat(
+                              icon: Icons.donut_large_rounded,
+                              label: '${active.slotsFilled}/${active.slotsTotal} Filled',
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: _HeroGlassStat(
+                              icon: Icons.groups_outlined,
+                              label:
+                                  '${bookedCrew.where((a) => a.isCheckedIn).length} Working',
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: _HeroGlassStat(
+                              icon: Icons.schedule_rounded,
+                              label: active.hasEnded
+                                  ? 'Ended'
+                                  : active.timeUntilStartLabel,
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (active.status == 'open' &&
+                          !active.hasEnded &&
+                          active.slotsRemaining > 0) ...[
+                        const SizedBox(height: 14),
+                        SizedBox(
+                          width: double.infinity,
+                          child: FilledButton.icon(
+                            onPressed: () => _openStandbySheet(active),
+                            style: FilledButton.styleFrom(
+                              backgroundColor: Colors.white,
+                              foregroundColor: Ez.primaryDeep,
+                              minimumSize: const Size(double.infinity, 44),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12),
                               ),
-                            if (active.workMode == 'physical')
-                              OutlinedButton.icon(
-                                onPressed: () =>
-                                    MapLauncherService.openShiftDirections(
-                                  context,
-                                  active,
-                                ),
-                                style: OutlinedButton.styleFrom(
-                                  foregroundColor: Colors.white,
-                                  side: const BorderSide(color: Ez.glassEdge),
-                                  minimumSize: const Size(0, 40),
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 12,
-                                    vertical: 8,
-                                  ),
-                                ),
-                                icon: const Icon(
-                                  Icons.directions_rounded,
-                                  size: 16,
-                                ),
-                                label: const Text('Maps'),
-                              ),
-                          ],
+                            ),
+                            icon: const Icon(Icons.bolt_rounded, size: 18),
+                            label: Text(
+                              active.standbyActive
+                                  ? 'Update Standby Pool'
+                                  : 'Call Standby Pool',
+                              style: const TextStyle(fontWeight: FontWeight.w800),
+                            ),
+                          ),
                         ),
                       ],
                     ],
@@ -1794,11 +1772,11 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
                   ),
                 ],
 
-                // SECTION 1: ACTIVE BOOKED CREW & LIVE ATTENDANCE
+                // SECTION 1: BOOKED WORKERS & ATTENDANCE
                 if (activeBookedCrew.isNotEmpty) ...[
                   _SectionHeader(
-                    title: 'Active Crew & Attendance (${activeBookedCrew.length})',
-                    subtitle: 'Priority ordered · includes unpaid completed shifts',
+                    title: 'Booked Workers & Attendance (${activeBookedCrew.length})',
+                    subtitle: '',
                     trailing: const EzLiveDot(),
                   ),
                   const SizedBox(height: 10),
@@ -3426,13 +3404,14 @@ class _SectionHeader extends StatelessWidget {
                   color: AppColors.textPrimary,
                 ),
               ),
-              Text(
-                subtitle,
-                style: const TextStyle(
-                  fontSize: 12,
-                  color: AppColors.textSecondary,
+              if (subtitle.isNotEmpty)
+                Text(
+                  subtitle,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: AppColors.textSecondary,
+                  ),
                 ),
-              ),
             ],
           ),
         ),
@@ -3446,41 +3425,33 @@ class _SectionHeader extends StatelessWidget {
 }
 
 class _HeroGlassStat extends StatelessWidget {
+  final IconData icon;
   final String label;
-  final String value;
 
-  const _HeroGlassStat({required this.label, required this.value});
+  const _HeroGlassStat({required this.icon, required this.label});
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
       decoration: BoxDecoration(
         color: Ez.glassTile(alpha: 0.14),
-        borderRadius: BorderRadius.circular(Ez.rControl),
+        borderRadius: BorderRadius.circular(14),
         border: Border.all(color: Ez.glassEdge),
       ),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
         children: [
+          Icon(icon, size: 22, color: Colors.white.withValues(alpha: 0.92)),
+          const SizedBox(height: 6),
           Text(
             label,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 11.5,
-              fontWeight: FontWeight.w600,
-              color: Colors.white.withValues(alpha: 0.85),
-            ),
-          ),
-          const SizedBox(height: 3),
-          Text(
-            value,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.center,
             style: const TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.w800,
+              fontSize: 12.5,
+              fontWeight: FontWeight.w700,
               fontFeatures: EzText.tabular,
               color: Colors.white,
             ),
