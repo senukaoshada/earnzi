@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
@@ -6,6 +7,7 @@ import '../../models/shift_model.dart';
 import '../../models/town_model.dart';
 import '../../models/user_profile.dart';
 import '../../services/location_service.dart';
+import '../../services/place_search_service.dart';
 import '../../services/supabase_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/ez_components.dart';
@@ -253,9 +255,14 @@ class _PostShiftScreenState extends State<PostShiftScreen> {
     _snack('Exact workplace GPS coordinates captured!');
   }
 
-  /// Town selector ONLY quick-zooms the map; does NOT confirm workplace pin!
+  /// Google Maps-style Sri Lanka place + town search to zoom/pin the map cleanly.
   void _pickTownToQuickZoom() {
     final searchCtrl = TextEditingController();
+    Timer? debounce;
+    List<PlaceSuggestion> livePlaces = const [];
+    bool searching = false;
+    int seq = 0;
+
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -265,10 +272,37 @@ class _PostShiftScreenState extends State<PostShiftScreen> {
       ),
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setModalState) {
+          final query = searchCtrl.text.trim();
           final filtered =
-              _towns.where((t) => t.matchesQuery(searchCtrl.text)).toList();
+              _towns.where((t) => t.matchesQuery(query)).toList();
+
+          void onSearchChanged(String val) {
+            setModalState(() {});
+            debounce?.cancel();
+            final trimmed = val.trim();
+            if (trimmed.length < 2) {
+              seq++;
+              setModalState(() {
+                livePlaces = const [];
+                searching = false;
+              });
+              return;
+            }
+            final mySeq = ++seq;
+            setModalState(() => searching = true);
+            debounce = Timer(const Duration(milliseconds: 350), () async {
+              final hits =
+                  await PlaceSearchService.instance.searchSriLanka(trimmed);
+              if (!ctx.mounted || mySeq != seq) return;
+              setModalState(() {
+                livePlaces = hits;
+                searching = false;
+              });
+            });
+          }
+
           return SizedBox(
-            height: MediaQuery.of(ctx).size.height * 0.72,
+            height: MediaQuery.of(ctx).size.height * 0.78,
             child: Column(
               children: [
                 Padding(
@@ -277,7 +311,7 @@ class _PostShiftScreenState extends State<PostShiftScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       const Text(
-                        'Quick-Zoom Map to Town',
+                        'Search Place or Town',
                         style: TextStyle(
                           fontSize: 17,
                           fontWeight: FontWeight.w800,
@@ -285,7 +319,7 @@ class _PostShiftScreenState extends State<PostShiftScreen> {
                       ),
                       const SizedBox(height: 4),
                       const Text(
-                        'Selecting a town only zooms the map — you will still tap your exact workplace entrance.',
+                        'Search any Sri Lankan venue, street, school, or town — then confirm the pin on your exact entrance.',
                         style: TextStyle(
                           fontSize: 12.5,
                           color: AppColors.textSecondary,
@@ -294,10 +328,35 @@ class _PostShiftScreenState extends State<PostShiftScreen> {
                       const SizedBox(height: 10),
                       TextField(
                         controller: searchCtrl,
-                        onChanged: (_) => setModalState(() {}),
-                        decoration: const InputDecoration(
-                          hintText: 'Search town (English or සිංහල)...',
-                          prefixIcon: Icon(Icons.search_rounded),
+                        onChanged: onSearchChanged,
+                        decoration: InputDecoration(
+                          hintText:
+                              'Search place or town (e.g. One Galle Face, Kandy...)',
+                          prefixIcon: const Icon(Icons.search_rounded),
+                          suffixIcon: searching
+                              ? const Padding(
+                                  padding: EdgeInsets.all(12),
+                                  child: SizedBox(
+                                    width: 16,
+                                    height: 16,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                      color: Ez.primary,
+                                    ),
+                                  ),
+                                )
+                              : (query.isNotEmpty
+                                  ? IconButton(
+                                      icon: const Icon(
+                                        Icons.clear_rounded,
+                                        size: 18,
+                                      ),
+                                      onPressed: () {
+                                        searchCtrl.clear();
+                                        onSearchChanged('');
+                                      },
+                                    )
+                                  : null),
                         ),
                       ),
                     ],
@@ -305,36 +364,123 @@ class _PostShiftScreenState extends State<PostShiftScreen> {
                 ),
                 const Divider(height: 1, color: AppColors.border),
                 Expanded(
-                  child: ListView.separated(
-                    itemCount: filtered.length,
-                    separatorBuilder: (_, __) =>
-                        const Divider(height: 1, color: AppColors.border),
-                    itemBuilder: (_, i) {
-                      final t = filtered[i];
-                      return ListTile(
-                        leading: const Icon(
-                          Icons.location_city_rounded,
-                          color: AppColors.primary,
+                  child: ListView(
+                    children: [
+                      if (query.length >= 2 && livePlaces.isNotEmpty) ...[
+                        const Padding(
+                          padding: EdgeInsets.fromLTRB(18, 10, 18, 4),
+                          child: Text(
+                            'Suggested Places',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w800,
+                              color: Ez.inkSecondary,
+                            ),
+                          ),
                         ),
-                        title: Text(
-                          '${t.nameEn} • ${t.nameSi}',
-                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        for (final p in livePlaces) ...[
+                          ListTile(
+                            leading: const Icon(
+                              Icons.place_outlined,
+                              color: Ez.primaryDeep,
+                            ),
+                            title: Text(
+                              p.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style:
+                                  const TextStyle(fontWeight: FontWeight.w700),
+                            ),
+                            subtitle: Text(
+                              p.subtitle,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            onTap: () {
+                              Navigator.pop(ctx);
+                              SriLankaTown nearestTown = _zoomTown;
+                              double bestDist = double.infinity;
+                              for (final t in _towns) {
+                                final d = LocationService.distanceKm(
+                                  p.lat,
+                                  p.lng,
+                                  t.lat,
+                                  t.lng,
+                                );
+                                if (d < bestDist) {
+                                  bestDist = d;
+                                  nearestTown = t;
+                                }
+                              }
+                              final target = LatLng(p.lat, p.lng);
+                              setState(() {
+                                _zoomTown = nearestTown;
+                                _exactWorkplacePin = target;
+                                _hasExactWorkplacePin = true;
+                                if (_venueCtrl.text.trim().isEmpty) {
+                                  _venueCtrl.text = p.name;
+                                }
+                              });
+                              try {
+                                _mapCtrl.move(target, 16.5);
+                              } catch (_) {}
+                            },
+                          ),
+                          const Divider(height: 1, color: AppColors.border),
+                        ],
+                      ],
+                      if (filtered.isNotEmpty) ...[
+                        if (query.length >= 2 && livePlaces.isNotEmpty)
+                          const Padding(
+                            padding: EdgeInsets.fromLTRB(18, 10, 18, 4),
+                            child: Text(
+                              'Sri Lanka Towns',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w800,
+                                color: Ez.inkSecondary,
+                              ),
+                            ),
+                          ),
+                        for (final t in filtered) ...[
+                          ListTile(
+                            leading: const Icon(
+                              Icons.location_city_rounded,
+                              color: AppColors.primary,
+                            ),
+                            title: Text(
+                              '${t.nameEn} • ${t.nameSi}',
+                              style:
+                                  const TextStyle(fontWeight: FontWeight.w700),
+                            ),
+                            subtitle: Text('${t.district} District'),
+                            onTap: () {
+                              Navigator.pop(ctx);
+                              setState(() {
+                                _zoomTown = t;
+                                // Clear exact confirmation so generic town center can NEVER be posted
+                                _exactWorkplacePin = null;
+                                _hasExactWorkplacePin = false;
+                              });
+                              try {
+                                _mapCtrl.move(LatLng(t.lat, t.lng), 14.5);
+                              } catch (_) {}
+                            },
+                          ),
+                          const Divider(height: 1, color: AppColors.border),
+                        ],
+                      ],
+                      if (filtered.isEmpty && livePlaces.isEmpty && !searching)
+                        const Padding(
+                          padding: EdgeInsets.all(24),
+                          child: Center(
+                            child: Text(
+                              'No matching place found. Try a nearby town name.',
+                              style: TextStyle(color: AppColors.textSecondary),
+                            ),
+                          ),
                         ),
-                        subtitle: Text('${t.district} District'),
-                        onTap: () {
-                          Navigator.pop(ctx);
-                          setState(() {
-                            _zoomTown = t;
-                            // Clear exact confirmation so generic town center can NEVER be posted
-                            _exactWorkplacePin = null;
-                            _hasExactWorkplacePin = false;
-                          });
-                          try {
-                            _mapCtrl.move(LatLng(t.lat, t.lng), 14.5);
-                          } catch (_) {}
-                        },
-                      );
-                    },
+                    ],
                   ),
                 ),
               ],
@@ -343,6 +489,7 @@ class _PostShiftScreenState extends State<PostShiftScreen> {
         },
       ),
     ).whenComplete(() {
+      debounce?.cancel();
       Future<void>.delayed(
         const Duration(milliseconds: 350),
         searchCtrl.dispose,
