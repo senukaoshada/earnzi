@@ -1922,7 +1922,8 @@ class EarnziService {
         shiftId: app.shiftId,
         applicationId: app.id,
         peerId: app.shift?.employerId ?? app.workerId,
-        peerName: app.shift?.employerName ?? app.workerName ?? 'EarnZI User',
+        peerName:
+            app.shift?.employerName ?? app.worker?.fullName ?? 'EarnZI User',
         shiftTitle: app.shift?.title ?? 'Shift Chat',
       );
     }
@@ -1956,7 +1957,7 @@ class EarnziService {
               shiftId: s.id,
               applicationId: a.id,
               peerId: a.workerId,
-              peerName: a.workerName ?? 'Worker',
+              peerName: a.worker?.fullName ?? 'Worker',
               shiftTitle: s.title,
             );
           }
