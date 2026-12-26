@@ -76,9 +76,13 @@ class NotificationService {
   static const String urgentChannelDescription =
       'Personal shift chat messages, voice notes, bookings, attendance, and payment alerts.';
 
-  bool _initialized = false;
+  bool _listenersBound = false;
   bool _localPluginReady = false;
+  Future<void>? _initFuture;
   FlutterLocalNotificationsPlugin? _localNotifications;
+  StreamSubscription<String>? _tokenRefreshSub;
+  StreamSubscription<RemoteMessage>? _openedAppSub;
+  StreamSubscription<RemoteMessage>? _foregroundMsgSub;
 
   NotificationTapPayload? _pendingTap;
   final StreamController<NotificationTapPayload> _tapController =
@@ -114,6 +118,12 @@ class NotificationService {
     return false;
   }
 
+  Future<void> _ensureFirebaseInitialized() async {
+    if (Firebase.apps.isEmpty) {
+      await Firebase.initializeApp();
+    }
+  }
+
   /// Initializes the Android high-importance (`Importance.max`) heads-up channel
   /// and requests Android 13+ POST_NOTIFICATIONS permission. Strictly skipped on Web.
   Future<void> _ensureLocalNotificationsReady() async {
@@ -121,7 +131,11 @@ class NotificationService {
     try {
       final plugin = FlutterLocalNotificationsPlugin();
       const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
-      const initSettings = InitializationSettings(android: androidInit);
+      const darwinInit = DarwinInitializationSettings();
+      const initSettings = InitializationSettings(
+        android: androidInit,
+        iOS: darwinInit,
+      );
 
       await plugin.initialize(
         initSettings,
@@ -132,6 +146,17 @@ class NotificationService {
           }
         },
       );
+
+      // Handle cold-start launch triggered by tapping a local heads-up notification
+      final launchDetails = await plugin.getNotificationAppLaunchDetails();
+      if (launchDetails?.didNotificationLaunchApp == true) {
+        final payload = NotificationTapPayload.decode(
+          launchDetails?.notificationResponse?.payload,
+        );
+        if (payload != null) {
+          _emitTap(payload);
+        }
+      }
 
       final androidImpl = plugin.resolvePlatformSpecificImplementation<
           AndroidFlutterLocalNotificationsPlugin>();
@@ -205,9 +230,7 @@ class NotificationService {
     if (kIsWeb) return 'unsupported';
     try {
       await _ensureLocalNotificationsReady();
-      if (!_initialized) {
-        await Firebase.initializeApp();
-      }
+      await _ensureFirebaseInitialized();
       final settings = await FirebaseMessaging.instance.requestPermission(
         alert: true,
         badge: true,
@@ -227,14 +250,37 @@ class NotificationService {
     }
   }
 
-  Future<void> initialize() async {
-    if (_initialized || kIsWeb) return;
+  /// Clears pending tap state and rotates/deletes the device FCM token on sign-out
+  /// so the next account on this device never receives the previous user's pushes.
+  Future<void> resetOnSignOut() async {
+    _pendingTap = null;
+    if (kIsWeb) return;
+    try {
+      if (Firebase.apps.isNotEmpty) {
+        await FirebaseMessaging.instance.deleteToken();
+      }
+    } catch (e) {
+      debugPrint('FCM token delete skipped: $e');
+    }
+  }
 
+  Future<void> initialize() {
+    if (kIsWeb) return Future<void>.value();
+    final inFlight = _initFuture;
+    if (inFlight != null) return inFlight;
+    final future = _initializeInternal().whenComplete(() {
+      _initFuture = null;
+    });
+    _initFuture = future;
+    return future;
+  }
+
+  Future<void> _initializeInternal() async {
     // Always create the Android heads-up channel & request Android 13+ permission
     await _ensureLocalNotificationsReady();
 
     try {
-      await Firebase.initializeApp();
+      await _ensureFirebaseInitialized();
       final messaging = FirebaseMessaging.instance;
       await messaging.requestPermission(
         alert: true,
@@ -242,13 +288,21 @@ class NotificationService {
         sound: true,
       );
 
+      // Always sync the current signed-in user's FCM token (supports account switching)
       final token = await messaging.getToken();
       if (token != null && token.isNotEmpty) {
         await EarnziService.instance.saveFcmToken(token);
       }
 
-      messaging.onTokenRefresh.listen((newToken) {
-        EarnziService.instance.saveFcmToken(newToken);
+      if (_listenersBound) return;
+      _listenersBound = true;
+
+      _tokenRefreshSub ??= messaging.onTokenRefresh.listen((newToken) {
+        unawaited(
+          EarnziService.instance
+              .saveFcmToken(newToken)
+              .catchError((_) {}),
+        );
       });
 
       // Handle cold-start tap when app was terminated
@@ -258,7 +312,8 @@ class NotificationService {
       }
 
       // Handle tap when app was in background
-      FirebaseMessaging.onMessageOpenedApp.listen((RemoteMessage message) {
+      _openedAppSub ??=
+          FirebaseMessaging.onMessageOpenedApp.listen((RemoteMessage message) {
         if (message.data.isNotEmpty) {
           _emitTap(NotificationTapPayload.fromData(message.data));
         }
@@ -266,7 +321,8 @@ class NotificationService {
 
       // Foreground FCM handling: show native OS heads-up banner unless the user
       // is already inside that exact shift chat.
-      FirebaseMessaging.onMessage.listen((RemoteMessage message) {
+      _foregroundMsgSub ??=
+          FirebaseMessaging.onMessage.listen((RemoteMessage message) {
         final payload = NotificationTapPayload.fromData(message.data);
         if (shouldSuppressForegroundNotification(
           type: payload.type,
@@ -289,8 +345,6 @@ class NotificationService {
           payload: payload,
         );
       });
-
-      _initialized = true;
     } catch (e) {
       // Firebase not yet configured (e.g. before google-services.json is added).
       debugPrint('FCM skipped (not configured yet): $e');

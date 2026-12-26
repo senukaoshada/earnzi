@@ -84,6 +84,24 @@ class _StandbyTriggerSheetState extends State<_StandbyTriggerSheet> {
   }
 
   Future<void> _submit({bool triggerStandby = true}) async {
+    if (triggerStandby && _useCustomBonus) {
+      final raw = _customBonusCtrl.text.replaceAll(',', '').trim();
+      final parsed = double.tryParse(raw);
+      if (parsed == null || parsed <= 0) {
+        setState(
+          () => _error = 'Enter a valid custom Surge Bonus amount in LKR.',
+        );
+        return;
+      }
+      if (parsed > 25000) {
+        setState(
+          () => _error =
+              'Surge Bonus cannot exceed Rs. 25,000 per replacement slot.',
+        );
+        return;
+      }
+    }
+
     setState(() {
       _submitting = true;
       _error = null;

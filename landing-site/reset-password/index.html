@@ -243,8 +243,10 @@
     const SUPABASE_URL = 'https://tfkxpwebcsdmwairlqzr.supabase.co';
     const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InRma3hwd2ViY3NkbXdhaXJscXpyIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTc4NDMwODgsImV4cCI6MjExMzQxOTA4OH0.cdZH0LJ5EGe7m1rNH-una1xtH6yiMMn4BefX5--hlFc';
 
+    const _qp = new URLSearchParams(window.location.search);
+    const _manualTokenFlow = Boolean(_qp.get('token_hash') || _qp.get('code'));
     const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
-      auth: { detectSessionInUrl: true, persistSession: true }
+      auth: { detectSessionInUrl: !_manualTokenFlow, persistSession: false }
     });
 
     function showOnly(id) {
@@ -292,7 +294,7 @@
       const tokenHash = queryParams.get('token_hash');
       const type = queryParams.get('type');
       const code = queryParams.get('code');
-      const hasHashToken = hashParams.get('access_token') && (hashParams.get('type') === 'recovery' || true);
+      const hasHashToken = Boolean(hashParams.get('access_token') && hashParams.get('type') === 'recovery');
 
       let resolved = false;
 
@@ -380,8 +382,9 @@
         return;
       }
 
-      // Clean temporary recovery hash from URL
+      // Clean temporary recovery hash and sign out local recovery session
       try { history.replaceState(null, '', window.location.pathname); } catch (_) {}
+      try { await sb.auth.signOut({ scope: 'local' }); } catch (_) {}
       showOnly('successView');
     }
 
@@ -410,15 +413,13 @@
       btn.disabled = false;
       btn.textContent = 'Send Reset Link';
 
-      if (error) {
-        errBox.textContent = error.message.toLowerCase().includes('rate')
-          ? 'Too many reset requests right now. Please wait a few minutes and try again.'
-          : error.message;
+      if (error && error.message.toLowerCase().includes('rate')) {
+        errBox.textContent = 'Too many reset requests right now. Please wait a few minutes and try again.';
         errBox.classList.remove('hidden');
         return;
       }
 
-      okBox.textContent = 'Password reset link sent to ' + email + '! Check your inbox (and Spam folder).';
+      okBox.textContent = 'If an account exists for that email, a password reset link has been sent. Check your inbox and Spam folder.';
       okBox.classList.remove('hidden');
     }
 

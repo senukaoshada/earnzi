@@ -620,6 +620,18 @@
     let failedAttempts = 0;
     let lockedUntil = 0;
     const sessionAuditLog = [];
+    const profilesById = new Map();
+    const activeBlobUrls = [];
+
+    sb.auth.onAuthStateChange((_event, session) => {
+      if (session) currentSession = session;
+    });
+
+    function revokeAllBlobUrls() {
+      while (activeBlobUrls.length > 0) {
+        try { URL.revokeObjectURL(activeBlobUrls.pop()); } catch (_) {}
+      }
+    }
 
     function showToast(msg) {
       const t = document.getElementById('toast');
@@ -630,6 +642,15 @@
 
     function esc(s) {
       return String(s ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+    }
+
+    function isSafeHttpsUrl(u) {
+      try {
+        const parsed = new URL(String(u || ''));
+        return parsed.protocol === 'https:';
+      } catch (_) {
+        return false;
+      }
     }
 
     function togglePasswordVisibility() {
@@ -658,20 +679,56 @@
       };
       sessionAuditLog.unshift(entry);
       renderAuditLog();
-      // Attempt server-side audit log if table exists (non-blocking)
       try {
         await sb.from('admin_audit_logs').insert({
           admin_id: currentSession?.user?.id,
+          admin_email: currentAdminEmail || null,
           action,
-          target_id: targetId,
-          detail
+          target_id: String(targetId || ''),
+          details: String(detail || '')
         });
       } catch (_) {}
     }
 
     async function init() {
+      bindDelegatedActions();
       const { data: { session } } = await sb.auth.getSession();
       if (session) await verifyAndEnter(session);
+    }
+
+    function bindDelegatedActions() {
+      const app = document.getElementById('appView');
+      if (!app || app.dataset.bound === '1') return;
+      app.dataset.bound = '1';
+      app.addEventListener('click', (e) => {
+        const btn = e.target.closest('button[data-action]');
+        if (!btn) return;
+        const action = btn.dataset.action;
+        const id = btn.dataset.id || '';
+        if (action === 'view-docs') {
+          const u = profilesById.get(id);
+          if (u) {
+            loadPrivateDocs(u.id, u.full_name || 'User', {
+              avatar: u.avatar_url || '',
+              nic_front: u.nic_front_key || '',
+              nic_back: u.nic_back_key || '',
+              student_id: u.student_id_key || '',
+              br_doc: u.br_doc_key || ''
+            });
+          }
+        } else if (action === 'approve-ver') {
+          const u = profilesById.get(id);
+          if (u) approveVerification(u.id, u.full_name || 'User');
+        } else if (action === 'reject-ver') {
+          if (id) openRejectModal(id);
+        } else if (action === 'set-shift-status') {
+          const nextStatus = btn.dataset.status || '';
+          if (id && nextStatus) setShiftStatus(id, nextStatus);
+        } else if (action === 'toggle-ban') {
+          const u = profilesById.get(id);
+          if (u) toggleBan(u.id, !u.is_banned, u.nic_number_hash || '');
+        }
+      });
     }
 
     async function adminLogin(ev) {
@@ -705,27 +762,11 @@
           lockedUntil = Date.now() + 60000;
           failedAttempts = 0;
         }
-        // Generic non-enumerating sign-in error
         errEl.textContent = 'Invalid admin credentials or access denied.';
         btn.disabled = false;
         btn.textContent = 'Sign In to Admin Panel';
         return;
       }
-
-      // Check Supabase MFA status (TOTP) if enrolled
-      try {
-        const { data: aal } = await sb.auth.mfa.getAuthenticatorAssuranceLevel();
-        const { data: factors } = await sb.auth.mfa.listFactors();
-        const verifiedTotp = (factors?.totp || []).find(f => f.status === 'verified');
-        if (verifiedTotp && aal?.currentLevel !== 'aal2') {
-          pendingMfaFactorId = verifiedTotp.id;
-          document.getElementById('loginStep1').classList.add('hidden');
-          document.getElementById('loginStepMfa').classList.remove('hidden');
-          btn.disabled = false;
-          btn.textContent = 'Sign In to Admin Panel';
-          return;
-        }
-      } catch (_) {}
 
       btn.disabled = false;
       btn.textContent = 'Sign In to Admin Panel';
@@ -782,7 +823,6 @@
       await sb.auth.resetPasswordForEmail(email, {
         redirectTo: 'https://earnzi.pages.dev/reset-password/'
       }).catch(() => {});
-      // Never reveal whether an account exists for the email
       okEl.textContent = 'If an admin account exists for that email, a password reset link has been sent.';
     }
 
@@ -793,6 +833,22 @@
         document.getElementById('loginErr').textContent = 'Invalid admin credentials or access denied.';
         return;
       }
+
+      // Enforce TOTP MFA (aal2) on BOTH login and page reload if admin has MFA enrolled
+      try {
+        const { data: aal } = await sb.auth.mfa.getAuthenticatorAssuranceLevel();
+        const { data: factors } = await sb.auth.mfa.listFactors();
+        const verifiedTotp = (factors?.totp || []).find(f => f.status === 'verified');
+        if (verifiedTotp && aal?.currentLevel !== 'aal2') {
+          pendingMfaFactorId = verifiedTotp.id;
+          document.getElementById('loginStep1').classList.add('hidden');
+          document.getElementById('loginStepMfa').classList.remove('hidden');
+          document.getElementById('loginView').classList.remove('hidden');
+          document.getElementById('appView').classList.add('hidden');
+          return;
+        }
+      } catch (_) {}
+
       failedAttempts = 0;
       currentSession = session;
       currentAdminEmail = profile.email || session.user.email || '';
@@ -804,6 +860,7 @@
     }
 
     async function adminLogout() {
+      revokeAllBlobUrls();
       await sb.auth.signOut();
       location.reload();
     }
@@ -816,16 +873,47 @@
     }
 
     async function refreshAll() {
-      const [profRes, shiftRes, cfgRes, earnRes] = await Promise.all([
-        sb.from('profiles').select('*').order('created_at', { ascending: true }),
-        sb.from('shifts').select('*, employer:profiles!shifts_employer_id_fkey(full_name, business_name, email, phone)').order('created_at', { ascending: true }),
+      revokeAllBlobUrls();
+      const [profRes, shiftRes, cfgRes, earnRes, reviewEarnRes, auditRes] = await Promise.all([
+        sb.from('profiles').select('*').order('created_at', { ascending: true }).limit(1000),
+        sb.from('shifts').select('*, employer:profiles!shifts_employer_id_fkey(full_name, business_name, email, phone)').order('created_at', { ascending: false }).limit(500),
         sb.from('app_config').select('*'),
-        sb.from('earnings').select('*, worker:profiles!earnings_worker_id_fkey(full_name, phone), shift:shifts(title, venue_name, shift_date)').eq('status', 'issue_reported').order('created_at', { ascending: true })
+        sb.from('shift_earnings')
+          .select('*, worker:profiles!shift_earnings_worker_id_fkey(full_name, phone), shift:shifts(title, venue_name, shift_date)')
+          .or('payment_status.eq.issue_reported,time_confirmation_status.eq.disputed,needs_review.eq.true')
+          .order('created_at', { ascending: true }),
+        sb.from('applications')
+          .select('id, shift_id, worker_id, absence_dispute_note, absence_disputed_at, worker:profiles!applications_worker_id_fkey(full_name, phone), shift:shifts(title, venue_name, shift_date)')
+          .not('absence_disputed_at', 'is', null)
+          .order('absence_disputed_at', { ascending: true }),
+        sb.from('admin_audit_logs').select('*').order('created_at', { ascending: false }).limit(100)
       ]);
 
+      const queryErr = profRes.error || shiftRes.error || cfgRes.error || earnRes.error;
+      if (queryErr) {
+        showToast('Some admin data failed to load: ' + queryErr.message);
+      }
+
       const allProfiles = profRes.data || [];
+      profilesById.clear();
+      for (const p of allProfiles) profilesById.set(p.id, p);
+
       const allShifts = shiftRes.data || [];
       const disputedEarnings = earnRes.data || [];
+      const disputedAbsences = (reviewEarnRes && !reviewEarnRes.error && reviewEarnRes.data) ? reviewEarnRes.data : [];
+
+      if (auditRes && !auditRes.error && Array.isArray(auditRes.data) && auditRes.data.length) {
+        sessionAuditLog.length = 0;
+        for (const r of auditRes.data) {
+          sessionAuditLog.push({
+            at: r.created_at,
+            admin: r.admin_email || r.admin_id || 'admin',
+            action: r.action,
+            targetId: r.target_id || '',
+            detail: r.details || ''
+          });
+        }
+      }
 
       // Oldest first for Verifications queue
       const pendingVer = allProfiles
@@ -835,7 +923,7 @@
       const reportedShifts = allShifts.filter(s => (s.report_count || 0) > 0);
       const pendingShifts = allShifts.filter(s => s.status === 'pending_approval');
       const openShifts = allShifts.filter(s => s.status === 'open');
-      const disputeTotal = disputedEarnings.length + reportedShifts.length;
+      const disputeTotal = disputedEarnings.length + disputedAbsences.length + reportedShifts.length;
 
       document.getElementById('statUsers').textContent = allProfiles.length;
       document.getElementById('statPendingVer').textContent = pendingVer.length;
@@ -848,7 +936,7 @@
       updateBadge('badgeShifts', pendingShifts.length);
 
       renderVerifications(pendingVer);
-      renderDisputes(disputedEarnings, reportedShifts);
+      renderDisputes(disputedEarnings, disputedAbsences, reportedShifts);
       renderShifts(pendingShifts, openShifts);
       renderUsers([...allProfiles].reverse());
       renderAuditLog();
@@ -869,74 +957,120 @@
         return;
       }
       el.innerHTML = list.map(u => `
-        <div class="card" id="ver-${u.id}">
+        <div class="card" id="ver-${esc(u.id)}">
           <div class="row-between">
             <div>
               <strong style="font-size:16px">${esc(u.full_name)}</strong>
-              <span class="pill pill-blue" style="margin-left:6px">${esc(u.role.toUpperCase())}</span>
+              <span class="pill pill-blue" style="margin-left:6px">${esc((u.role || 'worker').toUpperCase())}</span>
               <span class="pill pill-amber" style="margin-left:4px">${esc(waitingDuration(u.updated_at || u.created_at))}</span>
               ${u.is_uni_student ? `<span class="pill pill-blue" style="margin-left:4px">Uni Student: ${esc(u.university_name || 'Yes')}</span>` : ''}
               ${u.business_name ? `<span class="pill pill-amber" style="margin-left:4px">${esc(u.business_name)}</span>` : ''}
               <div class="meta">${esc(u.email)} • ${esc(u.phone || 'No phone')} • ${esc(u.city || 'Sri Lanka')}</div>
             </div>
-            <button class="btn btn-outline btn-sm" onclick="loadPrivateDocs('${u.id}', '${esc(u.full_name)}', ${esc(JSON.stringify({
-              avatar: u.avatar_url || '',
-              nic_front: u.nic_front_key || '',
-              nic_back: u.nic_back_key || '',
-              student_id: u.student_id_key || '',
-              br_doc: u.br_doc_key || ''
-            }))})">View Watermarked NIC Docs</button>
+            <button class="btn btn-outline btn-sm" data-action="view-docs" data-id="${esc(u.id)}">View Watermarked NIC Docs</button>
           </div>
-          <div class="docs-grid hidden" id="docs-${u.id}"></div>
+          <div class="docs-grid hidden" id="docs-${esc(u.id)}"></div>
           <div class="actions">
-            <button class="btn btn-money btn-sm" onclick="approveVerification('${u.id}', '${esc(u.full_name)}')">Approve &amp; Verify</button>
-            <button class="btn btn-danger btn-sm" onclick="openRejectModal('${u.id}')">Reject with Reason</button>
+            <button class="btn btn-money btn-sm" data-action="approve-ver" data-id="${esc(u.id)}">Approve &amp; Verify</button>
+            <button class="btn btn-danger btn-sm" data-action="reject-ver" data-id="${esc(u.id)}">Reject with Reason</button>
           </div>
         </div>
       `).join('');
     }
 
-    async function fetchPrivateBlobUrl(key) {
+    async function fetchPrivateBlob(key) {
+      const { data: { session } } = await sb.auth.getSession();
+      const token = session?.access_token || currentSession?.access_token || '';
       const resp = await fetch(`${R2_WORKER_URL}/private-doc?key=${encodeURIComponent(key)}`, {
-        headers: { Authorization: `Bearer ${currentSession.access_token}` }
+        headers: { Authorization: `Bearer ${token}` }
       });
-      if (!resp.ok) throw new Error('Could not load private document');
+      if (!resp.ok) throw new Error('Could not load private document (' + resp.status + ')');
       const blob = await resp.blob();
-      return URL.createObjectURL(blob);
+      const url = URL.createObjectURL(blob);
+      activeBlobUrls.push(url);
+      return { url, contentType: blob.type || resp.headers.get('Content-Type') || '' };
     }
 
     async function loadPrivateDocs(userId, userName, docs) {
       const box = document.getElementById('docs-' + userId);
+      if (!box) return;
       box.classList.remove('hidden');
-      box.innerHTML = '<div class="meta">Loading private R2 documents &amp; recording PDPA audit view...</div>';
+      box.textContent = 'Loading private R2 documents & recording PDPA audit view...';
 
       await recordAudit('VIEW_PRIVATE_NIC', userId, `Viewed encrypted verification documents for ${userName}`);
 
       const items = [];
-      if (docs.avatar) items.push({ title: 'Profile Photo', url: docs.avatar, isPublic: true });
+      if (docs.avatar && isSafeHttpsUrl(docs.avatar)) items.push({ title: 'Profile Photo', url: docs.avatar, isPublic: true });
       if (docs.nic_front) items.push({ title: 'NIC Front (Private R2)', key: docs.nic_front });
       if (docs.nic_back) items.push({ title: 'NIC Back (Private R2)', key: docs.nic_back });
       if (docs.student_id) items.push({ title: 'University Student ID', key: docs.student_id });
       if (docs.br_doc) items.push({ title: 'Business Registration / Proof', key: docs.br_doc });
 
       const stamp = `${currentAdminEmail} • ${new Date().toISOString().replace('T', ' ').slice(0, 16)} UTC`;
-      let html = '';
-      for (const item of items) {
-        try {
-          const src = item.isPublic ? item.url : await fetchPrivateBlobUrl(item.key);
-          html += `
-            <div class="doc-box">
-              <h5>${esc(item.title)}</h5>
-              <div class="wm-wrap" oncontextmenu="return false">
-                <img src="${src}" alt="${esc(item.title)}" />
-                ${item.isPublic ? '' : `<div class="wm-overlay"><div class="wm-text">EARNZI VERIFICATION ONLY<br/>${esc(stamp)}</div></div>`}
-              </div>
-            </div>`;
-        } catch (e) {
-          html += `<div class="doc-box"><h5>${esc(item.title)}</h5><div class="meta">${esc(e.message)}</div></div>`;
-        }
+      box.textContent = '';
+
+      if (!items.length) {
+        const empty = document.createElement('div');
+        empty.className = 'meta';
+        empty.textContent = 'No documents attached.';
+        box.appendChild(empty);
+        return;
       }
-      box.innerHTML = html || '<div class="meta">No documents attached.</div>';
+
+      for (const item of items) {
+        const card = document.createElement('div');
+        card.className = 'doc-box';
+        const h5 = document.createElement('h5');
+        h5.textContent = item.title;
+        card.appendChild(h5);
+
+        try {
+          if (item.isPublic) {
+            const wrap = document.createElement('div');
+            wrap.className = 'wm-wrap';
+            const img = document.createElement('img');
+            img.src = item.url;
+            img.alt = item.title;
+            img.referrerPolicy = 'no-referrer';
+            wrap.appendChild(img);
+            card.appendChild(wrap);
+          } else {
+            const { url, contentType } = await fetchPrivateBlob(item.key);
+            const isPdf = contentType.includes('pdf') || String(item.key).toLowerCase().endsWith('.pdf');
+            if (isPdf) {
+              const a = document.createElement('a');
+              a.href = url;
+              a.target = '_blank';
+              a.rel = 'noopener noreferrer';
+              a.className = 'btn btn-outline btn-sm';
+              a.textContent = 'Open Private PDF Document';
+              card.appendChild(a);
+            } else {
+              const wrap = document.createElement('div');
+              wrap.className = 'wm-wrap';
+              wrap.addEventListener('contextmenu', (ev) => ev.preventDefault());
+              const img = document.createElement('img');
+              img.src = url;
+              img.alt = item.title;
+              const overlay = document.createElement('div');
+              overlay.className = 'wm-overlay';
+              const wmText = document.createElement('div');
+              wmText.className = 'wm-text';
+              wmText.textContent = `EARNZI VERIFICATION ONLY — ${stamp}`;
+              overlay.appendChild(wmText);
+              wrap.appendChild(img);
+              wrap.appendChild(overlay);
+              card.appendChild(wrap);
+            }
+          }
+        } catch (e) {
+          const errDiv = document.createElement('div');
+          errDiv.className = 'meta';
+          errDiv.textContent = e?.message || 'Failed to load document';
+          card.appendChild(errDiv);
+        }
+        box.appendChild(card);
+      }
     }
 
     async function approveVerification(userId, userName) {
@@ -987,23 +1121,39 @@
       refreshAll();
     }
 
-    function renderDisputes(earnings, reportedShifts) {
+    function renderDisputes(earnings, disputedAbsences, reportedShifts) {
       const el = document.getElementById('tab-disputes');
-      if (!earnings.length && !reportedShifts.length) {
-        el.innerHTML = '<div class="empty">No open payment disputes or reported shifts.</div>';
+      if (!earnings.length && !disputedAbsences.length && !reportedShifts.length) {
+        el.innerHTML = '<div class="empty">No open payment disputes, absence disputes, or reported shifts.</div>';
         return;
       }
       let html = '';
       for (const d of earnings) {
+        const badgeLabel = d.payment_status === 'issue_reported'
+          ? 'Payment Issue'
+          : (d.time_confirmation_status === 'disputed' ? 'Hours Disputed' : 'Short-Hours Review');
         html += `
           <div class="card">
             <div class="row-between">
               <div>
-                <strong style="font-size:15.5px">Payment Dispute: ${esc(d.shift?.title || 'Shift')}</strong>
-                <span class="pill pill-danger" style="margin-left:6px">Issue Reported</span>
+                <strong style="font-size:15.5px">${esc(badgeLabel)}: ${esc(d.shift?.title || 'Shift')}</strong>
+                <span class="pill pill-danger" style="margin-left:6px">${esc(badgeLabel)}</span>
                 <span class="pill pill-amber" style="margin-left:4px">${esc(waitingDuration(d.updated_at || d.created_at))}</span>
                 <div class="meta">Worker: ${esc(d.worker?.full_name || 'Unknown')} (${esc(d.worker?.phone || '')}) • <span class="nowrap tabular">Rs.&nbsp;${Number(d.calculated_amount || 0).toLocaleString()}</span></div>
-                <div class="meta" style="color:var(--danger);font-weight:600">${esc(d.issue_reason || 'Payment issue')} ${d.issue_note ? '— ' + esc(d.issue_note) : ''}</div>
+                <div class="meta" style="color:var(--danger);font-weight:600">${esc(d.issue_reason || d.review_reason || d.time_dispute_note || 'Needs review')} ${d.issue_note ? '— ' + esc(d.issue_note) : ''}</div>
+              </div>
+            </div>
+          </div>`;
+      }
+      for (const a of disputedAbsences) {
+        html += `
+          <div class="card">
+            <div class="row-between">
+              <div>
+                <strong style="font-size:15.5px">Absence Dispute: ${esc(a.shift?.title || 'Shift')}</strong>
+                <span class="pill pill-amber" style="margin-left:6px">Absence Disputed</span>
+                <div class="meta">Worker: ${esc(a.worker?.full_name || 'Unknown')} (${esc(a.worker?.phone || '')}) • ${esc(a.shift?.shift_date || '')}</div>
+                <div class="meta" style="color:var(--danger);font-weight:600">${esc(a.absence_dispute_note || 'Worker disputed absence mark')}</div>
               </div>
             </div>
           </div>`;
@@ -1014,13 +1164,13 @@
             <div class="row-between">
               <div>
                 <strong style="font-size:15.5px">Reported Shift: ${esc(s.title)}</strong>
-                <span class="pill pill-danger" style="margin-left:6px">${s.report_count} Reports</span>
+                <span class="pill pill-danger" style="margin-left:6px">${Number(s.report_count || 0)} Reports</span>
                 <div class="meta">${esc(s.venue_name)} • ${esc(s.city)} • <span class="nowrap tabular">Rs.&nbsp;${Number(s.pay_amount || 0).toLocaleString()}</span></div>
                 <div class="meta">Employer: ${esc(s.employer?.business_name || s.employer?.full_name || 'Unknown')}</div>
               </div>
             </div>
             <div class="actions">
-              <button class="btn btn-danger btn-sm" onclick="setShiftStatus('${s.id}','hidden')">Hide / Block Shift</button>
+              <button class="btn btn-danger btn-sm" data-action="set-shift-status" data-id="${esc(s.id)}" data-status="hidden">Hide / Block Shift</button>
             </div>
           </div>`;
       }
@@ -1040,15 +1190,15 @@
             <div>
               <strong style="font-size:15.5px">${esc(s.title)}</strong>
               <span class="pill ${s.status === 'pending_approval' ? 'pill-amber' : 'pill-money'}" style="margin-left:6px">
-                ${s.status === 'pending_approval' ? 'Pending Approval • ' + waitingDuration(s.created_at) : 'Live Open'}
+                ${s.status === 'pending_approval' ? 'Pending Approval • ' + esc(waitingDuration(s.created_at)) : 'Live Open'}
               </span>
               <div class="meta">${esc(s.venue_name)} • ${esc(s.city)} • <span class="nowrap tabular">Rs.&nbsp;${Number(s.pay_amount || 0).toLocaleString()}</span> (${esc(s.shift_date)})</div>
               <div class="meta">Employer: ${esc(s.employer?.business_name || s.employer?.full_name || 'Unknown')} (${esc(s.employer?.phone || '')})</div>
             </div>
           </div>
           <div class="actions">
-            ${s.status !== 'open' ? `<button class="btn btn-money btn-sm" onclick="setShiftStatus('${s.id}','open')">Approve &amp; Go Live</button>` : ''}
-            <button class="btn btn-danger btn-sm" onclick="setShiftStatus('${s.id}','hidden')">Hide / Block Shift</button>
+            ${s.status !== 'open' ? `<button class="btn btn-money btn-sm" data-action="set-shift-status" data-id="${esc(s.id)}" data-status="open">Approve &amp; Go Live</button>` : ''}
+            <button class="btn btn-danger btn-sm" data-action="set-shift-status" data-id="${esc(s.id)}" data-status="hidden">Hide / Block Shift</button>
           </div>
         </div>
       `).join('');
@@ -1075,7 +1225,7 @@
             </div>
             <div>
               ${u.role !== 'admin' ? `
-                <button class="btn ${u.is_banned ? 'btn-primary' : 'btn-danger'} btn-sm" onclick="toggleBan('${u.id}', ${!u.is_banned}, '${esc(u.nic_number_hash || '')}')">
+                <button class="btn ${u.is_banned ? 'btn-primary' : 'btn-danger'} btn-sm" data-action="toggle-ban" data-id="${esc(u.id)}">
                   ${u.is_banned ? 'Unban' : 'Ban User'}
                 </button>
               ` : '<span class="pill pill-blue">ADMIN</span>'}
@@ -1090,8 +1240,10 @@
       if (error) { showToast(error.message); return; }
       if (banState && nicHash) {
         await sb.from('banned_nics').upsert({ nic_hash: nicHash, reason: 'Banned by Admin' });
+      } else if (!banState && nicHash) {
+        await sb.from('banned_nics').delete().eq('nic_hash', nicHash);
       }
-      await recordAudit(banState ? 'BAN_USER' : 'UNBAN_USER', userId, banState ? 'User banned and NIC hash blocked' : 'User unbanned');
+      await recordAudit(banState ? 'BAN_USER' : 'UNBAN_USER', userId, banState ? 'User banned and NIC hash blocked' : 'User unbanned and NIC hash unblocked');
       showToast(banState ? 'User banned & NIC blocked.' : 'User unbanned.');
       refreshAll();
     }
@@ -1099,7 +1251,7 @@
     function renderAuditLog() {
       const el = document.getElementById('tab-audit');
       if (!sessionAuditLog.length) {
-        el.innerHTML = '<div class="empty">No admin audit events recorded in this session yet.</div>';
+        el.innerHTML = '<div class="empty">No admin audit events recorded yet.</div>';
         return;
       }
       el.innerHTML = sessionAuditLog.map(ev => `
@@ -1108,7 +1260,7 @@
             <div>
               <span class="pill pill-blue">${esc(ev.action)}</span>
               <strong style="margin-left:8px;font-size:14px">${esc(ev.detail)}</strong>
-              <div class="meta">Admin: ${esc(ev.admin)} • Target: <code>${esc(ev.targetId)}</code> • ${new Date(ev.at).toLocaleString()}</div>
+              <div class="meta">Admin: ${esc(ev.admin)} • Target: <code>${esc(ev.targetId)}</code> • ${esc(new Date(ev.at).toLocaleString())}</div>
             </div>
           </div>
         </div>
@@ -1117,7 +1269,7 @@
 
     function renderConfig(rows) {
       const map = Object.fromEntries(rows.map(r => [r.key, r.value]));
-      document.getElementById('cfgVersion').value = map.latest_android_version || '1.0.11';
+      document.getElementById('cfgVersion').value = map.latest_android_version || '1.0.13';
       document.getElementById('cfgApkUrl').value = map.apk_download_url || '';
       document.getElementById('cfgSha256').value = map.apk_sha256 || '';
       document.getElementById('cfgForce').value = map.force_update || 'false';
@@ -1133,7 +1285,11 @@
         { key: 'announcement', value: document.getElementById('cfgAnnouncement').value.trim() },
       ];
       for (const u of updates) {
-        await sb.from('app_config').upsert(u);
+        const { error } = await sb.from('app_config').upsert(u);
+        if (error) {
+          showToast('Failed to save ' + u.key + ': ' + error.message);
+          return;
+        }
       }
       await recordAudit('UPDATE_APP_CONFIG', 'app_config', 'Updated APK configuration');
       showToast('App Config saved.');

@@ -22,6 +22,7 @@ class EarningModel {
   final String? paymentMethod;
   final String paymentNote;
   final DateTime? paidAt;
+  final DateTime? paymentConfirmedAt;
   final DateTime? cashReceiptDismissedAt;
 
   final String? issueReason;
@@ -56,6 +57,7 @@ class EarningModel {
     this.paymentMethod,
     this.paymentNote = '',
     this.paidAt,
+    this.paymentConfirmedAt,
     this.cashReceiptDismissedAt,
     this.issueReason,
     this.issueNote,
@@ -88,14 +90,26 @@ class EarningModel {
   bool get hasReportedIssue => issueReportedAt != null;
   bool get wasIssueResolved => issueResolvedAt != null;
 
+  /// True when the worker has confirmed receipt of payment (either via Cash receipt
+  /// window or Bank Transfer confirmation, or after an issue resolution).
+  bool get isPaymentConfirmed =>
+      paymentConfirmedAt != null ||
+      (isCash && cashReceiptDismissedAt != null) ||
+      (isBankTransfer && wasIssueResolved);
+
+  /// True when employer marked paid (Cash or Bank Transfer) and worker has not yet
+  /// confirmed receipt or reported an issue.
+  bool get isAwaitingWorkerPaymentConfirm =>
+      isPaid && !isPaymentConfirmed && !hasReportedIssue;
+
   /// True when worker must see the non-dismissible Cash Payment Receipt Window.
   bool get needsCashReceipt =>
-      isPaid && isCash && cashReceiptDismissedAt == null && !hasReportedIssue;
+      isPaid && isCash && cashReceiptDismissedAt == null && paymentConfirmedAt == null && !hasReportedIssue;
 
   /// Bank Transfer shifts allow Report Issue for 48 hours after paid_at (and at most once).
   /// Cash shifts NEVER expose a timed Report Issue button in Earnings History.
   bool get canReportBankTransferIssue {
-    if (!isPaid || !isBankTransfer || hasReportedIssue || paidAt == null) {
+    if (!isPaid || !isBankTransfer || hasReportedIssue || paymentConfirmedAt != null || paidAt == null) {
       return false;
     }
     return DateTime.now().isBefore(paidAt!.add(const Duration(hours: 48)));
@@ -162,12 +176,16 @@ class EarningModel {
     String? paymentMethod,
     String? paymentNote,
     DateTime? paidAt,
+    DateTime? paymentConfirmedAt,
     DateTime? cashReceiptDismissedAt,
+    bool clearCashReceiptDismissedAt = false,
     String? issueReason,
     String? issueNote,
     DateTime? issueReportedAt,
     DateTime? issueResolvedAt,
     String? issueResolutionNote,
+    bool? needsReview,
+    String? reviewReason,
   }) {
     return EarningModel(
       id: id,
@@ -183,15 +201,17 @@ class EarningModel {
       paymentMethod: paymentMethod ?? this.paymentMethod,
       paymentNote: paymentNote ?? this.paymentNote,
       paidAt: paidAt ?? this.paidAt,
-      cashReceiptDismissedAt:
-          cashReceiptDismissedAt ?? this.cashReceiptDismissedAt,
+      paymentConfirmedAt: paymentConfirmedAt ?? this.paymentConfirmedAt,
+      cashReceiptDismissedAt: clearCashReceiptDismissedAt
+          ? null
+          : (cashReceiptDismissedAt ?? this.cashReceiptDismissedAt),
       issueReason: issueReason ?? this.issueReason,
       issueNote: issueNote ?? this.issueNote,
       issueReportedAt: issueReportedAt ?? this.issueReportedAt,
       issueResolvedAt: issueResolvedAt ?? this.issueResolvedAt,
       issueResolutionNote: issueResolutionNote ?? this.issueResolutionNote,
-      needsReview: needsReview,
-      reviewReason: reviewReason,
+      needsReview: needsReview ?? this.needsReview,
+      reviewReason: reviewReason ?? this.reviewReason,
       createdAt: createdAt,
       shiftTitle: shiftTitle,
       shiftVenue: shiftVenue,
@@ -225,6 +245,7 @@ class EarningModel {
       paymentMethod: map['payment_method']?.toString(),
       paymentNote: (map['payment_note'] ?? '').toString(),
       paidAt: _parseDate(map['paid_at']),
+      paymentConfirmedAt: _parseDate(map['payment_confirmed_at']),
       cashReceiptDismissedAt: _parseDate(map['cash_receipt_dismissed_at']),
       issueReason: map['issue_reason']?.toString(),
       issueNote: map['issue_note']?.toString(),

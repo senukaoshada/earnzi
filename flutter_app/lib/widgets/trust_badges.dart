@@ -266,7 +266,7 @@ class InstantBookBadge extends StatelessWidget {
           ),
           const SizedBox(width: 3),
           Text(
-            'Instant Book',
+            compact ? 'Instant Book' : 'Instant Book · Gold/Pro',
             style: TextStyle(
               fontSize: compact ? 11.5 : 12.5,
               fontWeight: FontWeight.w800,

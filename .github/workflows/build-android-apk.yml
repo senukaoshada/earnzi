@@ -76,7 +76,7 @@ jobs:
               perms.append('    <uses-permission android:name="android.permission.INTERNET"/>')
           if "android.permission.POST_NOTIFICATIONS" not in txt:
               perms.append('    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>')
-          if "android.permission.REQUEST_INSTALL_PACKAGES" not in txt:
+          if "${{ github.event.inputs.action_mode || 'auto' }}" != "release_aab" and "android.permission.REQUEST_INSTALL_PACKAGES" not in txt:
               perms.append('    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>')
           if "android.permission.RECORD_AUDIO" not in txt:
               perms.append('    <uses-permission android:name="android.permission.RECORD_AUDIO"/>')
@@ -108,6 +108,28 @@ jobs:
           )
           if 'default_notification_channel_id' not in txt:
               txt = txt.replace("</application>", fcm_channel_meta, 1)
+          # Android 11+ (API 30+) <queries> visibility for url_launcher (https, http, geo, tel)
+          queries_block = """    <queries>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="https" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="http" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="geo" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="tel" />
+        </intent>
+    </queries>
+</manifest>"""
+          if '<data android:scheme="https"' not in txt:
+              txt = txt.replace("</manifest>", queries_block, 1)
           manifest.write_text(txt)
 
           # Apply official EarnZI Blue Launcher Icon to all Android mipmap densities
@@ -241,17 +263,69 @@ jobs:
                   print("Configured permanent PKCS12 release signing in build.gradle!")
           PYEOF
           else
-            echo "WARNING: ANDROID_KEYSTORE_B64 / ANDROID_KEYSTORE_PASSWORD secrets not set — falling back to debug signing."
+            echo "ERROR: ANDROID_KEYSTORE_B64 / ANDROID_KEYSTORE_PASSWORD secrets not set — refusing to publish an unsigned/debug APK."
+            exit 1
           fi
 
-      - name: Optional Firebase google-services.json injection
+      - name: Optional Firebase google-services.json & Gradle plugin injection
         working-directory: flutter_app
         env:
           GOOGLE_SERVICES_B64: ${{ secrets.FIREBASE_GOOGLE_SERVICES_JSON_B64 }}
         run: |
           if [ -n "$GOOGLE_SERVICES_B64" ]; then
             echo "$GOOGLE_SERVICES_B64" | base64 --decode > android/app/google-services.json
-            echo "Injected Firebase google-services.json"
+            python3 - <<'PYEOF'
+          from pathlib import Path
+
+          # 1. Declare com.google.gms.google-services plugin in settings.gradle(.kts)
+          skts = Path("android/settings.gradle.kts")
+          if skts.exists():
+              s = skts.read_text()
+              if "com.google.gms.google-services" not in s:
+                  s = s.replace(
+                      "plugins {",
+                      'plugins {\n    id("com.google.gms.google-services") version "4.4.2" apply false',
+                      1,
+                  )
+                  skts.write_text(s)
+          else:
+              sg = Path("android/settings.gradle")
+              if sg.exists():
+                  s = sg.read_text()
+                  if "com.google.gms.google-services" not in s:
+                      s = s.replace(
+                          "plugins {",
+                          'plugins {\n    id "com.google.gms.google-services" version "4.4.2" apply false',
+                          1,
+                      )
+                      sg.write_text(s)
+
+          # 2. Apply com.google.gms.google-services plugin in android/app/build.gradle(.kts)
+          akts = Path("android/app/build.gradle.kts")
+          if akts.exists():
+              a = akts.read_text()
+              if "com.google.gms.google-services" not in a:
+                  a = a.replace(
+                      "plugins {",
+                      'plugins {\n    id("com.google.gms.google-services")',
+                      1,
+                  )
+                  akts.write_text(a)
+              assert "com.google.gms.google-services" in akts.read_text()
+          else:
+              ag = Path("android/app/build.gradle")
+              if ag.exists():
+                  a = ag.read_text()
+                  if "com.google.gms.google-services" not in a:
+                      a = a.replace(
+                          "plugins {",
+                          'plugins {\n    id "com.google.gms.google-services"',
+                          1,
+                      )
+                      ag.write_text(a)
+                  assert "com.google.gms.google-services" in ag.read_text()
+          print("Injected Firebase google-services.json + Gradle plugin successfully.")
+          PYEOF
           else
             echo "No Firebase secret yet — building cleanly without FCM config."
           fi
@@ -269,17 +343,18 @@ jobs:
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git add shorebird.yaml pubspec.yaml
             git commit -m "chore: initialize Shorebird app_id for EarnZI [skip ci]"
-            git push origin HEAD:main
+            git push origin "HEAD:${{ github.ref_name }}"
           else
             echo "Found existing shorebird.yaml:"
             cat shorebird.yaml
           fi
 
-      - name: Install packages & Analyze Dart code
+      - name: Install packages, Analyze & Test Dart code
         working-directory: flutter_app
         run: |
           flutter pub get
           flutter analyze --no-fatal-infos
+          flutter test
 
       - name: Determine Effective Build Mode (Smart Shorebird Release vs Silent OTA Patch)
         id: mode

@@ -26,20 +26,26 @@ class R2StorageService {
     }
 
     final base = AppConfig.r2WorkerUrl.replaceAll(RegExp(r'/+$'), '');
-    final resp = await http.post(
-      Uri.parse('$base/upload/public'),
-      headers: {
-        'Authorization': 'Bearer $token',
-        'Content-Type': contentType,
-      },
-      body: bytes,
-    );
+    final resp = await http
+        .post(
+          Uri.parse('$base/upload/public'),
+          headers: {
+            'Authorization': 'Bearer $token',
+            'Content-Type': contentType,
+          },
+          body: bytes,
+        )
+        .timeout(const Duration(seconds: 30));
 
     if (resp.statusCode != 200) {
       throw Exception('Avatar upload failed (${resp.statusCode}): ${resp.body}');
     }
     final data = jsonDecode(resp.body) as Map<String, dynamic>;
-    return data['url'].toString();
+    final url = data['url']?.toString().trim();
+    if (url == null || url.isEmpty || url == 'null') {
+      throw Exception('Avatar upload succeeded without a valid public URL.');
+    }
+    return url;
   }
 
   /// Uploads a verification document permanently to Cloudflare R2 `earnzi-private`.
@@ -60,20 +66,26 @@ class R2StorageService {
     }
 
     final base = AppConfig.r2WorkerUrl.replaceAll(RegExp(r'/+$'), '');
-    final resp = await http.post(
-      Uri.parse('$base/upload/private'),
-      headers: {
-        'Authorization': 'Bearer $token',
-        'Content-Type': contentType,
-        'X-Doc-Type': docType,
-      },
-      body: bytes,
-    );
+    final resp = await http
+        .post(
+          Uri.parse('$base/upload/private'),
+          headers: {
+            'Authorization': 'Bearer $token',
+            'Content-Type': contentType,
+            'X-Doc-Type': docType,
+          },
+          body: bytes,
+        )
+        .timeout(const Duration(seconds: 35));
 
     if (resp.statusCode != 200) {
       throw Exception('Document upload failed (${resp.statusCode}): ${resp.body}');
     }
     final data = jsonDecode(resp.body) as Map<String, dynamic>;
-    return data['key'].toString();
+    final key = data['key']?.toString().trim();
+    if (key == null || key.isEmpty || key == 'null') {
+      throw Exception('Document upload succeeded without a valid storage key.');
+    }
+    return key;
   }
 }

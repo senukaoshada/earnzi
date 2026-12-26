@@ -46,6 +46,13 @@ class _ReportPaymentIssueSheetState extends State<_ReportPaymentIssueSheet> {
   }
 
   Future<void> _submit() async {
+    if (widget.earning.hasReportedIssue) {
+      setState(() {
+        _error = 'An issue has already been reported for this shift booking.';
+      });
+      return;
+    }
+
     final note = _noteCtrl.text.trim();
     if (note.length < 5) {
       setState(() {

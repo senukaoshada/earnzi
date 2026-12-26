@@ -66,10 +66,11 @@ class ShiftPrimaryAction {
       other is ShiftPrimaryAction &&
       other.type == type &&
       other.label == label &&
-      other.enabled == enabled;
+      other.enabled == enabled &&
+      other.requiresConfirmation == requiresConfirmation;
 
   @override
-  int get hashCode => Object.hash(type, label, enabled);
+  int get hashCode => Object.hash(type, label, enabled, requiresConfirmation);
 }
 
 class ShiftActionState {
@@ -162,9 +163,9 @@ ShiftActionState resolveShiftAction({
 
   final isDisputed = app.earning?.isIssueReported == true;
   final isPaidConfirmed = app.earning?.isPaid == true &&
-      !(app.earning?.needsCashReceipt == true);
+      (app.earning?.isPaymentConfirmed == true);
   final isEmployerMarkedPaidAwaitingConfirm =
-      app.earning?.needsCashReceipt == true;
+      app.earning?.isAwaitingWorkerPaymentConfirm == true;
 
   String stepName(int step) {
     switch (step) {
@@ -691,9 +692,10 @@ ShiftActionState resolveShiftAction({
       );
     }
 
-    final leaveAt = headingOpenAt != null
-        ? Formatters.clockTime(headingOpenAt)
-        : '1 hour before start';
+    final unlockTime = isRemote ? checkInOpenAt : headingOpenAt;
+    final unlockLabel = unlockTime != null
+        ? Formatters.clockTime(unlockTime)
+        : (isRemote ? '15 minutes before start' : '1 hour before start');
     return ShiftActionState(
       stepIndex: 2,
       isRemote: isRemote,
@@ -701,14 +703,16 @@ ShiftActionState resolveShiftAction({
         type: isRemote
             ? ShiftPrimaryActionType.startWork
             : ShiftPrimaryActionType.headingToWorkplace,
-        label: isRemote ? 'Start from $leaveAt' : 'Leave from $leaveAt',
+        label: isRemote ? 'Start from $unlockLabel' : 'Leave from $unlockLabel',
         enabled: false,
       ),
       subtleActions: [
         if (!isRemote) ShiftSubtleActionType.maps,
         ShiftSubtleActionType.cancel,
       ],
-      hint: 'All set. We’ll remind you when to leave',
+      hint: isRemote
+          ? 'All set. Start work 15 minutes before shift time'
+          : 'All set. We’ll remind you when to leave',
       semanticLabel: buildSemantics(
         2,
         isRemote ? 'Start Work' : 'Heading to Workplace',
@@ -716,10 +720,11 @@ ShiftActionState resolveShiftAction({
     );
   }
 
-  // Booked (Step 1): Before T-3h vs T-3h
+  // Booked (Step 1): Before T-3h vs T-3h (flexible/unparseable start time unlocks confirm immediately)
   final inConfirmWindow = app.isPendingConfirm ||
       app.isUnconfirmedRisk ||
-      (confirmOpenAt != null && !now.isBefore(confirmOpenAt));
+      confirmOpenAt == null ||
+      !now.isBefore(confirmOpenAt);
   if (inConfirmWindow) {
     return ShiftActionState(
       stepIndex: 1,

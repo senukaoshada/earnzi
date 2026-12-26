@@ -51,6 +51,24 @@ class _VerificationScreenState extends State<VerificationScreen> {
     super.dispose();
   }
 
+  String _detectImageMime(Uint8List bytes) {
+    if (bytes.length >= 4 &&
+        bytes[0] == 0x89 &&
+        bytes[1] == 0x50 &&
+        bytes[2] == 0x4E &&
+        bytes[3] == 0x47) {
+      return 'image/png';
+    }
+    if (bytes.length >= 12 &&
+        bytes[0] == 0x52 &&
+        bytes[1] == 0x49 &&
+        bytes[8] == 0x57 &&
+        bytes[9] == 0x45) {
+      return 'image/webp';
+    }
+    return 'image/jpeg';
+  }
+
   Future<void> _pickImage(String slot) async {
     final picker = ImagePicker();
     final picked = await picker.pickImage(
@@ -59,8 +77,13 @@ class _VerificationScreenState extends State<VerificationScreen> {
       maxHeight: 1400,
       imageQuality: 75,
     );
-    if (picked == null) return;
+    if (picked == null || !mounted) return;
     final bytes = await picked.readAsBytes();
+    if (!mounted) return;
+    if (bytes.lengthInBytes > 5 * 1024 * 1024) {
+      _msg('Please choose a smaller image (under 5 MB).', isError: true);
+      return;
+    }
     setState(() {
       if (slot == 'front') _nicFrontBytes = bytes;
       if (slot == 'back') _nicBackBytes = bytes;
@@ -77,9 +100,15 @@ class _VerificationScreenState extends State<VerificationScreen> {
       );
       return;
     }
-    if (_nicNumberCtrl.text.trim().length < 9) {
+    final normalizedNic =
+        _nicNumberCtrl.text.trim().toUpperCase().replaceAll(RegExp(r'\s+'), '');
+    final validSlNic = RegExp(r'^(\d{9}[VX]|\d{12})$').hasMatch(normalizedNic);
+    if (!validSlNic) {
       HapticFeedback.vibrate();
-      _msg('Please enter your valid Sri Lankan NIC number.', isError: true);
+      _msg(
+        'Enter a valid Sri Lankan NIC (e.g. 200112345678 or 981234567V).',
+        isError: true,
+      );
       return;
     }
     if (_nicFrontBytes == null || _nicBackBytes == null) {
@@ -93,24 +122,31 @@ class _VerificationScreenState extends State<VerificationScreen> {
       final frontKey = await R2StorageService.instance.uploadPrivateDoc(
         bytes: _nicFrontBytes!,
         docType: 'nic_front',
+        contentType: _detectImageMime(_nicFrontBytes!),
       );
       final backKey = await R2StorageService.instance.uploadPrivateDoc(
         bytes: _nicBackBytes!,
         docType: 'nic_back',
+        contentType: _detectImageMime(_nicBackBytes!),
       );
 
       String? studentIdKey;
       String? brDocKey;
-      if (_extraDocBytes != null) {
+      final includeExtra = widget.profile.isEmployer
+          ? _employerType == 'business'
+          : _isUniStudent;
+      if (_extraDocBytes != null && includeExtra) {
         if (widget.profile.isEmployer) {
           brDocKey = await R2StorageService.instance.uploadPrivateDoc(
             bytes: _extraDocBytes!,
             docType: 'br_doc',
+            contentType: _detectImageMime(_extraDocBytes!),
           );
         } else {
           studentIdKey = await R2StorageService.instance.uploadPrivateDoc(
             bytes: _extraDocBytes!,
             docType: 'student_id',
+            contentType: _detectImageMime(_extraDocBytes!),
           );
         }
       }
@@ -153,13 +189,123 @@ class _VerificationScreenState extends State<VerificationScreen> {
   @override
   Widget build(BuildContext context) {
     final isEmp = widget.profile.isEmployer;
+    final status = widget.profile.verificationStatus;
 
-    return Scaffold(
+    // Prevent accidental destructive re-submission over Approved or Pending verification
+    if (widget.profile.isVerified || status == 'approved' || status == 'pending') {
+      final isApproved = widget.profile.isVerified || status == 'approved';
+      return Scaffold(
+        backgroundColor: AppColors.background,
+        appBar: AppBar(title: const Text('Identity Verification')),
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 420),
+              child: Container(
+                padding: const EdgeInsets.all(24),
+                decoration: BoxDecoration(
+                  color: AppColors.surface,
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(color: AppColors.border),
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      isApproved
+                          ? Icons.verified_rounded
+                          : Icons.hourglass_top_rounded,
+                      size: 54,
+                      color: isApproved ? AppColors.emerald : AppColors.amber,
+                    ),
+                    const SizedBox(height: 14),
+                    Text(
+                      isApproved
+                          ? 'Identity Verified'
+                          : 'Verification Under Review',
+                      style: const TextStyle(
+                        fontSize: 19,
+                        fontWeight: FontWeight.w800,
+                        color: AppColors.textPrimary,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      isApproved
+                          ? 'Your Sri Lankan NIC has been verified and safely archived in private storage.'
+                          : 'Our team is reviewing your NIC documents. You will be notified as soon as verification completes.',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        fontSize: 13.5,
+                        color: AppColors.textSecondary,
+                        height: 1.45,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return PopScope(
+      canPop: !_submitting,
+      child: Scaffold(
       backgroundColor: AppColors.background,
       appBar: AppBar(title: const Text('Identity Verification')),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          if (status == 'rejected' &&
+              (widget.profile.verificationNote ?? '').trim().isNotEmpty) ...[
+            Container(
+              margin: const EdgeInsets.only(bottom: 14),
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: AppColors.dangerSoft,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: const Color(0xFFFCA5A5)),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Icon(
+                    Icons.error_outline_rounded,
+                    color: AppColors.danger,
+                    size: 20,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Previous submission needs correction',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w800,
+                            color: AppColors.danger,
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          widget.profile.verificationNote!.trim(),
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            color: AppColors.textPrimary,
+                            height: 1.35,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
           // PDPA Plain-Language Privacy Notice (Sri Lanka Personal Data Protection Act)
           Container(
             padding: const EdgeInsets.all(16),
@@ -363,6 +509,7 @@ class _VerificationScreenState extends State<VerificationScreen> {
                 : const Text('Submit for Verification'),
           ),
         ],
+      ),
       ),
     );
   }

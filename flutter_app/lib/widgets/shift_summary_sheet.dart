@@ -47,6 +47,9 @@ class _ShiftSummarySheet extends StatelessWidget {
         : '—';
 
     return Container(
+      constraints: BoxConstraints(
+        maxHeight: MediaQuery.of(context).size.height * 0.88,
+      ),
       decoration: const BoxDecoration(
         color: AppColors.surface,
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
@@ -57,10 +60,11 @@ class _ShiftSummarySheet extends StatelessWidget {
         20,
         MediaQuery.of(context).padding.bottom + 20,
       ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
           Center(
             child: Container(
               width: 40,
@@ -327,6 +331,7 @@ class _ShiftSummarySheet extends StatelessWidget {
             ),
           ],
         ],
+        ),
       ),
     );
   }

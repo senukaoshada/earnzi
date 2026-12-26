@@ -215,7 +215,10 @@ class _EmployerShiftsScreenState extends State<EmployerShiftsScreen> {
     );
     if (confirmed != true || !mounted) return;
     try {
-      await EarnziService.instance.employerCancelShift(shift.id);
+      await EarnziService.instance.employerCancelShift(
+        shift.id,
+        reason: selectedReason,
+      );
       HapticFeedback.mediumImpact();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -251,7 +254,7 @@ class _EmployerShiftsScreenState extends State<EmployerShiftsScreen> {
     if (s.payRateType.toLowerCase() == 'hourly') {
       return '${Formatters.lkr(s.hourlyRate)} / hr';
     }
-    return '${Formatters.lkr(s.payAmount)} / day';
+    return '${Formatters.lkr(s.payAmount)} / shift';
   }
 
   String _contextualCtaLabel(ShiftModel s) {
@@ -459,8 +462,10 @@ class _EmployerShiftsScreenState extends State<EmployerShiftsScreen> {
   }
 
   Widget _buildShiftCard(ShiftModel s) {
-    final canManageLive =
-        (s.status == 'open' || s.status == 'filled') && !s.hasEnded;
+    final canManageLive = (s.status == 'open' ||
+            s.status == 'filled' ||
+            s.status == 'pending_approval') &&
+        !s.hasEnded;
     final openSlots = (s.slotsTotal - s.slotsFilled).clamp(0, s.slotsTotal);
     final hasReviewAction = s.pendingApplicantCount > 0 && !s.isPastShift;
 

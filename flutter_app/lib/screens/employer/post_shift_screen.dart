@@ -151,6 +151,7 @@ class _PostShiftScreenState extends State<PostShiftScreen> {
     _descCtrl.dispose();
     _reqCtrl.dispose();
     _transportAmountCtrl.dispose();
+    _mapCtrl.dispose();
     super.dispose();
   }
 
@@ -180,13 +181,16 @@ class _PostShiftScreenState extends State<PostShiftScreen> {
   }
 
   Future<void> _pickDate() async {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final initial = _shiftDate.isBefore(today) ? today : _shiftDate;
     final picked = await showDatePicker(
       context: context,
-      initialDate: _shiftDate,
-      firstDate: DateTime.now(),
-      lastDate: DateTime.now().add(const Duration(days: 60)),
+      initialDate: initial,
+      firstDate: today,
+      lastDate: today.add(const Duration(days: 60)),
     );
-    if (picked != null) {
+    if (picked != null && mounted) {
       setState(() => _shiftDate = picked);
     }
   }
@@ -197,8 +201,21 @@ class _PostShiftScreenState extends State<PostShiftScreen> {
       initialTime: isStart ? _startTod : _endTod,
     );
     if (picked != null && mounted) {
+      final candidateStart = isStart ? picked : _startTod;
+      final candidateEnd = isStart ? _endTod : picked;
+      final startMins = candidateStart.hour * 60 + candidateStart.minute;
+      var endMins = candidateEnd.hour * 60 + candidateEnd.minute;
+      if (startMins == endMins) {
+        _snack(
+          'End time must be different from start time.',
+          isError: true,
+        );
+        return;
+      }
+      if (endMins < startMins) endMins += 24 * 60;
       setState(() {
-        final formatted = picked.format(context);
+        // Always emit strict ASCII HH:MM AM/PM (never locale \u202F narrow spaces)
+        final formatted = _fmtTod(picked);
         if (isStart) {
           _startTod = picked;
           _startTime = formatted;
@@ -206,10 +223,7 @@ class _PostShiftScreenState extends State<PostShiftScreen> {
           _endTod = picked;
           _endTime = formatted;
         }
-        final startMins = _startTod.hour * 60 + _startTod.minute;
-        var endMins = _endTod.hour * 60 + _endTod.minute;
-        if (endMins <= startMins) endMins += 24 * 60;
-        _durationHours = ((endMins - startMins) / 60.0).clamp(1.0, 24.0);
+        _durationHours = ((endMins - startMins) / 60.0).clamp(0.5, 24.0);
       });
     }
   }
@@ -512,7 +526,22 @@ class _PostShiftScreenState extends State<PostShiftScreen> {
       ),
     );
     if (picked != null && mounted) {
+      SriLankaTown nearestTown = _zoomTown;
+      double bestDist = double.infinity;
+      for (final t in _towns) {
+        final d = LocationService.distanceKm(
+          picked.latitude,
+          picked.longitude,
+          t.lat,
+          t.lng,
+        );
+        if (d < bestDist) {
+          bestDist = d;
+          nearestTown = t;
+        }
+      }
       setState(() {
+        _zoomTown = nearestTown;
         _exactWorkplacePin = picked;
         _hasExactWorkplacePin = true;
       });
@@ -553,7 +582,7 @@ class _PostShiftScreenState extends State<PostShiftScreen> {
     if (_workMode == 'physical' &&
         (!_hasExactWorkplacePin || _exactWorkplacePin == null)) {
       _snack(
-        'Exact workplace pin required! Tap "Use Current Location" or place the pin directly on your workplace on the map.',
+        'Exact workplace pin required! Tap "Use GPS" or place the pin directly on your workplace on the map.',
         isError: true,
       );
       return;
@@ -692,7 +721,7 @@ class _PostShiftScreenState extends State<PostShiftScreen> {
       if (_workMode == 'physical' &&
           (!_hasExactWorkplacePin || _exactWorkplacePin == null)) {
         _snack(
-          'Place the exact workplace pin on the map (or tap Use Current Location).',
+          'Place the exact workplace pin on the map (or tap Use GPS).',
           isError: true,
         );
         return;
@@ -1981,6 +2010,12 @@ class _WorkplacePinPickerScreenState extends State<_WorkplacePinPickerScreen> {
     super.initState();
     _center = widget.initialCenter;
     _movedOrTapped = widget.hasInitialPin;
+  }
+
+  @override
+  void dispose() {
+    _mapCtrl.dispose();
+    super.dispose();
   }
 
   @override

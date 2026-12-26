@@ -55,7 +55,16 @@ class LocationService {
           accuracy: LocationAccuracy.medium,
           timeLimit: Duration(seconds: 8),
         ),
-      );
+      ).timeout(const Duration(seconds: 10));
+      if (!pos.latitude.isFinite ||
+          !pos.longitude.isFinite ||
+          pos.latitude.abs() > 90 ||
+          pos.longitude.abs() > 180 ||
+          (pos.latitude == 0 && pos.longitude == 0)) {
+        return GpsFetchResult.failed(
+          'Could not get a valid GPS fix right now. Using saved town instead.',
+        );
+      }
       return GpsFetchResult.success(pos.latitude, pos.longitude);
     } catch (_) {
       return GpsFetchResult.failed(
@@ -129,9 +138,20 @@ class LocationService {
 
     final cityQuery = profile.city.trim().split(',').first.trim().toLowerCase();
     if (cityQuery.isNotEmpty) {
+      // Pass 1: exact match first so shorter names aren't shadowed by substrings
       for (final t in pool) {
-        if (t.nameEn.toLowerCase() == cityQuery ||
-            t.nameEn.toLowerCase().contains(cityQuery)) {
+        if (t.nameEn.toLowerCase() == cityQuery) {
+          return ActiveLocation(
+            lat: t.lat,
+            lng: t.lng,
+            label: t.nameEn,
+            source: LocationSource.homeTown,
+          );
+        }
+      }
+      // Pass 2: partial match fallback
+      for (final t in pool) {
+        if (t.nameEn.toLowerCase().contains(cityQuery)) {
           return ActiveLocation(
             lat: t.lat,
             lng: t.lng,

@@ -84,36 +84,10 @@ class _EarningTrustPanelState extends State<EarningTrustPanel> {
   }
 
   Future<void> _dispute() async {
-    final controller = TextEditingController();
     final note = await showDialog<String>(
       context: context,
-      builder: (ctx) {
-        return AlertDialog(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-          title: Text('Dispute shift times', style: EzText.title),
-          content: TextField(
-            controller: controller,
-            maxLength: 300,
-            maxLines: 3,
-            autofocus: true,
-            decoration: const InputDecoration(
-              hintText: 'e.g. I started at 8:00 AM, not 8:30 AM',
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(ctx).pop(controller.text.trim()),
-              child: const Text('Dispute'),
-            ),
-          ],
-        );
-      },
+      builder: (_) => const _DisputeShiftTimesDialog(),
     );
-    controller.dispose();
     if (note == null || note.length < 3 || !mounted) return;
     await _run(
       () => EarnziService.instance.workerDisputeShiftTimes(
@@ -345,6 +319,71 @@ class _EarningTrustPanelState extends State<EarningTrustPanel> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: children,
       ),
+    );
+  }
+}
+
+class _DisputeShiftTimesDialog extends StatefulWidget {
+  const _DisputeShiftTimesDialog();
+
+  @override
+  State<_DisputeShiftTimesDialog> createState() =>
+      _DisputeShiftTimesDialogState();
+}
+
+class _DisputeShiftTimesDialogState extends State<_DisputeShiftTimesDialog> {
+  final _controller = TextEditingController();
+  String? _error;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final text = _controller.text.trim();
+    if (text.length < 3) {
+      setState(() => _error = 'Please explain the issue (at least 3 characters).');
+      return;
+    }
+    Navigator.of(context).pop(text);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      title: Text('Dispute shift times', style: EzText.title),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          TextField(
+            controller: _controller,
+            maxLength: 300,
+            maxLines: 3,
+            autofocus: true,
+            onChanged: (_) {
+              if (_error != null) setState(() => _error = null);
+            },
+            decoration: InputDecoration(
+              hintText: 'e.g. I started at 8:00 AM, not 8:30 AM',
+              errorText: _error,
+            ),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: _submit,
+          child: const Text('Dispute'),
+        ),
+      ],
     );
   }
 }

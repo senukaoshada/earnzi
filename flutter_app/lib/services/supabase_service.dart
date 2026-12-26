@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../config/app_config.dart';
 import '../models/application_model.dart';
@@ -15,7 +16,10 @@ import '../models/shift_model.dart';
 import '../models/standby_alert_model.dart';
 import '../models/town_model.dart';
 import '../models/user_profile.dart';
+import 'active_chat_tracker.dart';
 import 'location_service.dart';
+import 'notification_service.dart';
+import 'pending_shift_service.dart';
 
 /// Unified data service: uses live Supabase when configured,
 /// and provides a full interactive Demo Mode if Supabase keys aren't set yet.
@@ -39,6 +43,10 @@ class EarnziService {
   final List<StandbyAlertModel> _demoStandbyAlerts = [];
   final Set<String> _demoSavedIds = {};
   final Set<String> _demoFavoriteWorkerIds = {'worker-demo-1', 'worker-demo-2'};
+  int _channelSeq = 0;
+
+  String _nextChannelName(String prefix) =>
+      '$prefix-${DateTime.now().millisecondsSinceEpoch}-${++_channelSeq}';
 
   // --------------------------------------------------------------------------
   // AUTH & PROFILE
@@ -104,21 +112,26 @@ class EarnziService {
       return _demoUser!;
     }
 
-    await _db.auth.signUp(
+    final res = await _db.auth.signUp(
       email: email.trim(),
       password: password,
       data: const {'role': 'worker'},
     );
 
-    final profile = await getCurrentProfile();
+    if (res.session == null) {
+      throw Exception(
+        'Account created! Please check your email inbox to confirm your account, then sign in.',
+      );
+    }
+
+    UserProfile? profile = await getCurrentProfile();
+    if (profile == null) {
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      profile = await getCurrentProfile();
+    }
     if (profile != null) return profile;
-    return UserProfile(
-      id: _db.auth.currentUser?.id ?? '',
-      fullName: '',
-      email: email.trim(),
-      role: 'worker',
-      onboardingCompleted: false,
-      createdAt: DateTime.now(),
+    throw Exception(
+      'Your account was created, but we could not load your profile yet. Please sign in again.',
     );
   }
 
@@ -138,11 +151,13 @@ class EarnziService {
       return _demoUser;
     }
 
+    final webRedirect = kIsWeb
+        ? '${Uri.base.origin}${Uri.base.path}'
+        : AppConfig.oauthMobileRedirectUrl;
+
     await _db.auth.signInWithOAuth(
       OAuthProvider.google,
-      redirectTo: kIsWeb
-          ? AppConfig.oauthWebRedirectUrl
-          : AppConfig.oauthMobileRedirectUrl,
+      redirectTo: webRedirect,
       authScreenLaunchMode: kIsWeb
           ? LaunchMode.platformDefault
           : LaunchMode.externalApplication,
@@ -223,6 +238,12 @@ class EarnziService {
       },
     );
 
+    if (res.session == null) {
+      throw Exception(
+        'Account created! Please check your email inbox to confirm your account, then sign in.',
+      );
+    }
+
     final userId = res.user?.id;
     if (userId != null) {
       await _db.from('profiles').update({
@@ -239,16 +260,47 @@ class EarnziService {
       }).eq('id', userId);
     }
 
-    final profile = await getCurrentProfile();
-    return profile ??
-        _makeDemoUser(email: email, role: role, fullName: fullName);
+    UserProfile? profile = await getCurrentProfile();
+    if (profile == null) {
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      profile = await getCurrentProfile();
+    }
+    if (profile != null) return profile;
+    throw Exception(
+      'Account created, but we could not load your profile. Please sign in to continue.',
+    );
+  }
+
+  Future<void> clearFcmToken() async {
+    if (!isLive) return;
+    final uid = _db.auth.currentUser?.id;
+    if (uid == null) return;
+    try {
+      await _db.from('profiles').update({'fcm_token': null}).eq('id', uid);
+    } catch (_) {}
   }
 
   Future<void> signOut() async {
+    ActiveChatTracker.clear();
+    await PendingShiftService.instance.clear();
+    _signedVoiceUrlCache.clear();
+    _demoSavedIds.clear();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove('earnzi_pending_oauth_role');
+    } catch (_) {}
+
     if (!isLive) {
       _demoUser = null;
       return;
     }
+
+    // Clear FCM token in DB while auth.uid() is still valid, then rotate local token & drop channels
+    await clearFcmToken();
+    await NotificationService.instance.resetOnSignOut();
+    try {
+      await _db.removeAllChannels();
+    } catch (_) {}
     await _db.auth.signOut();
   }
 
@@ -337,8 +389,11 @@ class EarnziService {
     }
     final uid = _db.auth.currentUser?.id;
     if (uid == null) return;
-    fields['updated_at'] = DateTime.now().toIso8601String();
-    await _db.from('profiles').update(fields).eq('id', uid);
+    final payload = <String, dynamic>{
+      ...fields,
+      'updated_at': DateTime.now().toUtc().toIso8601String(),
+    };
+    await _db.from('profiles').update(payload).eq('id', uid);
   }
 
   Future<void> saveBankDetails({
@@ -395,10 +450,10 @@ class EarnziService {
   }
 
   Future<void> saveFcmToken(String token) async {
-    if (!isLive || _db.auth.currentUser == null) return;
-    await _db
-        .from('profiles')
-        .update({'fcm_token': token}).eq('id', _db.auth.currentUser!.id);
+    if (!isLive) return;
+    final uid = _db.auth.currentUser?.id;
+    if (uid == null) return;
+    await _db.from('profiles').update({'fcm_token': token}).eq('id', uid);
   }
 
   // --------------------------------------------------------------------------
@@ -529,7 +584,7 @@ class EarnziService {
   ) {
     if (!isLive) return null;
     final channel = _db
-        .channel('earnzi-shifts-live-${DateTime.now().millisecondsSinceEpoch}')
+        .channel(_nextChannelName('earnzi-shifts-live'))
         .onPostgresChanges(
           event: PostgresChangeEvent.update,
           schema: 'public',
@@ -724,7 +779,8 @@ class EarnziService {
       return created;
     }
 
-    final uid = _db.auth.currentUser!.id;
+    final uid = _db.auth.currentUser?.id;
+    if (uid == null) throw Exception('Please sign in to post a shift.');
     final row = await _db.from('shifts').insert({
       'employer_id': uid,
       'title': title.trim(),
@@ -951,6 +1007,7 @@ class EarnziService {
           'shift_id': map['shift_id'] ?? shiftId,
           'worker_id': map['worker_id'],
           'employer_id': currentUserId ?? '',
+          'pay_rate_type': map['earning_pay_rate_type'] ?? map['pay_rate_type'] ?? 'fixed',
           'worked_minutes': map['worked_minutes'] ?? 0,
           'surge_bonus_amount': map['earning_surge_bonus'] ?? 0,
           'calculated_amount': map['calculated_amount'] ?? 0,
@@ -958,7 +1015,10 @@ class EarnziService {
           'payment_method': map['payment_method'],
           'payment_note': map['payment_note'] ?? '',
           'paid_at': map['paid_at'],
+          'payment_confirmed_at': map['payment_confirmed_at'],
           'cash_receipt_dismissed_at': map['cash_receipt_dismissed_at'],
+          'needs_review': map['needs_review'] == true,
+          'review_reason': map['review_reason'],
           'issue_reason': map['issue_reason'],
           'issue_note': map['issue_note'],
           'issue_reported_at': map['issue_reported_at'],
@@ -988,7 +1048,7 @@ class EarnziService {
     }
     await _db.from('applications').update({
       'status': status,
-      'updated_at': DateTime.now().toIso8601String(),
+      'updated_at': DateTime.now().toUtc().toIso8601String(),
     }).eq('id', appId);
   }
 
@@ -1564,7 +1624,7 @@ class EarnziService {
     }
 
     final channel = _db
-        .channel('earnzi-earnings-live-${DateTime.now().millisecondsSinceEpoch}')
+        .channel(_nextChannelName('earnzi-earnings-live'))
         .onPostgresChanges(
           event: PostgresChangeEvent.all,
           schema: 'public',
@@ -1700,7 +1760,10 @@ class EarnziService {
     return {'application_id': appId};
   }
 
-  Future<Map<String, dynamic>> employerCancelShift(String shiftId) async {
+  Future<Map<String, dynamic>> employerCancelShift(
+    String shiftId, {
+    String? reason,
+  }) async {
     if (!isLive) {
       final idx = _demoShifts.indexWhere((s) => s.id == shiftId);
       if (idx != -1) {
@@ -1709,12 +1772,30 @@ class EarnziService {
       return {'shift_id': shiftId, 'status': 'cancelled'};
     }
 
-    final res = await _db.rpc(
-      'employer_cancel_shift',
-      params: {'p_shift_id': shiftId},
-    );
-    if (res is Map<String, dynamic>) return res;
-    return {'shift_id': shiftId, 'status': 'cancelled'};
+    final cleanReason = reason?.trim();
+    try {
+      final res = await _db.rpc(
+        'employer_cancel_shift',
+        params: {
+          'p_shift_id': shiftId,
+          if (cleanReason != null && cleanReason.isNotEmpty)
+            'p_reason': cleanReason,
+        },
+      );
+      if (res is Map<String, dynamic>) return res;
+      return {'shift_id': shiftId, 'status': 'cancelled'};
+    } catch (_) {
+      // Backwards-compatible fallback if migration 20261231 is not yet applied
+      if (cleanReason != null && cleanReason.isNotEmpty) {
+        final res = await _db.rpc(
+          'employer_cancel_shift',
+          params: {'p_shift_id': shiftId},
+        );
+        if (res is Map<String, dynamic>) return res;
+        return {'shift_id': shiftId, 'status': 'cancelled'};
+      }
+      rethrow;
+    }
   }
 
   Future<List<ReliabilityEventModel>> fetchMyReliabilityHistory({
@@ -1799,7 +1880,7 @@ class EarnziService {
     }
 
     final channel = _db
-        .channel('earnzi-apps-live-${DateTime.now().millisecondsSinceEpoch}')
+        .channel(_nextChannelName('earnzi-apps-live'))
         .onPostgresChanges(
           event: PostgresChangeEvent.all,
           schema: 'public',
@@ -1817,7 +1898,7 @@ class EarnziService {
   ) {
     if (!isLive || userId.isEmpty) return null;
     final channel = _db
-        .channel('earnzi-notif-live-${DateTime.now().millisecondsSinceEpoch}')
+        .channel(_nextChannelName('earnzi-notif-live'))
         .onPostgresChanges(
           event: PostgresChangeEvent.insert,
           schema: 'public',
@@ -1931,8 +2012,26 @@ class EarnziService {
     final uid = _db.auth.currentUser?.id;
     if (uid == null) return null;
 
+    // Fast path: single-round-trip RPC (migration 20261231)
     try {
-      // 1. Check worker's own applications first (uses existing privacy-safe RPC)
+      final ctxRow = await _db.rpc(
+        'get_chat_context',
+        params: {'p_application_id': applicationId},
+      );
+      if (ctxRow is Map && ctxRow['shift_id'] != null) {
+        final m = Map<String, dynamic>.from(ctxRow);
+        return (
+          shiftId: (m['shift_id'] ?? '').toString(),
+          applicationId: (m['application_id'] ?? applicationId).toString(),
+          peerId: (m['peer_id'] ?? '').toString(),
+          peerName: (m['peer_name'] ?? 'EarnZI User').toString(),
+          shiftTitle: (m['shift_title'] ?? 'Shift Chat').toString(),
+        );
+      }
+    } catch (_) {}
+
+    try {
+      // Fallback 1: check worker's own applications
       final myApps = await fetchMyApplications();
       for (final a in myApps) {
         if (a.id == applicationId) {
@@ -1947,7 +2046,7 @@ class EarnziService {
         }
       }
 
-      // 2. Otherwise check employer's shifts & applicants (privacy-safe RPCs)
+      // Fallback 2: check employer's shifts & applicants
       final myShifts = await fetchEmployerShifts();
       for (final s in myShifts) {
         final applicants = await fetchShiftApplicants(s.id);
@@ -2092,15 +2191,24 @@ class EarnziService {
     return ShiftMessage.fromMap(Map<String, dynamic>.from(row));
   }
 
-  Future<String> getVoiceNoteSignedUrl(String audioPath) async {
+  void evictVoiceNoteSignedUrl(String audioPath) {
+    _signedVoiceUrlCache.remove(audioPath);
+  }
+
+  Future<String> getVoiceNoteSignedUrl(
+    String audioPath, {
+    bool forceRefresh = false,
+  }) async {
     if (!isLive) {
       throw Exception('Voice playback requires live Supabase connection.');
     }
     final now = DateTime.now();
-    final cached = _signedVoiceUrlCache[audioPath];
-    if (cached != null &&
-        cached.expiresAt.isAfter(now.add(const Duration(minutes: 5)))) {
-      return cached.url;
+    if (!forceRefresh) {
+      final cached = _signedVoiceUrlCache[audioPath];
+      if (cached != null &&
+          cached.expiresAt.isAfter(now.add(const Duration(minutes: 5)))) {
+        return cached.url;
+      }
     }
 
     const ttlSeconds = 3600; // 1-hour private signed URL (enforced by Storage RLS)
@@ -2122,8 +2230,7 @@ class EarnziService {
   }) {
     if (!isLive || applicationId.isEmpty) return null;
     final channel = _db
-        .channel(
-            'earnzi-chat-$applicationId-${DateTime.now().millisecondsSinceEpoch}')
+        .channel(_nextChannelName('earnzi-chat-$applicationId'))
         .onPostgresChanges(
           event: PostgresChangeEvent.insert,
           schema: 'public',
@@ -2175,9 +2282,11 @@ class EarnziService {
     final uid = _db.auth.currentUser?.id;
     if (uid == null) return [];
     final rows = await _db.rpc('get_favorite_crew_public');
-    return (rows as List)
-        .map((e) => UserProfile.fromMap(Map<String, dynamic>.from(e as Map)))
-        .toList();
+    return (rows as List).map((e) {
+      final m = Map<String, dynamic>.from(e as Map);
+      m['is_favorite'] = true;
+      return UserProfile.fromMap(m);
+    }).toList();
   }
 
   Future<bool> toggleFavoriteWorker(String workerId) async {
@@ -2435,7 +2544,7 @@ class EarnziService {
   ) {
     if (!isLive || workerId.isEmpty) return null;
     return _db
-        .channel('earnzi-invites-$workerId-${DateTime.now().millisecondsSinceEpoch}')
+        .channel(_nextChannelName('earnzi-invites-$workerId'))
         .onPostgresChanges(
           event: PostgresChangeEvent.all,
           schema: 'public',
@@ -2456,7 +2565,7 @@ class EarnziService {
   ) {
     if (!isLive || workerId.isEmpty) return null;
     return _db
-        .channel('earnzi-standby-$workerId-${DateTime.now().millisecondsSinceEpoch}')
+        .channel(_nextChannelName('earnzi-standby-$workerId'))
         .onPostgresChanges(
           event: PostgresChangeEvent.all,
           schema: 'public',
@@ -2471,6 +2580,25 @@ class EarnziService {
         .subscribe();
   }
 
+  Future<void> hydrateSavedShiftIds() async {
+    if (!isLive) return;
+    final uid = _db.auth.currentUser?.id;
+    if (uid == null) return;
+    try {
+      final rows = await _db
+          .from('saved_shifts')
+          .select('shift_id')
+          .eq('user_id', uid);
+      _demoSavedIds
+        ..clear()
+        ..addAll(
+          (rows as List)
+              .map((r) => (r is Map ? r['shift_id']?.toString() : null) ?? '')
+              .where((id) => id.isNotEmpty),
+        );
+    } catch (_) {}
+  }
+
   bool isShiftSaved(String shiftId) => _demoSavedIds.contains(shiftId);
 
   Future<void> toggleSaveShift(String shiftId) async {
@@ -2482,7 +2610,8 @@ class EarnziService {
       }
       return;
     }
-    final uid = _db.auth.currentUser!.id;
+    final uid = _db.auth.currentUser?.id;
+    if (uid == null) throw Exception('Please sign in to save shifts.');
     final existing = await _db
         .from('saved_shifts')
         .select('id')
@@ -2529,9 +2658,11 @@ class EarnziService {
     bool showedUp = true,
   }) async {
     if (!isLive) return;
+    final uid = _db.auth.currentUser?.id;
+    if (uid == null) throw Exception('Please sign in to submit a review.');
     await _db.from('reviews').insert({
       'shift_id': shiftId,
-      'reviewer_id': _db.auth.currentUser!.id,
+      'reviewer_id': uid,
       'reviewee_id': revieweeId,
       'rating': rating,
       'comment': comment.trim(),
@@ -2541,9 +2672,11 @@ class EarnziService {
 
   Future<void> reportShift(String shiftId, String reason) async {
     if (!isLive) return;
+    final uid = _db.auth.currentUser?.id;
+    if (uid == null) throw Exception('Please sign in to report a shift.');
     await _db.from('reports').insert({
       'shift_id': shiftId,
-      'reporter_id': _db.auth.currentUser!.id,
+      'reporter_id': uid,
       'reason': reason.trim(),
     });
   }

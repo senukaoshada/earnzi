@@ -411,12 +411,14 @@ class _EarningsScreenState extends State<EarningsScreen> {
 
   Widget _buildEarningRow(EarningModel e) {
     final trustInfo = _trust[e.applicationId] ?? EarningTrustInfo.none;
-    final awaitingReceipt = e.isPaid &&
+    final awaitingCashReceipt = e.needsCashReceipt;
+    final awaitingBankReceipt = e.isPaid &&
         !e.isCash &&
         !trustInfo.paymentConfirmed &&
-        e.cashReceiptDismissedAt == null;
+        !e.isPaymentConfirmed;
     final forceExpand = trustInfo.needsTimeConfirmation ||
-        awaitingReceipt ||
+        awaitingCashReceipt ||
+        awaitingBankReceipt ||
         e.isIssueReported ||
         e.needsReview;
     final isExpanded = forceExpand || _expandedIds.contains(e.id);
@@ -431,7 +433,12 @@ class _EarningsScreenState extends State<EarningsScreen> {
       chipFg = Ez.danger;
       chipIcon = Icons.flag_rounded;
       chipLabel = 'Issue Reported';
-    } else if (awaitingReceipt) {
+    } else if (awaitingCashReceipt) {
+      chipBg = Ez.warnTint;
+      chipFg = Ez.warn;
+      chipIcon = Icons.payments_outlined;
+      chipLabel = 'Confirm cash receipt';
+    } else if (awaitingBankReceipt) {
       chipBg = Ez.warnTint;
       chipFg = Ez.warn;
       chipIcon = Icons.schedule_rounded;
@@ -585,6 +592,29 @@ class _EarningsScreenState extends State<EarningsScreen> {
                 info: trustInfo,
                 onChanged: _loadSilent,
               ),
+
+              if (awaitingCashReceipt) ...[
+                const SizedBox(height: 10),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.icon(
+                    onPressed: () async {
+                      CashReceiptCoordinator.allowRetry(e.id);
+                      final changed =
+                          await CashReceiptCoordinator.showPendingCashReceipts(
+                        context: context,
+                        earnings: [e],
+                      );
+                      if (changed && mounted) {
+                        await _loadSilent();
+                        widget.onProfileChanged?.call();
+                      }
+                    },
+                    icon: const Icon(Icons.receipt_long_rounded, size: 17),
+                    label: const Text('Review Cash Receipt'),
+                  ),
+                ),
+              ],
 
               if (e.paymentNote.trim().isNotEmpty && !e.isIssueReported) ...[
                 const SizedBox(height: 8),
@@ -748,11 +778,19 @@ class _BankDetailsSheetState extends State<_BankDetailsSheet> {
     final accNo = _accountNoCtrl.text.trim();
     final holder = _holderCtrl.text.trim();
 
+    final accDigits = accNo.replaceAll(RegExp(r'[\s-]'), '');
     if (bankName.isEmpty || accNo.isEmpty || holder.isEmpty) {
       HapticFeedback.vibrate();
       setState(() {
         _error =
             'Please fill in Bank Name, Account Number, and Account Holder Name.';
+      });
+      return;
+    }
+    if (!RegExp(r'^\d{6,20}$').hasMatch(accDigits)) {
+      HapticFeedback.vibrate();
+      setState(() {
+        _error = 'Enter a valid Bank Account Number (6 to 20 digits).';
       });
       return;
     }

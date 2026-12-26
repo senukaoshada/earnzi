@@ -39,6 +39,7 @@ class _EmployerShellState extends State<EmployerShell> {
   int _index = 1; // Opens directly to Attendance & Applicants Dashboard
   int _previousIndex = 0;
   int _refreshTick = 0;
+  int _shiftSelectNonce = 0;
   String? _selectedShiftId;
   bool _applicantsBadgeCleared = false;
 
@@ -55,6 +56,18 @@ class _EmployerShellState extends State<EmployerShell> {
   }
 
   @override
+  void didUpdateWidget(covariant EmployerShell oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.profile.id != widget.profile.id) {
+      EarnziService.instance.unsubscribeChannel(_notifChannel);
+      _notifChannel = null;
+      _notifications = [];
+      _selectedShiftId = null;
+      _setupNotifications();
+    }
+  }
+
+  @override
   void dispose() {
     EarnziService.instance.unsubscribeChannel(_notifChannel);
     _tapSub?.cancel();
@@ -67,11 +80,13 @@ class _EmployerShellState extends State<EmployerShell> {
       widget.profile.id,
       (notif) {
         if (!mounted) return;
-        // Quietly update the Notification Bell badge & Notifications Page (no intrusive banner)
-        setState(() {
-          _notifications = [notif, ..._notifications];
-          if (_index != 1) _applicantsBadgeCleared = false;
-        });
+        // Deduplicate & quietly update Notification Bell badge & Page (no intrusive banner)
+        if (!_notifications.any((n) => n.id == notif.id)) {
+          setState(() {
+            _notifications = [notif, ..._notifications];
+            if (_index != 1) _applicantsBadgeCleared = false;
+          });
+        }
       },
     );
     _tapSub ??= NotificationService.instance.notificationTaps.listen(
@@ -95,6 +110,7 @@ class _EmployerShellState extends State<EmployerShell> {
     setState(() {
       if (tap.shiftId != null && tap.shiftId!.isNotEmpty) {
         _selectedShiftId = tap.shiftId;
+        _shiftSelectNonce++;
       }
       _index = 1;
       _applicantsBadgeCleared = true;
@@ -130,6 +146,7 @@ class _EmployerShellState extends State<EmployerShell> {
         setState(() {
           if (notif.shiftId != null && notif.shiftId!.isNotEmpty) {
             _selectedShiftId = notif.shiftId;
+            _shiftSelectNonce++;
           }
           _index = 1;
           _applicantsBadgeCleared = true;
@@ -167,6 +184,7 @@ class _EmployerShellState extends State<EmployerShell> {
         onOpenNotifications: _openNotificationsSheet,
         onOpenShift: (shiftId) => setState(() {
           _selectedShiftId = shiftId;
+          _shiftSelectNonce++;
           _index = 1;
           _applicantsBadgeCleared = true;
         }),
@@ -175,10 +193,12 @@ class _EmployerShellState extends State<EmployerShell> {
         key: ValueKey('apps-$_refreshTick'),
         initialTab: 0,
         initialShiftId: _selectedShiftId,
+        shiftSelectionNonce: _shiftSelectNonce,
         unreadNotifications: _unreadCount,
         onOpenNotifications: _openNotificationsSheet,
       ),
       PostShiftScreen(
+        key: ValueKey('post-$_refreshTick'),
         profile: widget.profile,
         onCancel: () => setState(() => _index = _previousIndex == 2 ? 0 : _previousIndex),
         onShiftPosted: () {
@@ -194,6 +214,7 @@ class _EmployerShellState extends State<EmployerShell> {
         onPostShift: () => _selectTab(2),
       ),
       EmployerProfileScreen(
+        key: ValueKey('emp-profile-$_refreshTick'),
         profile: widget.profile,
         onProfileChanged: widget.onProfileChanged,
         onSignOut: widget.onSignOut,

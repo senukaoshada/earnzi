@@ -109,17 +109,23 @@ class _NotificationsSheetState extends State<_NotificationsSheet> {
 
   Future<void> _refresh() async {
     setState(() => _loading = true);
-    final list = await EarnziService.instance.fetchNotifications();
-    if (!mounted) return;
-    setState(() {
-      _items = list;
-      _loading = false;
-    });
+    try {
+      final list = await EarnziService.instance.fetchNotifications();
+      if (!mounted) return;
+      setState(() {
+        _items = list;
+        _loading = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _loading = false);
+    }
   }
 
   Future<void> _markAllRead() async {
     HapticFeedback.selectionClick();
-    await EarnziService.instance.markAllNotificationsRead();
+    try {
+      await EarnziService.instance.markAllNotificationsRead();
+    } catch (_) {}
     if (!mounted) return;
     setState(() {
       _items = _items.map((n) => n.copyWith(isRead: true)).toList();
@@ -265,7 +271,9 @@ class _NotificationsSheetState extends State<_NotificationsSheet> {
       onTap: () async {
         HapticFeedback.selectionClick();
         if (!n.isRead) {
-          await EarnziService.instance.markNotificationRead(n.id);
+          try {
+            await EarnziService.instance.markNotificationRead(n.id);
+          } catch (_) {}
           widget.onUpdated();
         }
         if (mounted) Navigator.pop(context);

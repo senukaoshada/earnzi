@@ -1067,12 +1067,27 @@
       .then(rows => {
         if (!Array.isArray(rows)) return;
         const cfg = Object.fromEntries(rows.map(r => [r.key, r.value]));
-        if (cfg.apk_download_url && cfg.apk_download_url.startsWith('https://')) {
-          document.getElementById('apkBtn').href = cfg.apk_download_url;
+        if (cfg.apk_download_url) {
+          try {
+            const u = new URL(String(cfg.apk_download_url).trim());
+            const trustedHost =
+              u.hostname === 'github.com' ||
+              u.hostname.endsWith('.githubusercontent.com') ||
+              u.hostname.endsWith('.r2.dev');
+            if (u.protocol === 'https:' && trustedHost && u.pathname.toLowerCase().endsWith('.apk')) {
+              document.getElementById('apkBtn').href = u.toString();
+            }
+          } catch (_) {}
         }
         if (cfg.apk_sha256) {
-          document.getElementById('checksumText').innerHTML =
-            `Signed HTTPS APK • SHA-256: <code>${String(cfg.apk_sha256).replace(/[^a-fA-F0-9]/g, '')}</code>`;
+          const cleanHash = String(cfg.apk_sha256).replace(/[^a-fA-F0-9]/g, '');
+          if (cleanHash) {
+            const el = document.getElementById('checksumText');
+            el.textContent = 'Signed HTTPS APK • SHA-256: ';
+            const codeEl = document.createElement('code');
+            codeEl.textContent = cleanHash;
+            el.appendChild(codeEl);
+          }
         }
       })
       .catch(() => {});

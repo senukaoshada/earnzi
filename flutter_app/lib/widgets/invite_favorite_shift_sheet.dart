@@ -68,7 +68,7 @@ class _InviteFavoriteToShiftSheetState
     final today = DateTime(now.year, now.month, now.day);
     final eligible = widget.openShifts.where((s) {
       final d = DateTime(s.shiftDate.year, s.shiftDate.month, s.shiftDate.day);
-      return s.status == 'open' && !s.isFull && !d.isBefore(today);
+      return s.status == 'open' && !s.isFull && !s.hasEnded && !d.isBefore(today);
     }).toList();
 
     return Container(

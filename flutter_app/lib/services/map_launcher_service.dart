@@ -39,7 +39,14 @@ class MapLauncherService {
     String? city,
     String? mapUrl,
   }) async {
-    final hasCoords = lat != null && lng != null;
+    final hasCoords = lat != null &&
+        lng != null &&
+        lat.isFinite &&
+        lng.isFinite &&
+        lat >= -90 &&
+        lat <= 90 &&
+        lng >= -180 &&
+        lng <= 180;
     final cleanLabel = (label ?? '').trim();
     final queryParts = [
       if (cleanLabel.isNotEmpty) cleanLabel,
@@ -52,13 +59,21 @@ class MapLauncherService {
       cleanLabel.isNotEmpty ? cleanLabel : 'Shift Location',
     );
 
+    final parsedMapUrl = (mapUrl != null && mapUrl.trim().isNotEmpty)
+        ? Uri.tryParse(mapUrl.trim())
+        : null;
+    final validMapUrl = parsedMapUrl != null &&
+            (parsedMapUrl.scheme == 'https' || parsedMapUrl.scheme == 'http')
+        ? parsedMapUrl
+        : null;
+
     final Uri googleMapsUri;
     if (hasCoords) {
       googleMapsUri = Uri.parse(
         'https://www.google.com/maps/dir/?api=1&destination=$lat,$lng',
       );
-    } else if (mapUrl != null && mapUrl.trim().isNotEmpty) {
-      googleMapsUri = Uri.parse(mapUrl.trim());
+    } else if (validMapUrl != null) {
+      googleMapsUri = validMapUrl;
     } else {
       googleMapsUri = Uri.parse(
         'https://www.google.com/maps/search/?api=1&query=$encodedQuery',

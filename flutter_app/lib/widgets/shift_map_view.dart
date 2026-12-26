@@ -60,6 +60,7 @@ class _ShiftMapViewState extends State<ShiftMapView> {
   @override
   void initState() {
     super.initState();
+    _sheetFraction = widget.shifts.isEmpty ? 0.22 : 0.34;
     _sheetCtrl.addListener(_onSheetChanged);
   }
 
@@ -71,17 +72,30 @@ class _ShiftMapViewState extends State<ShiftMapView> {
     }
   }
 
+  LatLng _safeLatLng(double lat, double lng) {
+    final valid = lat.isFinite &&
+        lng.isFinite &&
+        lat >= -90 &&
+        lat <= 90 &&
+        lng >= -180 &&
+        lng <= 180;
+    return valid ? LatLng(lat, lng) : const LatLng(6.9271, 79.8612);
+  }
+
   @override
   void didUpdateWidget(covariant ShiftMapView oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.activeLocation.lat != widget.activeLocation.lat ||
         oldWidget.activeLocation.lng != widget.activeLocation.lng) {
-      try {
-        _mapCtrl.move(
-          LatLng(widget.activeLocation.lat, widget.activeLocation.lng),
-          12.6,
-        );
-      } catch (_) {}
+      // Do not snap zoom back to 12.6 when the location update came from user map pan
+      if (widget.activeLocation.source != LocationSource.manualPin) {
+        try {
+          _mapCtrl.move(
+            _safeLatLng(widget.activeLocation.lat, widget.activeLocation.lng),
+            12.6,
+          );
+        } catch (_) {}
+      }
     }
     if (_selectedShift != null) {
       final match = widget.shifts.where((s) => s.id == _selectedShift!.id);
@@ -94,6 +108,7 @@ class _ShiftMapViewState extends State<ShiftMapView> {
     _panDebounce?.cancel();
     _sheetCtrl.removeListener(_onSheetChanged);
     _sheetCtrl.dispose();
+    _mapCtrl.dispose();
     super.dispose();
   }
 
@@ -144,7 +159,7 @@ class _ShiftMapViewState extends State<ShiftMapView> {
   Widget build(BuildContext context) {
     final geoShifts = widget.shifts.where((s) => s.hasCoordinates).toList();
     final refPoint =
-        LatLng(widget.activeLocation.lat, widget.activeLocation.lng);
+        _safeLatLng(widget.activeLocation.lat, widget.activeLocation.lng);
 
     final shiftMarkers = geoShifts.map((s) {
       final isSelected = _selectedShift?.id == s.id;
@@ -350,7 +365,9 @@ class _ShiftMapViewState extends State<ShiftMapView> {
                       customBorder: const CircleBorder(),
                       onTap: () {
                         HapticFeedback.selectionClick();
-                        _mapCtrl.move(refPoint, 13.0);
+                        try {
+                          _mapCtrl.move(refPoint, 13.0);
+                        } catch (_) {}
                         widget.onLocateMe?.call();
                       },
                       child: const SizedBox(

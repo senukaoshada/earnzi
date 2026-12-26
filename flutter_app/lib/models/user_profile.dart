@@ -284,8 +284,9 @@ class UserProfile {
       reviewCount: (map['review_count'] as num?)?.toInt() ?? 0,
       shiftsCompleted: (map['shifts_completed'] as num?)?.toInt() ?? 0,
       totalEarned: (map['total_earned'] as num?)?.toDouble() ?? 0,
-      createdAt: DateTime.tryParse((map['created_at'] ?? '').toString()) ??
-          DateTime.now(),
+      createdAt:
+          DateTime.tryParse((map['created_at'] ?? '').toString())?.toLocal() ??
+              DateTime.now(),
       bankName: map['bank_name']?.toString(),
       bankBranch: map['bank_branch']?.toString(),
       bankAccountNumber: map['bank_account_number']?.toString(),
