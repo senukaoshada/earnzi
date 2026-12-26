@@ -267,13 +267,20 @@ class _PostCircleIcon extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      width: 32,
-      height: 32,
-      decoration: const BoxDecoration(
+      width: 42,
+      height: 42,
+      decoration: BoxDecoration(
         color: Ez.primary,
         shape: BoxShape.circle,
+        boxShadow: [
+          BoxShadow(
+            color: Ez.primary.withValues(alpha: 0.32),
+            blurRadius: 10,
+            offset: const Offset(0, 3),
+          ),
+        ],
       ),
-      child: const Icon(Icons.add_rounded, color: Colors.white, size: 22),
+      child: const Icon(Icons.add_rounded, color: Colors.white, size: 24),
     );
   }
 }

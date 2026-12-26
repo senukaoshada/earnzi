@@ -2,14 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
-import '../../config/app_config.dart';
 import '../../models/shift_model.dart';
 import '../../models/town_model.dart';
 import '../../models/user_profile.dart';
 import '../../services/location_service.dart';
 import '../../services/supabase_service.dart';
 import '../../theme/app_theme.dart';
-import '../../widgets/earnzi_logo.dart';
 import '../../widgets/ez_components.dart';
 import '../../widgets/shift_card.dart';
 
@@ -611,6 +609,42 @@ class _PostShiftScreenState extends State<PostShiftScreen> {
 
     return Scaffold(
       backgroundColor: Ez.canvas,
+      appBar: AppBar(
+        backgroundColor: Ez.surface,
+        surfaceTintColor: Colors.transparent,
+        centerTitle: true,
+        leading: IconButton(
+          tooltip: _stepIndex > 0 ? 'Previous step' : 'Close',
+          onPressed: _submitting
+              ? null
+              : () {
+                  if (_stepIndex > 0) {
+                    setState(() => _stepIndex -= 1);
+                  } else {
+                    widget.onCancel?.call();
+                  }
+                },
+          icon: const Icon(Icons.arrow_back_rounded, color: Ez.ink),
+        ),
+        title: const Text(
+          'Post a Shift',
+          style: TextStyle(
+            fontSize: 18,
+            fontWeight: FontWeight.w800,
+            color: Ez.ink,
+          ),
+        ),
+        actions: [
+          IconButton(
+            tooltip: 'About posting & worker tiers',
+            onPressed: _showTierInfoDialog,
+            icon: const Icon(
+              Icons.info_outline_rounded,
+              color: Ez.inkSecondary,
+            ),
+          ),
+        ],
+      ),
       bottomNavigationBar: Container(
         decoration: BoxDecoration(
           color: Ez.surface,
@@ -624,25 +658,30 @@ class _PostShiftScreenState extends State<PostShiftScreen> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        '$slots worker${slots == 1 ? '' : 's'} × ${Formatters.lkr(perWorkerPay)}',
+                Text.rich(
+                  TextSpan(
+                    style: const TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w700,
+                      fontFeatures: EzText.tabular,
+                      color: Ez.inkSecondary,
+                    ),
+                    children: [
+                      TextSpan(
+                        text:
+                            '$slots worker${slots == 1 ? '' : 's'} × ${Formatters.lkr(perWorkerPay)} = ',
+                      ),
+                      TextSpan(
+                        text: Formatters.lkr(totalShiftCost),
                         style: const TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w700,
-                          fontFeatures: EzText.tabular,
-                          color: Ez.inkSecondary,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w800,
+                          color: Ez.money,
                         ),
                       ),
-                    ),
-                    Text(
-                      '= ${Formatters.lkr(totalShiftCost)}',
-                      softWrap: false,
-                      style: EzText.moneyInline.copyWith(fontSize: 16),
-                    ),
-                  ],
+                    ],
+                  ),
+                  textAlign: TextAlign.center,
                 ),
                 const SizedBox(height: 10),
                 Row(
@@ -691,70 +730,97 @@ class _PostShiftScreenState extends State<PostShiftScreen> {
           ),
         ),
       ),
-      body: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
-          children: [
-            Row(
-              children: [
-                const EarnziLogo(
-                  iconSize: 32,
-                  fontSize: 19,
-                  subtitle: AppConfig.appTagline,
-                ),
-                const Spacer(),
-                if (widget.onCancel != null)
-                  IconButton(
-                    tooltip: 'Close',
-                    onPressed: _submitting ? null : widget.onCancel,
-                    icon: const Icon(Icons.close_rounded, color: Ez.ink),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            const Text('Post a Shift', style: EzText.display),
-            const SizedBox(height: 10),
-
-            // 3-Step Wizard Header (preserves all entered data across steps)
-            Row(
-              children: List.generate(3, (i) {
-                final active = i == _stepIndex;
-                final done = i < _stepIndex;
-                return Expanded(
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
+        children: [
+          // Numbered Circle Stepper (1. Role & Time — 2. Place & Pay — 3. Workers & Perks)
+          Row(
+            children: [
+              for (int i = 0; i < 3; i++) ...[
+                Expanded(
                   child: GestureDetector(
                     onTap: () => setState(() => _stepIndex = i),
-                    child: Padding(
-                      padding: EdgeInsets.only(right: i < 2 ? 6 : 0),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Container(
-                            height: 5,
-                            decoration: BoxDecoration(
-                              color: (active || done) ? Ez.primary : Ez.divider,
-                              borderRadius: BorderRadius.circular(999),
+                    child: Column(
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Container(
+                                height: 2,
+                                color: i == 0
+                                    ? Colors.transparent
+                                    : (i <= _stepIndex
+                                        ? Ez.primary
+                                        : Ez.divider),
+                              ),
                             ),
-                          ),
-                          const SizedBox(height: 5),
-                          Text(
-                            '${i + 1}. ${stepNames[i]}',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight:
-                                  active ? FontWeight.w800 : FontWeight.w600,
-                              color: active ? Ez.primaryDeep : Ez.inkSecondary,
+                            Container(
+                              width: 26,
+                              height: 26,
+                              decoration: BoxDecoration(
+                                color: i < _stepIndex
+                                    ? Ez.money
+                                    : (i == _stepIndex
+                                        ? Ez.primary
+                                        : Ez.divider),
+                                shape: BoxShape.circle,
+                              ),
+                              alignment: Alignment.center,
+                              child: i < _stepIndex
+                                  ? const Icon(
+                                      Icons.check_rounded,
+                                      size: 16,
+                                      color: Colors.white,
+                                    )
+                                  : Text(
+                                      '${i + 1}',
+                                      style: TextStyle(
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w800,
+                                        color: i == _stepIndex
+                                            ? Colors.white
+                                            : Ez.inkSecondary,
+                                      ),
+                                    ),
                             ),
+                            Expanded(
+                              child: Container(
+                                height: 2,
+                                color: i == 2
+                                    ? Colors.transparent
+                                    : (i < _stepIndex
+                                        ? Ez.primary
+                                        : Ez.divider),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 5),
+                        Text(
+                          '${i + 1}. ${stepNames[i]}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: i == _stepIndex
+                                ? FontWeight.w800
+                                : FontWeight.w600,
+                            color: i == _stepIndex
+                                ? Ez.primaryDeep
+                                : (i < _stepIndex
+                                    ? Ez.money
+                                    : Ez.inkMuted),
                           ),
-                        ],
-                      ),
+                        ),
+                      ],
                     ),
                   ),
-                );
-              }),
-            ),
-            const SizedBox(height: 16),
+                ),
+              ],
+            ],
+          ),
+          const SizedBox(height: 16),
 
             // STEP 1: ROLE & TIME (Category tiles, optional title, date, start/end, computed duration)
             if (_stepIndex == 0) ...[
@@ -939,16 +1005,137 @@ class _PostShiftScreenState extends State<PostShiftScreen> {
               ],
             ],
 
-            // STEP 2: PLACE & PAY (Venue, map pin, landmark, pay type, amount, slots)
+            // STEP 2: PLACE & PAY (Card 1: Pay & Slots | Card 2: Exact Workplace Location | Card 3: Details)
             if (_stepIndex == 1) ...[
+              // Card 1: Pay Type (Joined Segmented Toggle) + Amount & Slots
+              _SectionCard(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const _FieldLabel('Pay Type (LKR)'),
+                    Container(
+                      decoration: BoxDecoration(
+                        color: Ez.canvas,
+                        borderRadius: BorderRadius.circular(Ez.rControl),
+                        border: Border.all(color: Ez.divider),
+                      ),
+                      clipBehavior: Clip.antiAlias,
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: InkWell(
+                              onTap: () {
+                                HapticFeedback.selectionClick();
+                                setState(() {
+                                  _payRateType = 'daily';
+                                  if (_payCtrl.text == '500') {
+                                    _payCtrl.text = '3200';
+                                  }
+                                });
+                              },
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(vertical: 11),
+                                color: _payRateType == 'daily'
+                                    ? Ez.primary
+                                    : Ez.surface,
+                                alignment: Alignment.center,
+                                child: Text(
+                                  'Daily Shift Pay',
+                                  style: TextStyle(
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: _payRateType == 'daily'
+                                        ? Colors.white
+                                        : Ez.ink,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                          Expanded(
+                            child: InkWell(
+                              onTap: () {
+                                HapticFeedback.selectionClick();
+                                setState(() {
+                                  _payRateType = 'hourly';
+                                  if (_payCtrl.text == '3200') {
+                                    _payCtrl.text = '500';
+                                  }
+                                });
+                              },
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(vertical: 11),
+                                color: _payRateType == 'hourly'
+                                    ? Ez.primary
+                                    : Ez.surface,
+                                alignment: Alignment.center,
+                                child: Text(
+                                  'Hourly Rate',
+                                  style: TextStyle(
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: _payRateType == 'hourly'
+                                        ? Colors.white
+                                        : Ez.ink,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      _payRateType == 'hourly'
+                          ? 'Hourly: pro-rated by hours worked. Employer-edited hours require worker confirmation.'
+                          : 'Daily: a flat fee per worker. Never pro-rated by minutes.',
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        color: Ez.inkSecondary,
+                        height: 1.35,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Expanded(
+                          flex: 3,
+                          child: TextField(
+                            controller: _payCtrl,
+                            keyboardType: TextInputType.number,
+                            onChanged: (_) => setState(() {}),
+                            decoration: InputDecoration(
+                              labelText: _payRateType == 'hourly'
+                                  ? 'Hourly Rate'
+                                  : 'Daily Pay',
+                              prefixText: 'Rs.\u00A0',
+                              hintText: _payRateType == 'hourly' ? '500' : '3200',
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          flex: 2,
+                          child: TextField(
+                            controller: _slotsCtrl,
+                            keyboardType: TextInputType.number,
+                            onChanged: (_) => setState(() {}),
+                            decoration: const InputDecoration(
+                              labelText: 'Slots Needed',
+                              hintText: '3',
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+
               if (_workMode == 'online')
-                Container(
-                  margin: const EdgeInsets.only(bottom: 14),
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    color: Ez.tint,
-                    borderRadius: BorderRadius.circular(Ez.rCard),
-                  ),
+                _SectionCard(
                   child: const Row(
                     children: [
                       Icon(Icons.laptop_mac_rounded, color: Ez.primaryDeep),
@@ -966,326 +1153,249 @@ class _PostShiftScreenState extends State<PostShiftScreen> {
                   ),
                 ),
 
-              // EXACT WORKPLACE LOCATION PICKER (Required for Physical Shifts)
-              if (_workMode == 'physical') ...[
-                const _FieldLabel('Workplace Location'),
-                TextField(
-                  controller: _venueCtrl,
-                  onChanged: (_) => setState(() {}),
-                  decoration: const InputDecoration(
-                    prefixIcon: Icon(Icons.storefront_outlined),
-                    labelText: 'Venue / Business Name',
-                    hintText: 'e.g. Coffee Bean Nugegoda',
-                  ),
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: ElevatedButton.icon(
-                        onPressed:
-                            _fetchingGps ? null : _useCurrentGpsForWorkplace,
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: AppColors.primary,
-                          padding: const EdgeInsets.symmetric(vertical: 11),
-                        ),
-                        icon: _fetchingGps
-                            ? const SizedBox(
-                                width: 16,
-                                height: 16,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                  color: Colors.white,
-                                ),
-                              )
-                            : const Icon(Icons.my_location_rounded, size: 18),
-                        label: const Text(
-                          'Use Current Location',
-                          style: TextStyle(fontSize: 12.5),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: _pickTownToQuickZoom,
-                        style: OutlinedButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(vertical: 11),
-                          foregroundColor: AppColors.primaryDark,
-                          side: const BorderSide(color: AppColors.primaryBorder),
-                        ),
-                        icon: const Icon(Icons.search_rounded, size: 18),
-                        label: Text(
-                          'Zoom: ${_zoomTown.nameEn}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 12.5),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                Container(
-                  decoration: BoxDecoration(
-                    color: AppColors.surface,
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(
-                      color: _hasExactWorkplacePin ? Ez.money : Ez.warning,
-                      width: 1.5,
-                    ),
-                  ),
-                  clipBehavior: Clip.antiAlias,
+              // Card 2: Exact Workplace Location
+              if (_workMode == 'physical')
+                _SectionCard(
                   child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 8,
+                      const _FieldLabel('Exact Workplace Location'),
+                      TextField(
+                        controller: _venueCtrl,
+                        onChanged: (_) => setState(() {}),
+                        decoration: const InputDecoration(
+                          prefixIcon: Icon(Icons.location_on_outlined),
+                          labelText: 'Venue Name',
+                          hintText: 'e.g. Coffee Bean Nugegoda',
                         ),
-                        color: _hasExactWorkplacePin
-                            ? Ez.moneySoft
-                            : Ez.warningSoft,
-                        child: Row(
-                          children: [
-                            Icon(
-                              _hasExactWorkplacePin
-                                  ? Icons.check_circle_rounded
-                                  : Icons.pin_drop_outlined,
-                              size: 17,
+                      ),
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed: _fetchingGps
+                                  ? null
+                                  : _useCurrentGpsForWorkplace,
+                              style: OutlinedButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(vertical: 9),
+                                minimumSize: const Size(0, 40),
+                              ),
+                              icon: _fetchingGps
+                                  ? const SizedBox(
+                                      width: 15,
+                                      height: 15,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                      ),
+                                    )
+                                  : const Icon(
+                                      Icons.my_location_rounded,
+                                      size: 16,
+                                    ),
+                              label: const Text(
+                                'Use GPS',
+                                style: TextStyle(fontSize: 12.5),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed: _pickTownToQuickZoom,
+                              style: OutlinedButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(vertical: 9),
+                                minimumSize: const Size(0, 40),
+                              ),
+                              icon: const Icon(Icons.search_rounded, size: 16),
+                              label: Text(
+                                'Zoom: ${_zoomTown.nameEn}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 12.5),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(12),
+                        child: Container(
+                          height: 185,
+                          decoration: BoxDecoration(
+                            border: Border.all(
                               color: _hasExactWorkplacePin
                                   ? Ez.money
-                                  : Ez.warningFg,
+                                  : Ez.warning,
+                              width: 1.4,
                             ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Text(
-                                _hasExactWorkplacePin &&
-                                        _exactWorkplacePin != null
-                                    ? 'Pin set (${_exactWorkplacePin!.latitude.toStringAsFixed(5)}, ${_exactWorkplacePin!.longitude.toStringAsFixed(5)})'
-                                    : 'Tap the map (or Full-screen map) to set the exact workplace pin.',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w700,
-                                  color: _hasExactWorkplacePin
-                                      ? Ez.money
-                                      : Ez.warningFg,
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Stack(
+                            children: [
+                              FlutterMap(
+                                mapController: _mapCtrl,
+                                options: MapOptions(
+                                  initialCenter: mapCenter,
+                                  initialZoom:
+                                      _hasExactWorkplacePin ? 16.2 : 14.2,
+                                  onTap: (_, latLng) {
+                                    setState(() {
+                                      _exactWorkplacePin = latLng;
+                                      _hasExactWorkplacePin = true;
+                                    });
+                                  },
+                                ),
+                                children: [
+                                  TileLayer(
+                                    urlTemplate:
+                                        'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                                    userAgentPackageName: 'com.earnzi.earnzi',
+                                  ),
+                                  if (_exactWorkplacePin != null)
+                                    MarkerLayer(
+                                      markers: [
+                                        Marker(
+                                          point: _exactWorkplacePin!,
+                                          width: 44,
+                                          height: 44,
+                                          alignment: Alignment.topCenter,
+                                          child: const Icon(
+                                            Icons.location_pin,
+                                            size: 42,
+                                            color: Ez.money,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                ],
+                              ),
+                              Positioned(
+                                top: 10,
+                                left: 10,
+                                right: 10,
+                                child: Center(
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 12,
+                                      vertical: 5,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: _hasExactWorkplacePin
+                                          ? Ez.money
+                                          : Ez.warningSoft,
+                                      borderRadius: BorderRadius.circular(999),
+                                      boxShadow: Ez.e1,
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(
+                                          _hasExactWorkplacePin
+                                              ? Icons.check_rounded
+                                              : Icons.pin_drop_outlined,
+                                          size: 14,
+                                          color: _hasExactWorkplacePin
+                                              ? Colors.white
+                                              : Ez.warningFg,
+                                        ),
+                                        const SizedBox(width: 5),
+                                        Flexible(
+                                          child: Text(
+                                            _hasExactWorkplacePin
+                                                ? 'Pin set'
+                                                : 'Tap map to set workplace pin',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w700,
+                                              color: _hasExactWorkplacePin
+                                                  ? Colors.white
+                                                  : Ez.warningFg,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
                                 ),
                               ),
-                            ),
-                          ],
+                              const Positioned(
+                                right: 8,
+                                bottom: 8,
+                                child: OsmAttributionBadge(),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
+                      const SizedBox(height: 10),
                       SizedBox(
-                        height: 205,
-                        child: Stack(
-                          children: [
-                            FlutterMap(
-                              mapController: _mapCtrl,
-                              options: MapOptions(
-                                initialCenter: mapCenter,
-                                initialZoom: _hasExactWorkplacePin ? 16.2 : 14.2,
-                                onTap: (_, latLng) {
-                                  setState(() {
-                                    _exactWorkplacePin = latLng;
-                                    _hasExactWorkplacePin = true;
-                                  });
-                                },
-                              ),
-                              children: [
-                                TileLayer(
-                                  urlTemplate:
-                                      'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                                  userAgentPackageName: 'com.earnzi.earnzi',
-                                ),
-                                if (_exactWorkplacePin != null)
-                                  MarkerLayer(
-                                    markers: [
-                                      Marker(
-                                        point: _exactWorkplacePin!,
-                                        width: 44,
-                                        height: 44,
-                                        alignment: Alignment.topCenter,
-                                        child: const Icon(
-                                          Icons.location_pin,
-                                          size: 42,
-                                          color: AppColors.primary,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                              ],
-                            ),
-                            const Positioned(
-                              left: 8,
-                              bottom: 8,
-                              child: OsmAttributionBadge(),
-                            ),
-                            Positioned(
-                              right: 10,
-                              bottom: 10,
-                              child: ElevatedButton.icon(
-                                onPressed: _openFullScreenPinPicker,
-                                style: ElevatedButton.styleFrom(
-                                  backgroundColor: AppColors.surface,
-                                  foregroundColor: AppColors.primaryDark,
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 10,
-                                    vertical: 7,
-                                  ),
-                                  elevation: 2,
-                                ),
-                                icon: const Icon(
-                                  Icons.open_in_full_rounded,
-                                  size: 15,
-                                ),
-                                label: const Text(
-                                  'Full-screen map',
-                                  style: TextStyle(fontSize: 12),
-                                ),
-                              ),
-                            ),
-                          ],
+                        width: double.infinity,
+                        child: OutlinedButton.icon(
+                          onPressed: _openFullScreenPinPicker,
+                          style: OutlinedButton.styleFrom(
+                            minimumSize: const Size(double.infinity, 44),
+                          ),
+                          icon: const Icon(
+                            Icons.location_on_outlined,
+                            size: 18,
+                          ),
+                          label: const Text('Full-Screen Pin'),
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      TextField(
+                        controller: _landmarkCtrl,
+                        decoration: const InputDecoration(
+                          prefixIcon: Icon(Icons.signpost_outlined),
+                          labelText: 'Street Address / Landmark (Optional)',
+                          hintText: 'e.g. No. 45, High Level Rd, near Bo Tree',
                         ),
                       ),
                     ],
                   ),
                 ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: _landmarkCtrl,
-                  decoration: const InputDecoration(
-                    prefixIcon: Icon(Icons.signpost_outlined),
-                    labelText: 'Street Address / Landmark (Optional)',
-                    hintText: 'e.g. No. 45, High Level Rd, near Bo Tree',
-                  ),
-                ),
-                const SizedBox(height: 16),
-              ],
-
-              const _FieldLabel('Pay & Crew Slots'),
-              Row(
-                children: [
-                  Expanded(
-                    child: ChoiceChip(
-                      label: const Center(child: Text('Daily Shift Pay')),
-                      selected: _payRateType == 'daily',
-                      selectedColor: Ez.primary,
-                      showCheckmark: false,
-                      labelStyle: TextStyle(
-                        fontWeight: FontWeight.w700,
-                        color: _payRateType == 'daily' ? Colors.white : Ez.ink,
-                      ),
-                      onSelected: (_) {
-                        HapticFeedback.selectionClick();
-                        setState(() {
-                          _payRateType = 'daily';
-                          if (_payCtrl.text == '500') _payCtrl.text = '3200';
-                        });
-                      },
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: ChoiceChip(
-                      label: const Center(child: Text('Hourly Rate')),
-                      selected: _payRateType == 'hourly',
-                      selectedColor: Ez.primary,
-                      showCheckmark: false,
-                      labelStyle: TextStyle(
-                        fontWeight: FontWeight.w700,
-                        color: _payRateType == 'hourly' ? Colors.white : Ez.ink,
-                      ),
-                      onSelected: (_) {
-                        HapticFeedback.selectionClick();
-                        setState(() {
-                          _payRateType = 'hourly';
-                          if (_payCtrl.text == '3200') _payCtrl.text = '500';
-                        });
-                      },
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Text(
-                _payRateType == 'hourly'
-                    ? 'Hourly: pay is calculated from hours worked. Employer-edited hours require worker confirmation.'
-                    : 'Daily: a flat fee per worker. Never pro-rated by minutes.',
-                style: const TextStyle(
-                  fontSize: 11.5,
-                  color: Ez.inkSecondary,
-                  height: 1.35,
-                ),
-              ),
-              const SizedBox(height: 10),
-              Row(
-                children: [
-                  Expanded(
-                    flex: 3,
-                    child: TextField(
-                      controller: _payCtrl,
-                      keyboardType: TextInputType.number,
-                      onChanged: (_) => setState(() {}),
-                      decoration: InputDecoration(
-                        labelText: _payRateType == 'hourly'
-                            ? 'Hourly Rate (LKR / hr)'
-                            : 'Shift Pay (LKR / day)',
-                        prefixText: 'Rs.\u00A0',
-                        hintText: _payRateType == 'hourly' ? '500' : '3200',
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    flex: 2,
-                    child: TextField(
-                      controller: _slotsCtrl,
-                      keyboardType: TextInputType.number,
-                      onChanged: (_) => setState(() {}),
-                      decoration: const InputDecoration(
-                        labelText: 'Workers',
-                        hintText: '3',
-                        prefixIcon: Icon(Icons.groups_outlined, size: 19),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
               const SizedBox(height: 12),
-              TextField(
-                controller: _descCtrl,
-                maxLines: 3,
-                decoration: const InputDecoration(
-                  labelText: 'Shift Duties (Optional)',
-                  hintText: 'Brief duties for the shift...',
-                ),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: _reqCtrl,
-                maxLines: 2,
-                decoration: const InputDecoration(
-                  labelText: 'Dress Code & Requirements (Optional)',
-                  hintText: 'e.g. Smart casual attire, uni students welcome',
+
+              // Card 3: Optional Duties & Requirements
+              _SectionCard(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const _FieldLabel('Shift Notes (Optional)'),
+                    TextField(
+                      controller: _descCtrl,
+                      maxLines: 2,
+                      decoration: const InputDecoration(
+                        labelText: 'Shift Duties',
+                        hintText: 'Brief duties for the shift...',
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: _reqCtrl,
+                      maxLines: 2,
+                      decoration: const InputDecoration(
+                        labelText: 'Dress Code & Requirements',
+                        hintText: 'e.g. Smart casual attire, uni students welcome',
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ],
 
-            // STEP 3: WORKERS & PERKS (Visibility, booking mode, perks, safeguards, card preview)
+            // STEP 3: WORKERS & PERKS (Grouped white cards matching mockup)
             if (_stepIndex == 2) ...[
-              const _FieldLabel('Shift Visibility'),
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: AppColors.surface,
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: AppColors.border),
-                ),
+              // Card 1: Shift Visibility
+              _SectionCard(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    const _FieldLabel('Shift Visibility'),
                     Wrap(
                       spacing: 8,
                       runSpacing: 8,
@@ -1295,6 +1405,7 @@ class _PostShiftScreenState extends State<PostShiftScreen> {
                           selected: _visibilityMode == 'public',
                           selectedColor: Ez.primary,
                           checkmarkColor: Colors.white,
+                          shape: const StadiumBorder(),
                           labelStyle: TextStyle(
                             fontWeight: FontWeight.w700,
                             color: _visibilityMode == 'public'
@@ -1313,6 +1424,7 @@ class _PostShiftScreenState extends State<PostShiftScreen> {
                           selected: _visibilityMode == 'favorites_first',
                           selectedColor: Ez.primary,
                           checkmarkColor: Colors.white,
+                          shape: const StadiumBorder(),
                           labelStyle: TextStyle(
                             fontWeight: FontWeight.w700,
                             color: _visibilityMode == 'favorites_first'
@@ -1335,6 +1447,7 @@ class _PostShiftScreenState extends State<PostShiftScreen> {
                           selected: _visibilityMode == 'private_favorites',
                           selectedColor: Ez.primary,
                           checkmarkColor: Colors.white,
+                          shape: const StadiumBorder(),
                           labelStyle: TextStyle(
                             fontWeight: FontWeight.w700,
                             color: _visibilityMode == 'private_favorites'
@@ -1356,13 +1469,23 @@ class _PostShiftScreenState extends State<PostShiftScreen> {
                     ),
                     if (_favoriteCrewCount == 0) ...[
                       const SizedBox(height: 8),
-                      const Text(
-                        'Add a favorite first to unlock Favorites First and Private Only.',
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w600,
-                          color: Ez.inkSecondary,
-                        ),
+                      const Row(
+                        children: [
+                          Text(
+                            'Add a favorite first',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: Ez.inkSecondary,
+                            ),
+                          ),
+                          SizedBox(width: 4),
+                          Icon(
+                            Icons.info_outline_rounded,
+                            size: 14,
+                            color: Ez.inkMuted,
+                          ),
+                        ],
                       ),
                     ],
                     if (_visibilityMode == 'favorites_first') ...[
@@ -1395,179 +1518,270 @@ class _PostShiftScreenState extends State<PostShiftScreen> {
                   ],
                 ),
               ),
-              const SizedBox(height: 14),
+              const SizedBox(height: 12),
 
-              // Booking Mode + Gold/Pro info icon
-              Row(
-                children: [
-                  const Expanded(child: _FieldLabel('Booking Mode')),
-                  IconButton(
-                    tooltip: 'About Gold & Pro tiers',
-                    onPressed: _showTierInfoDialog,
-                    icon: const Icon(
-                      Icons.info_outline_rounded,
-                      size: 19,
-                      color: Ez.primaryDeep,
-                    ),
-                  ),
-                ],
-              ),
-              Row(
-                children: [
-                  Expanded(
-                    child: _BookingModeCard(
-                      title: 'Manual Approve',
-                      subtitle: 'Review every applicant',
-                      icon: Icons.how_to_reg_rounded,
-                      selected: _bookingMode == 'manual',
-                      accent: Ez.primary,
-                      onTap: () {
-                        HapticFeedback.selectionClick();
-                        setState(() => _bookingMode = 'manual');
-                      },
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: _BookingModeCard(
-                      title: 'Instant Book',
-                      subtitle: 'Gold & Pro auto-book',
-                      icon: Icons.bolt_rounded,
-                      selected: _bookingMode == 'instant',
-                      accent: Ez.money,
-                      onTap: () {
-                        HapticFeedback.selectionClick();
-                        setState(() => _bookingMode = 'instant');
-                      },
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              const Text(
-                'Pro workers list first, then Gold, then by time applied.',
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  color: Ez.inkSecondary,
-                ),
-              ),
-              const SizedBox(height: 16),
-
-              // Grouped: Perks
-              const _FieldLabel('Perks'),
-              _ToggleTile(
-                icon: Icons.restaurant_rounded,
-                label: 'Meals Included',
-                value: _mealsIncluded,
-                onChanged: (v) {
-                  HapticFeedback.selectionClick();
-                  setState(() => _mealsIncluded = v);
-                },
-              ),
-              const SizedBox(height: 8),
-              _ToggleTile(
-                icon: Icons.directions_car_outlined,
-                label: 'Transport Allowance',
-                value: _transportAllowance,
-                onChanged: (v) {
-                  HapticFeedback.selectionClick();
-                  setState(() => _transportAllowance = v);
-                },
-              ),
-              if (_transportAllowance) ...[
-                const SizedBox(height: 8),
-                TextField(
-                  controller: _transportAmountCtrl,
-                  keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(
-                    labelText: 'Transport Allowance Amount (Required)',
-                    prefixText: 'Rs.\u00A0',
-                    hintText: 'e.g. 500',
-                  ),
-                ),
-              ],
-              const SizedBox(height: 8),
-              _ToggleTile(
-                icon: Icons.payments_outlined,
-                label: 'Same-day pay (Cash / Bank)',
-                value: _instantPayout,
-                onChanged: (v) {
-                  HapticFeedback.selectionClick();
-                  setState(() => _instantPayout = v);
-                },
-              ),
-              const SizedBox(height: 16),
-
-              // Grouped: Safeguards
-              const _FieldLabel('Safeguards'),
-              _ToggleTile(
-                icon: Icons.bolt_rounded,
-                label: 'Urgent Surge Badge',
-                value: _isUrgent,
-                onChanged: (v) {
-                  HapticFeedback.selectionClick();
-                  setState(() => _isUrgent = v);
-                },
-              ),
-              const SizedBox(height: 8),
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 10,
-                ),
-                decoration: BoxDecoration(
-                  color: Ez.surface,
-                  borderRadius: BorderRadius.circular(Ez.rControl),
-                  border: Border.all(color: Ez.divider),
-                ),
-                child: Row(
+              // Card 2: Booking Mode
+              _SectionCard(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Icon(
-                      Icons.event_repeat_rounded,
-                      size: 20,
-                      color: Ez.ink,
+                    const _FieldLabel('Booking Mode'),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _BookingModeCard(
+                            title: 'Manual Approve',
+                            subtitle: 'Review & accept each applicant',
+                            selected: _bookingMode == 'manual',
+                            accent: Ez.primary,
+                            onTap: () {
+                              HapticFeedback.selectionClick();
+                              setState(() => _bookingMode = 'manual');
+                            },
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: _BookingModeCard(
+                            title: 'Instant Book',
+                            subtitle: 'Auto-book qualified workers',
+                            selected: _bookingMode == 'instant',
+                            accent: Ez.primary,
+                            onInfoTap: _showTierInfoDialog,
+                            onTap: () {
+                              HapticFeedback.selectionClick();
+                              setState(() => _bookingMode = 'instant');
+                            },
+                          ),
+                        ),
+                      ],
                     ),
-                    const SizedBox(width: 10),
-                    const Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Auto-release unconfirmed',
-                            style: TextStyle(
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                          SizedBox(height: 2),
-                          Text(
-                            'Unconfirmed workers lose their spot 2 hours before start.',
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              color: Ez.inkSecondary,
-                              height: 1.35,
-                            ),
-                          ),
-                        ],
+                    const SizedBox(height: 8),
+                    const Text(
+                      'Pro workers list first, then Gold, then by time applied.',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
+                        color: Ez.inkSecondary,
                       ),
-                    ),
-                    Switch(
-                      value: _autoReleaseUnconfirmed,
-                      activeTrackColor: Ez.primary,
-                      thumbColor: const WidgetStatePropertyAll(Colors.white),
-                      onChanged: (v) {
-                        HapticFeedback.selectionClick();
-                        setState(() => _autoReleaseUnconfirmed = v);
-                      },
                     ),
                   ],
                 ),
               ),
-              const SizedBox(height: 18),
+              const SizedBox(height: 12),
+
+              // Card 3: Perks (inline Transport Allowance Rs. ___ box!)
+              _SectionCard(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Row(
+                      children: [
+                        Icon(
+                          Icons.auto_awesome_outlined,
+                          size: 17,
+                          color: Ez.primaryDeep,
+                        ),
+                        SizedBox(width: 6),
+                        Text(
+                          'Perks',
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w800,
+                            color: Ez.ink,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        const Expanded(
+                          child: Text(
+                            'Meals Included',
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                        Switch(
+                          value: _mealsIncluded,
+                          activeTrackColor: Ez.primary,
+                          thumbColor:
+                              const WidgetStatePropertyAll(Colors.white),
+                          onChanged: (v) {
+                            HapticFeedback.selectionClick();
+                            setState(() => _mealsIncluded = v);
+                          },
+                        ),
+                      ],
+                    ),
+                    Row(
+                      children: [
+                        const Expanded(
+                          child: Text(
+                            'Transport Allowance',
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                        SizedBox(
+                          width: 96,
+                          child: TextField(
+                            controller: _transportAmountCtrl,
+                            keyboardType: TextInputType.number,
+                            onChanged: (val) {
+                              if (val.trim().isNotEmpty &&
+                                  !_transportAllowance) {
+                                setState(() => _transportAllowance = true);
+                              }
+                            },
+                            decoration: const InputDecoration(
+                              isDense: true,
+                              contentPadding: EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 8,
+                              ),
+                              prefixText: 'Rs.\u00A0',
+                              hintText: '500',
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Switch(
+                          value: _transportAllowance,
+                          activeTrackColor: Ez.primary,
+                          thumbColor:
+                              const WidgetStatePropertyAll(Colors.white),
+                          onChanged: (v) {
+                            HapticFeedback.selectionClick();
+                            setState(() => _transportAllowance = v);
+                          },
+                        ),
+                      ],
+                    ),
+                    Row(
+                      children: [
+                        const Expanded(
+                          child: Text(
+                            'Same-day pay',
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                        Switch(
+                          value: _instantPayout,
+                          activeTrackColor: Ez.primary,
+                          thumbColor:
+                              const WidgetStatePropertyAll(Colors.white),
+                          onChanged: (v) {
+                            HapticFeedback.selectionClick();
+                            setState(() => _instantPayout = v);
+                          },
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+
+              // Card 4: Safeguards
+              _SectionCard(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Row(
+                      children: [
+                        Icon(
+                          Icons.shield_outlined,
+                          size: 17,
+                          color: Ez.primaryDeep,
+                        ),
+                        SizedBox(width: 6),
+                        Text(
+                          'Safeguards',
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w800,
+                            color: Ez.ink,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        const Expanded(
+                          child: Text(
+                            'Urgent Shift Alert',
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                        Switch(
+                          value: _isUrgent,
+                          activeTrackColor: Ez.primary,
+                          thumbColor:
+                              const WidgetStatePropertyAll(Colors.white),
+                          onChanged: (v) {
+                            HapticFeedback.selectionClick();
+                            setState(() => _isUrgent = v);
+                          },
+                        ),
+                      ],
+                    ),
+                    Row(
+                      children: [
+                        const Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Auto-Release',
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              SizedBox(height: 2),
+                              Text(
+                                'Unconfirmed workers lose their spot 2 hours before start.',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  color: Ez.inkSecondary,
+                                  height: 1.3,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Switch(
+                          value: _autoReleaseUnconfirmed,
+                          activeTrackColor: Ez.primary,
+                          thumbColor:
+                              const WidgetStatePropertyAll(Colors.white),
+                          onChanged: (v) {
+                            HapticFeedback.selectionClick();
+                            setState(() => _autoReleaseUnconfirmed = v);
+                          },
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
 
               // Live preview of the worker's shift card
-              const _FieldLabel('Preview of Worker’s Card'),
+              const _FieldLabel('Worker Card Preview'),
               IgnorePointer(
                 child: ShiftCard(
                   shift: previewShift,
@@ -1578,7 +1792,6 @@ class _PostShiftScreenState extends State<PostShiftScreen> {
             ],
           ],
         ),
-      ),
     );
   }
 }
@@ -1753,21 +1966,40 @@ class _TimePill extends StatelessWidget {
   }
 }
 
+class _SectionCard extends StatelessWidget {
+  final Widget child;
+  const _SectionCard({required this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Ez.surface,
+        borderRadius: BorderRadius.circular(Ez.rCard),
+        border: Border.all(color: Ez.divider),
+        boxShadow: Ez.e1,
+      ),
+      child: child,
+    );
+  }
+}
+
 class _BookingModeCard extends StatelessWidget {
   final String title;
   final String subtitle;
-  final IconData icon;
   final bool selected;
   final Color accent;
   final VoidCallback onTap;
+  final VoidCallback? onInfoTap;
 
   const _BookingModeCard({
     required this.title,
     required this.subtitle,
-    required this.icon,
     required this.selected,
     required this.accent,
     required this.onTap,
+    this.onInfoTap,
   });
 
   @override
@@ -1776,9 +2008,9 @@ class _BookingModeCard extends StatelessWidget {
       onTap: onTap,
       borderRadius: BorderRadius.circular(12),
       child: Container(
-        padding: const EdgeInsets.all(12),
+        padding: const EdgeInsets.all(11),
         decoration: BoxDecoration(
-          color: selected ? accent.withValues(alpha: 0.08) : AppColors.surface,
+          color: selected ? accent.withValues(alpha: 0.06) : AppColors.surface,
           borderRadius: BorderRadius.circular(12),
           border: Border.all(
             color: selected ? accent : AppColors.border,
@@ -1791,9 +2023,11 @@ class _BookingModeCard extends StatelessWidget {
             Row(
               children: [
                 Icon(
-                  icon,
+                  selected
+                      ? Icons.radio_button_checked_rounded
+                      : Icons.radio_button_unchecked_rounded,
                   size: 18,
-                  color: selected ? accent : AppColors.textSecondary,
+                  color: selected ? accent : Ez.inkMuted,
                 ),
                 const SizedBox(width: 6),
                 Expanded(
@@ -1802,15 +2036,24 @@ class _BookingModeCard extends StatelessWidget {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      fontSize: 13.5,
+                      fontSize: 13,
                       fontWeight: FontWeight.w800,
-                      color: selected ? accent : AppColors.textPrimary,
+                      color: selected ? Ez.ink : Ez.inkSecondary,
                     ),
                   ),
                 ),
+                if (onInfoTap != null)
+                  GestureDetector(
+                    onTap: onInfoTap,
+                    child: const Icon(
+                      Icons.info_outline_rounded,
+                      size: 16,
+                      color: Ez.inkMuted,
+                    ),
+                  ),
               ],
             ),
-            const SizedBox(height: 4),
+            const SizedBox(height: 5),
             Text(
               subtitle,
               style: const TextStyle(
@@ -1821,53 +2064,6 @@ class _BookingModeCard extends StatelessWidget {
             ),
           ],
         ),
-      ),
-    );
-  }
-}
-
-class _ToggleTile extends StatelessWidget {
-  final IconData icon;
-  final String label;
-  final bool value;
-  final ValueChanged<bool> onChanged;
-
-  const _ToggleTile({
-    required this.icon,
-    required this.label,
-    required this.value,
-    required this.onChanged,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-      decoration: BoxDecoration(
-        color: AppColors.surface,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: AppColors.border),
-      ),
-      child: Row(
-        children: [
-          Icon(icon, size: 20, color: AppColors.textPrimary),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Text(
-              label,
-              style: const TextStyle(
-                fontSize: 14,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ),
-          Switch(
-            value: value,
-            activeTrackColor: AppColors.primary,
-            thumbColor: const WidgetStatePropertyAll(Colors.white),
-            onChanged: onChanged,
-          ),
-        ],
       ),
     );
   }

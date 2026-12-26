@@ -174,7 +174,26 @@ class _CrewScreenState extends State<CrewScreen> {
     return Scaffold(
       backgroundColor: Ez.canvas,
       appBar: AppBar(
-        title: const Text('My Crew'),
+        title: Row(
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(7),
+              child: Image.asset(
+                'assets/icon/earnzi_icon.png',
+                width: 28,
+                height: 28,
+                fit: BoxFit.cover,
+                errorBuilder: (_, __, ___) => const Icon(
+                  Icons.groups_rounded,
+                  color: Ez.primary,
+                  size: 26,
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            const Text('My Crew'),
+          ],
+        ),
         actions: [
           if (widget.onOpenNotifications != null)
             NotificationBellButton(
@@ -243,17 +262,17 @@ class _CrewScreenState extends State<CrewScreen> {
             child: const Stack(
               alignment: Alignment.center,
               children: [
-                Icon(Icons.groups_rounded, size: 44, color: Ez.primaryDeep),
+                Icon(Icons.groups_rounded, size: 46, color: Ez.primaryDeep),
                 Positioned(
-                  right: 18,
+                  right: 17,
                   bottom: 18,
                   child: CircleAvatar(
                     radius: 13,
-                    backgroundColor: Ez.surface,
+                    backgroundColor: Ez.tint,
                     child: Icon(
                       Icons.favorite_rounded,
                       size: 16,
-                      color: Ez.danger,
+                      color: Ez.primary,
                     ),
                   ),
                 ),
@@ -280,13 +299,19 @@ class _CrewScreenState extends State<CrewScreen> {
               height: 1.4,
             ),
           ),
-          const SizedBox(height: 18),
-          FilledButton(
-            onPressed: _hasCompletedShifts
-                ? widget.onViewCompletedShifts
-                : widget.onPostShift,
-            child: Text(
-              _hasCompletedShifts ? 'View Completed Shifts' : 'Post a Shift',
+          const SizedBox(height: 20),
+          SizedBox(
+            width: double.infinity,
+            child: FilledButton(
+              onPressed: _hasCompletedShifts
+                  ? widget.onViewCompletedShifts
+                  : widget.onPostShift,
+              style: FilledButton.styleFrom(
+                minimumSize: const Size(double.infinity, 48),
+              ),
+              child: Text(
+                _hasCompletedShifts ? 'View Completed Shifts' : 'Post a Shift',
+              ),
             ),
           ),
         ],
@@ -444,9 +469,14 @@ class _CrewAvatar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final url = worker.avatarUrl?.trim();
-    final initial = worker.fullName.trim().isNotEmpty
-        ? worker.fullName.trim()[0].toUpperCase()
-        : 'W';
+    final parts = worker.fullName
+        .trim()
+        .split(RegExp(r'\s+'))
+        .where((s) => s.isNotEmpty)
+        .toList();
+    final initials = parts.length >= 2
+        ? '${parts[0][0]}${parts[1][0]}'.toUpperCase()
+        : (parts.isNotEmpty ? parts[0][0].toUpperCase() : 'W');
     return CircleAvatar(
       radius: 22,
       backgroundColor: Ez.tint,
@@ -454,8 +484,9 @@ class _CrewAvatar extends StatelessWidget {
           (url != null && url.isNotEmpty) ? NetworkImage(url) : null,
       child: (url == null || url.isEmpty)
           ? Text(
-              initial,
+              initials,
               style: const TextStyle(
+                fontSize: 13.5,
                 fontWeight: FontWeight.w800,
                 color: Ez.primaryDeep,
               ),

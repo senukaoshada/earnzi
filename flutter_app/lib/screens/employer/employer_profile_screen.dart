@@ -222,37 +222,42 @@ class _EmployerProfileScreenState extends State<EmployerProfileScreen> {
 
     return Scaffold(
       backgroundColor: Ez.canvas,
-      appBar: AppBar(title: const Text('Employer Profile')),
       body: RefreshIndicator(
         color: Ez.primary,
         onRefresh: _loadMeta,
         child: ListView(
-          padding: const EdgeInsets.all(Ez.s16),
+          padding: EdgeInsets.zero,
           children: [
-            // Brand-Gradient Header with ringed avatar, name, town, verification chip & 4 glass stats
+            // Edge-to-edge Brand-Gradient Header (matches Mockup 6)
             Container(
-              padding: const EdgeInsets.all(18),
-              decoration: BoxDecoration(
-                gradient: Ez.hero,
-                borderRadius: BorderRadius.circular(Ez.rSheet),
-                boxShadow: Ez.e3,
-              ),
-              child: Column(
-                children: [
-                  Row(
+              decoration: const BoxDecoration(gradient: Ez.hero),
+              child: SafeArea(
+                bottom: false,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
+                  child: Column(
                     children: [
+                      const Text(
+                        'Employer Profile',
+                        style: TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w700,
+                          color: Colors.white,
+                        ),
+                      ),
+                      const SizedBox(height: 16),
                       Container(
                         padding: const EdgeInsets.all(3),
                         decoration: BoxDecoration(
                           shape: BoxShape.circle,
                           border: Border.all(
-                            color: Colors.white.withValues(alpha: 0.75),
-                            width: 2,
+                            color: Colors.white.withValues(alpha: 0.85),
+                            width: 2.5,
                           ),
                         ),
                         child: CircleAvatar(
-                          radius: 28,
-                          backgroundColor: Ez.glassTile(alpha: 0.22),
+                          radius: 34,
+                          backgroundColor: Ez.glassTile(alpha: 0.28),
                           backgroundImage:
                               (avatarUrl != null && avatarUrl.isNotEmpty)
                                   ? NetworkImage(avatarUrl)
@@ -261,7 +266,7 @@ class _EmployerProfileScreenState extends State<EmployerProfileScreen> {
                               ? Text(
                                   initial,
                                   style: const TextStyle(
-                                    fontSize: 22,
+                                    fontSize: 28,
                                     fontWeight: FontWeight.w800,
                                     color: Colors.white,
                                   ),
@@ -269,307 +274,285 @@ class _EmployerProfileScreenState extends State<EmployerProfileScreen> {
                               : null,
                         ),
                       ),
-                      const SizedBox(width: 14),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+                      const SizedBox(height: 10),
+                      Text(
+                        displayName,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          fontSize: 21,
+                          fontWeight: FontWeight.w800,
+                          color: Colors.white,
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        '${p.city.isNotEmpty ? p.city : 'Sri Lanka'} · $formattedPhone',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w500,
+                          color: Colors.white.withValues(alpha: 0.88),
+                          fontFeatures: EzText.tabular,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 11,
+                          vertical: 5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: p.isVerified ? Ez.moneySoft : Ez.warningSoft,
+                          borderRadius: BorderRadius.circular(Ez.rChip),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
                           children: [
-                            Text(
-                              displayName,
-                              style: const TextStyle(
-                                fontSize: 18,
-                                fontWeight: FontWeight.w800,
-                                color: Colors.white,
-                              ),
+                            Icon(
+                              p.isVerified
+                                  ? Icons.verified_rounded
+                                  : Icons.warning_amber_rounded,
+                              size: 14,
+                              color: p.isVerified ? Ez.money : Ez.warningFg,
                             ),
-                            const SizedBox(height: 3),
+                            const SizedBox(width: 5),
                             Text(
-                              '${p.city.isNotEmpty ? p.city : 'Sri Lanka'} · $formattedPhone',
+                              p.isVerified
+                                  ? 'Verified Employer'
+                                  : (nicPending
+                                      ? 'Verification Pending'
+                                      : 'Not Verified Yet'),
                               style: TextStyle(
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w600,
-                                color: Colors.white.withValues(alpha: 0.88),
-                                fontFeatures: EzText.tabular,
-                              ),
-                            ),
-                            const SizedBox(height: 8),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 9,
-                                vertical: 4,
-                              ),
-                              decoration: BoxDecoration(
-                                color: p.isVerified
-                                    ? Ez.moneySoft
-                                    : Ez.warningSoft,
-                                borderRadius: BorderRadius.circular(Ez.rChip),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(
-                                    p.isVerified
-                                        ? Icons.verified_rounded
-                                        : Icons.info_outline_rounded,
-                                    size: 14,
-                                    color: p.isVerified
-                                        ? Ez.money
-                                        : Ez.warningFg,
-                                  ),
-                                  const SizedBox(width: 4),
-                                  Text(
-                                    p.isVerified
-                                        ? 'Verified Employer'
-                                        : (nicPending
-                                            ? 'Verification Pending'
-                                            : 'Unverified Employer'),
-                                    style: TextStyle(
-                                      fontSize: 11.5,
-                                      fontWeight: FontWeight.w800,
-                                      color: p.isVerified
-                                          ? Ez.money
-                                          : Ez.warningFg,
-                                    ),
-                                  ),
-                                ],
+                                fontSize: 12,
+                                fontWeight: FontWeight.w800,
+                                color: p.isVerified ? Ez.money : Ez.warningFg,
                               ),
                             ),
                           ],
                         ),
                       ),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: _ProfileGlassStat(
-                          label: 'Shifts posted',
-                          value: shiftsPostedLabel,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: _ProfileGlassStat(
-                          label: 'Fill rate',
-                          value: fillRateLabel,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: _ProfileGlassStat(
-                          label: 'Worker rating',
-                          value: workerRatingLabel,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: _ProfileGlassStat(
-                          label: 'Paid on time',
-                          value: paidOnTimeLabel,
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: Ez.s16),
-
-            // Verification Checklist Card (Phone, NIC, Business + one next action)
-            Container(
-              padding: const EdgeInsets.all(Ez.s16),
-              decoration: BoxDecoration(
-                color: Ez.surface,
-                borderRadius: BorderRadius.circular(Ez.rCard),
-                border: Border.all(color: Ez.divider),
-                boxShadow: Ez.e1,
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'Verification Checklist',
-                    style: EzText.cardTitle,
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    p.isVerified
-                        ? 'Your account is verified. Workers see a Verified Partner badge on your shifts.'
-                        : 'Your shifts show an "Unverified employer" label to workers until verified.',
-                    style: const TextStyle(
-                      fontSize: 12.5,
-                      color: Ez.inkSecondary,
-                      height: 1.35,
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  _ChecklistRow(
-                    label: 'Phone number',
-                    status: hasPhone ? formattedPhone : 'Missing',
-                    done: hasPhone,
-                  ),
-                  const SizedBox(height: 8),
-                  _ChecklistRow(
-                    label: 'NIC (Front & Back)',
-                    status: nicDone
-                        ? 'Verified'
-                        : (nicPending ? 'Under review' : 'Not submitted'),
-                    done: nicDone,
-                    pending: nicPending,
-                  ),
-                  if (isBusiness) ...[
-                    const SizedBox(height: 8),
-                    _ChecklistRow(
-                      label: 'Business Registration (Optional)',
-                      status: brDone ? 'Submitted' : 'Optional',
-                      done: brDone,
-                    ),
-                  ],
-                  if (!p.isVerified) ...[
-                    const SizedBox(height: 14),
-                    SizedBox(
-                      width: double.infinity,
-                      child: FilledButton.icon(
-                        onPressed: _openVerification,
-                        icon: const Icon(Icons.verified_user_outlined, size: 18),
-                        label: Text(
-                          nicPending
-                              ? 'View Verification Status'
-                              : 'Submit NIC / Business Verification',
-                        ),
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-            const SizedBox(height: Ez.s16),
-
-            // Settings & Account Rows
-            Container(
-              decoration: BoxDecoration(
-                color: Ez.surface,
-                borderRadius: BorderRadius.circular(Ez.rCard),
-                border: Border.all(color: Ez.divider),
-                boxShadow: Ez.e1,
-              ),
-              child: Column(
-                children: [
-                  _SettingsRow(
-                    icon: Icons.storefront_outlined,
-                    title: 'Business details',
-                    subtitle:
-                        '${p.businessName?.trim().isNotEmpty == true ? p.businessName! : p.fullName} · ${p.city}',
-                    onTap: () => _showInfoSheet(
-                      'Business Details',
-                      'Business / Display Name: $displayName\n'
-                          'Contact Person: ${p.fullName}\n'
-                          'City: ${p.city}\n'
-                          'Phone: $formattedPhone\n'
-                          'Email: ${p.email}',
-                    ),
-                  ),
-                  const Divider(height: 1, color: Ez.divider),
-                  _SettingsRow(
-                    icon: Icons.receipt_long_outlined,
-                    title: 'Payment history',
-                    subtitle: totalShifts > 0
-                        ? '$totalShifts shift${totalShifts == 1 ? '' : 's'} posted · open Past shifts to inspect receipts'
-                        : 'No shift payouts yet',
-                    onTap: () {
-                      if (widget.onViewShifts != null) {
-                        widget.onViewShifts!();
-                      } else {
-                        _showInfoSheet(
-                          'Payment History',
-                          'Open Posted Shifts → Past to view shift summaries, worked hours, and worker payment confirmations.',
-                        );
-                      }
-                    },
-                  ),
-                  const Divider(height: 1, color: Ez.divider),
-                  _SettingsRow(
-                    icon: Icons.translate_rounded,
-                    title: 'Language',
-                    subtitle: _language,
-                    onTap: _pickLanguage,
-                  ),
-                  const Divider(height: 1, color: Ez.divider),
-                  _SettingsRow(
-                    icon: Icons.notifications_none_rounded,
-                    title: 'Notifications',
-                    subtitle: 'View live shift and applicant alerts',
-                    onTap: widget.onOpenNotifications ??
-                        () => _showInfoSheet(
-                              'Notifications',
-                              'In-app notifications update live for new applicants, attendance check-ins, and payment confirmations.',
+                      const SizedBox(height: 18),
+                      // 4 Glass Stat Tiles in a single horizontal row
+                      Row(
+                        children: [
+                          Expanded(
+                            child: _ProfileGlassStat(
+                              label: 'Shifts posted',
+                              value: shiftsPostedLabel,
                             ),
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: _ProfileGlassStat(
+                              label: 'Fill rate',
+                              value: fillRateLabel,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: _ProfileGlassStat(
+                              label: 'Rating',
+                              value: workerRatingLabel,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: _ProfileGlassStat(
+                              label: 'Paid on time',
+                              value: paidOnTimeLabel,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
                   ),
-                  const Divider(height: 1, color: Ez.divider),
-                  _SettingsRow(
-                    icon: Icons.health_and_safety_outlined,
-                    title: 'Help & safety',
-                    subtitle: 'Emergency guidelines & support',
-                    onTap: () => _showInfoSheet(
-                      'Help & Safety',
-                      '• Keep all shift communication inside EarnZI in-app chat.\n'
-                          '• Confirm check-in and check-out times accurately; workers are asked to confirm employer-edited hourly times.\n'
-                          '• For urgent support or safety issues, contact support@earnzi.lk.',
+                ),
+              ),
+            ),
+
+            Padding(
+              padding: const EdgeInsets.all(Ez.s16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  // Verification Checklist Card
+                  Container(
+                    padding: const EdgeInsets.all(Ez.s16),
+                    decoration: BoxDecoration(
+                      color: Ez.surface,
+                      borderRadius: BorderRadius.circular(Ez.rCard),
+                      border: Border.all(color: Ez.divider),
+                      boxShadow: Ez.e1,
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Verification Checklist',
+                          style: EzText.cardTitle,
+                        ),
+                        const SizedBox(height: 12),
+                        _ChecklistRow(
+                          label: hasPhone ? 'Phone verified' : 'Phone number',
+                          status: hasPhone ? '' : 'Missing',
+                          done: hasPhone,
+                        ),
+                        const SizedBox(height: 9),
+                        _ChecklistRow(
+                          label: 'NIC verification',
+                          status: nicDone
+                              ? 'Verified'
+                              : (nicPending ? 'Pending' : ''),
+                          done: nicDone,
+                          pending: nicPending,
+                        ),
+                        const SizedBox(height: 9),
+                        _ChecklistRow(
+                          label: isBusiness
+                              ? 'Business registration'
+                              : 'Business (optional)',
+                          status: brDone ? 'Submitted' : '',
+                          done: brDone,
+                        ),
+                        if (!p.isVerified) ...[
+                          const SizedBox(height: 14),
+                          SizedBox(
+                            width: double.infinity,
+                            child: FilledButton.icon(
+                              onPressed: _openVerification,
+                              style: FilledButton.styleFrom(
+                                minimumSize: const Size(double.infinity, 46),
+                              ),
+                              icon: const Icon(
+                                Icons.verified_user_outlined,
+                                size: 18,
+                              ),
+                              label: Text(
+                                nicPending
+                                    ? 'View Verification Status'
+                                    : 'Verify NIC Now',
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
                   ),
-                  const Divider(height: 1, color: Ez.divider),
-                  _SettingsRow(
-                    icon: Icons.privacy_tip_outlined,
-                    title: 'Privacy & account deletion',
-                    subtitle: 'NIC privacy & data rights (PDPA)',
-                    onTap: () => _showInfoSheet(
-                      'Privacy & Account Deletion',
-                      '• NIC and Business Registration documents are stored in private encrypted storage and accessed only for verification.\n'
-                          '• Worker phone numbers stay hidden until a booking is confirmed.\n'
-                          '• To request a copy of your data or permanent account deletion, email support@earnzi.lk from your registered address (${p.email}).',
+                  const SizedBox(height: Ez.s12),
+
+                  // Settings & Account Rows
+                  Container(
+                    decoration: BoxDecoration(
+                      color: Ez.surface,
+                      borderRadius: BorderRadius.circular(Ez.rCard),
+                      border: Border.all(color: Ez.divider),
+                      boxShadow: Ez.e1,
+                    ),
+                    child: Column(
+                      children: [
+                        _SettingsRow(
+                          icon: Icons.business_outlined,
+                          title: 'Business Details',
+                          onTap: () => _showInfoSheet(
+                            'Business Details',
+                            'Business / Display Name: $displayName\n'
+                                'Contact Person: ${p.fullName}\n'
+                                'City: ${p.city}\n'
+                                'Phone: $formattedPhone\n'
+                                'Email: ${p.email}',
+                          ),
+                        ),
+                        const Divider(height: 1, color: Ez.divider),
+                        _SettingsRow(
+                          icon: Icons.receipt_long_outlined,
+                          title: 'Payment History',
+                          onTap: () {
+                            if (widget.onViewShifts != null) {
+                              widget.onViewShifts!();
+                            } else {
+                              _showInfoSheet(
+                                'Payment History',
+                                'Open Posted Shifts → Past to view shift summaries, worked hours, and worker payment confirmations.',
+                              );
+                            }
+                          },
+                        ),
+                        const Divider(height: 1, color: Ez.divider),
+                        _SettingsRow(
+                          icon: Icons.language_rounded,
+                          title: 'Language ($_language · සිංහල · தமிழ்)',
+                          onTap: _pickLanguage,
+                        ),
+                        const Divider(height: 1, color: Ez.divider),
+                        _SettingsRow(
+                          icon: Icons.notifications_none_rounded,
+                          title: 'Notifications',
+                          onTap: widget.onOpenNotifications ??
+                              () => _showInfoSheet(
+                                    'Notifications',
+                                    'In-app notifications update live for new applicants, attendance check-ins, and payment confirmations.',
+                                  ),
+                        ),
+                        const Divider(height: 1, color: Ez.divider),
+                        _SettingsRow(
+                          icon: Icons.help_outline_rounded,
+                          title: 'Help & Safety',
+                          onTap: () => _showInfoSheet(
+                            'Help & Safety',
+                            '• Keep all shift communication inside EarnZI in-app chat.\n'
+                                '• Confirm check-in and check-out times accurately; workers are asked to confirm employer-edited hourly times.\n'
+                                '• For urgent support or safety issues, contact support@earnzi.lk.',
+                          ),
+                        ),
+                        const Divider(height: 1, color: Ez.divider),
+                        _SettingsRow(
+                          icon: Icons.lock_outline_rounded,
+                          title: 'Privacy & Account Deletion',
+                          onTap: () => _showInfoSheet(
+                            'Privacy & Account Deletion',
+                            '• NIC and Business Registration documents are stored in private encrypted storage and accessed only for verification.\n'
+                                '• Worker phone numbers stay hidden until a booking is confirmed.\n'
+                                '• To request a copy of your data or permanent account deletion, email support@earnzi.lk from your registered address (${p.email}).',
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  if (widget.onSwitchDemoRole != null) ...[
+                    const SizedBox(height: 12),
+                    OutlinedButton.icon(
+                      onPressed: widget.onSwitchDemoRole,
+                      icon: const Icon(Icons.swap_horiz_rounded),
+                      label: const Text('Switch to Worker Preview'),
+                    ),
+                  ],
+                  const SizedBox(height: 12),
+
+                  // Sign Out last as a quiet text button
+                  Center(
+                    child: TextButton.icon(
+                      onPressed: () async {
+                        await EarnziService.instance.signOut();
+                        widget.onSignOut();
+                      },
+                      style: TextButton.styleFrom(
+                        foregroundColor: Ez.danger,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 20,
+                          vertical: 12,
+                        ),
+                      ),
+                      icon: const Icon(Icons.logout_rounded, size: 18),
+                      label: const Text(
+                        'Sign Out',
+                        style: TextStyle(fontWeight: FontWeight.w700),
+                      ),
                     ),
                   ),
                 ],
               ),
             ),
-
-            if (widget.onSwitchDemoRole != null) ...[
-              const SizedBox(height: 14),
-              OutlinedButton.icon(
-                onPressed: widget.onSwitchDemoRole,
-                icon: const Icon(Icons.swap_horiz_rounded),
-                label: const Text('Switch to Worker Preview'),
-              ),
-            ],
-            const SizedBox(height: 14),
-
-            // Sign Out last as a quiet text button
-            Center(
-              child: TextButton.icon(
-                onPressed: () async {
-                  await EarnziService.instance.signOut();
-                  widget.onSignOut();
-                },
-                style: TextButton.styleFrom(
-                  foregroundColor: Ez.danger,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 20,
-                    vertical: 12,
-                  ),
-                ),
-                icon: const Icon(Icons.logout_rounded, size: 18),
-                label: const Text(
-                  'Sign Out',
-                  style: TextStyle(fontWeight: FontWeight.w700),
-                ),
-              ),
-            ),
-            const SizedBox(height: 12),
           ],
         ),
       ),
@@ -586,32 +569,34 @@ class _ProfileGlassStat extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
       decoration: BoxDecoration(
         color: Ez.glassTile(alpha: 0.14),
-        borderRadius: BorderRadius.circular(Ez.rControl),
+        borderRadius: BorderRadius.circular(12),
         border: Border.all(color: Ez.glassEdge),
       ),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
         children: [
           Text(
             label,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.center,
             style: TextStyle(
-              fontSize: 11.5,
+              fontSize: 10.5,
               fontWeight: FontWeight.w600,
               color: Colors.white.withValues(alpha: 0.85),
             ),
           ),
-          const SizedBox(height: 3),
+          const SizedBox(height: 4),
           Text(
             value,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.center,
             style: const TextStyle(
-              fontSize: 17,
+              fontSize: 15,
               fontWeight: FontWeight.w800,
               fontFeatures: EzText.tabular,
               color: Colors.white,
@@ -646,27 +631,28 @@ class _ChecklistRow extends StatelessWidget {
         : (pending ? Icons.hourglass_top_rounded : Icons.radio_button_unchecked);
     return Row(
       children: [
-        Icon(icon, size: 18, color: color),
+        Icon(icon, size: 19, color: color),
         const SizedBox(width: 10),
         Expanded(
           child: Text(
             label,
             style: const TextStyle(
-              fontSize: 13.5,
+              fontSize: 14,
               fontWeight: FontWeight.w600,
               color: Ez.ink,
             ),
           ),
         ),
-        Text(
-          status,
-          style: TextStyle(
-            fontSize: 12.5,
-            fontWeight: FontWeight.w700,
-            color: color,
-            fontFeatures: EzText.tabular,
+        if (status.isNotEmpty)
+          Text(
+            status,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: color,
+              fontFeatures: EzText.tabular,
+            ),
           ),
-        ),
       ],
     );
   }
@@ -675,13 +661,11 @@ class _ChecklistRow extends StatelessWidget {
 class _SettingsRow extends StatelessWidget {
   final IconData icon;
   final String title;
-  final String subtitle;
   final VoidCallback onTap;
 
   const _SettingsRow({
     required this.icon,
     required this.title,
-    required this.subtitle,
     required this.onTap,
   });
 
@@ -689,31 +673,20 @@ class _SettingsRow extends StatelessWidget {
   Widget build(BuildContext context) {
     return ListTile(
       onTap: onTap,
-      leading: Container(
-        width: 36,
-        height: 36,
-        decoration: BoxDecoration(
-          color: Ez.tint,
-          borderRadius: BorderRadius.circular(10),
-        ),
-        child: Icon(icon, size: 19, color: Ez.primaryDeep),
-      ),
+      dense: true,
+      visualDensity: const VisualDensity(vertical: 0.5),
+      leading: Icon(icon, size: 21, color: Ez.primaryDeep),
       title: Text(
         title,
         style: const TextStyle(
           fontSize: 14,
-          fontWeight: FontWeight.w700,
+          fontWeight: FontWeight.w600,
           color: Ez.ink,
         ),
       ),
-      subtitle: Text(
-        subtitle,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: const TextStyle(fontSize: 12, color: Ez.inkSecondary),
-      ),
       trailing: const Icon(
         Icons.chevron_right_rounded,
+        size: 20,
         color: Ez.inkMuted,
       ),
     );
