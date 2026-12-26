@@ -5,6 +5,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../logic/shift_action_resolver.dart';
 import '../../models/notification_model.dart';
 import '../../models/user_profile.dart';
+import '../../services/active_chat_tracker.dart';
 import '../../services/notification_service.dart';
 import '../../services/pending_shift_service.dart';
 import '../../services/supabase_service.dart';
@@ -13,6 +14,7 @@ import '../../widgets/cash_receipt_dialog.dart';
 import '../../widgets/earnzi_logo.dart';
 import '../../widgets/notifications_sheet.dart';
 import '../../widgets/quick_signup_sheet.dart';
+import '../../widgets/shift_chat_sheet.dart';
 import 'earnings_screen.dart';
 import 'explore_screen.dart';
 import 'my_shifts_screen.dart';
@@ -55,7 +57,7 @@ class _WorkerShellState extends State<WorkerShell> {
   RealtimeChannel? _notifChannel;
   RealtimeChannel? _earningsChannel;
   RealtimeChannel? _appsChannel;
-  StreamSubscription<({String title, String body})>? _fcmSub;
+  StreamSubscription<NotificationTapPayload>? _tapSub;
 
   int get _unreadCount => _notifications.where((n) => !n.isRead).length;
 
@@ -71,7 +73,7 @@ class _WorkerShellState extends State<WorkerShell> {
     EarnziService.instance.unsubscribeChannel(_notifChannel);
     EarnziService.instance.unsubscribeChannel(_earningsChannel);
     EarnziService.instance.unsubscribeChannel(_appsChannel);
-    _fcmSub?.cancel();
+    _tapSub?.cancel();
     super.dispose();
   }
 
@@ -109,11 +111,11 @@ class _WorkerShellState extends State<WorkerShell> {
       p.id,
       (notif) {
         if (!mounted) return;
+        // Quietly update the Notification Bell badge & Notifications Page (no intrusive banner)
         setState(() {
           _notifications = [notif, ..._notifications];
         });
         _refreshActionableCount();
-        _showLiveBanner(notif.title, notif.body, type: notif.type);
         if (notif.type == 'payment_received') {
           _checkUndismissedCashReceipts();
         }
@@ -139,10 +141,15 @@ class _WorkerShellState extends State<WorkerShell> {
       workerId: p.id,
       onChanged: _refreshActionableCount,
     );
-    _fcmSub ??= NotificationService.instance.foregroundMessages.listen((msg) {
-      if (!mounted) return;
-      _showLiveBanner(msg.title, msg.body);
-    });
+    _tapSub ??= NotificationService.instance.notificationTaps.listen(
+      _handleNotificationTap,
+    );
+    final pendingTap = NotificationService.instance.consumePendingTap();
+    if (pendingTap != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _handleNotificationTap(pendingTap);
+      });
+    }
   }
 
   Future<void> _refreshActionableCount() async {
@@ -193,63 +200,35 @@ class _WorkerShellState extends State<WorkerShell> {
     if (mounted) setState(() => _notifications = list);
   }
 
-  void _showLiveBanner(String title, String body, {String? type}) {
+  Future<void> _handleNotificationTap(NotificationTapPayload tap) async {
     if (!mounted) return;
-    final isCelebration = _isTrustCelebrationNotif(type);
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Row(
-          children: [
-            if (isCelebration) ...[
-              Icon(
-                type == 'tier_upgrade'
-                    ? Icons.workspace_premium_rounded
-                    : Icons.local_fire_department_rounded,
-                color: const Color(0xFFFDE68A),
-                size: 24,
-              ),
-              const SizedBox(width: 10),
-            ],
-            Expanded(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    style: const TextStyle(fontWeight: FontWeight.w800),
-                  ),
-                  if (body.isNotEmpty)
-                    Text(
-                      body,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 12.5),
-                    ),
-                ],
-              ),
-            ),
-          ],
-        ),
-        backgroundColor: isCelebration ? Ez.money : Ez.blue,
-        behavior: SnackBarBehavior.floating,
-        duration: Duration(seconds: isCelebration ? 6 : 4),
-        action: SnackBarAction(
-          label: isCelebration ? 'Profile' : 'View',
-          textColor: Colors.white,
-          onPressed: () {
-            if (mounted) {
-              setState(() {
-                if (isCelebration) {
-                  _index = 3;
-                } else {
-                  _index = _isPaymentNotif(type) ? 2 : 1;
-                }
-              });
-            }
-          },
-        ),
-      ),
+    if (tap.isChat) {
+      setState(() => _index = 1);
+      await _openChatByApplicationId(tap.applicationId!);
+      return;
+    }
+    setState(() {
+      if (_isTrustCelebrationNotif(tap.type)) {
+        _index = 3;
+      } else {
+        _index = _isPaymentNotif(tap.type) ? 2 : 1;
+      }
+    });
+  }
+
+  Future<void> _openChatByApplicationId(String applicationId) async {
+    if (ActiveChatTracker.isViewing(applicationId)) return;
+    final ctx = await EarnziService.instance
+        .fetchChatContextByApplicationId(applicationId);
+    if (!mounted || ctx == null || ctx.peerId.isEmpty) return;
+    if (ActiveChatTracker.isViewing(applicationId)) return;
+    await showShiftChatSheet(
+      context: context,
+      shiftId: ctx.shiftId,
+      applicationId: ctx.applicationId,
+      peerId: ctx.peerId,
+      peerName: ctx.peerName,
+      shiftTitle: ctx.shiftTitle,
     );
   }
 
@@ -259,15 +238,21 @@ class _WorkerShellState extends State<WorkerShell> {
       initialNotifications: _notifications,
       onUpdated: _loadNotifications,
       onSelectNotification: (notif) {
-        if (mounted) {
-          setState(() {
-            if (_isTrustCelebrationNotif(notif.type)) {
-              _index = 3;
-            } else {
-              _index = _isPaymentNotif(notif.type) ? 2 : 1;
-            }
-          });
+        if (!mounted) return;
+        if (notif.type == 'shift_message' &&
+            notif.applicationId != null &&
+            notif.applicationId!.isNotEmpty) {
+          setState(() => _index = 1);
+          _openChatByApplicationId(notif.applicationId!);
+          return;
         }
+        setState(() {
+          if (_isTrustCelebrationNotif(notif.type)) {
+            _index = 3;
+          } else {
+            _index = _isPaymentNotif(notif.type) ? 2 : 1;
+          }
+        });
       },
     );
   }

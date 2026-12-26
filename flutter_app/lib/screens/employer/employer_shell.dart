@@ -3,10 +3,12 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../models/notification_model.dart';
 import '../../models/user_profile.dart';
+import '../../services/active_chat_tracker.dart';
 import '../../services/notification_service.dart';
 import '../../services/supabase_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/notifications_sheet.dart';
+import '../../widgets/shift_chat_sheet.dart';
 import 'applicants_screen.dart';
 import 'crew_screen.dart';
 import 'employer_profile_screen.dart';
@@ -42,7 +44,7 @@ class _EmployerShellState extends State<EmployerShell> {
 
   List<AppNotification> _notifications = [];
   RealtimeChannel? _notifChannel;
-  StreamSubscription<({String title, String body})>? _fcmSub;
+  StreamSubscription<NotificationTapPayload>? _tapSub;
 
   int get _unreadCount => _notifications.where((n) => !n.isRead).length;
 
@@ -55,7 +57,7 @@ class _EmployerShellState extends State<EmployerShell> {
   @override
   void dispose() {
     EarnziService.instance.unsubscribeChannel(_notifChannel);
-    _fcmSub?.cancel();
+    _tapSub?.cancel();
     super.dispose();
   }
 
@@ -65,17 +67,22 @@ class _EmployerShellState extends State<EmployerShell> {
       widget.profile.id,
       (notif) {
         if (!mounted) return;
+        // Quietly update the Notification Bell badge & Notifications Page (no intrusive banner)
         setState(() {
           _notifications = [notif, ..._notifications];
           if (_index != 1) _applicantsBadgeCleared = false;
         });
-        _showLiveBanner(notif.title, notif.body, shiftId: notif.shiftId);
       },
     );
-    _fcmSub ??= NotificationService.instance.foregroundMessages.listen((msg) {
-      if (!mounted) return;
-      _showLiveBanner(msg.title, msg.body);
-    });
+    _tapSub ??= NotificationService.instance.notificationTaps.listen(
+      _handleNotificationTap,
+    );
+    final pendingTap = NotificationService.instance.consumePendingTap();
+    if (pendingTap != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _handleNotificationTap(pendingTap);
+      });
+    }
   }
 
   Future<void> _loadNotifications() async {
@@ -83,44 +90,33 @@ class _EmployerShellState extends State<EmployerShell> {
     if (mounted) setState(() => _notifications = list);
   }
 
-  void _showLiveBanner(String title, String body, {String? shiftId}) {
+  Future<void> _handleNotificationTap(NotificationTapPayload tap) async {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              title,
-              style: const TextStyle(fontWeight: FontWeight.w800),
-            ),
-            if (body.isNotEmpty)
-              Text(
-                body,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 12.5),
-              ),
-          ],
-        ),
-        backgroundColor: AppColors.primaryDark,
-        behavior: SnackBarBehavior.floating,
-        duration: const Duration(seconds: 4),
-        action: SnackBarAction(
-          label: 'View',
-          textColor: Colors.white,
-          onPressed: () {
-            if (!mounted) return;
-            setState(() {
-              if (shiftId != null && shiftId.isNotEmpty) {
-                _selectedShiftId = shiftId;
-              }
-              _index = 1;
-            });
-          },
-        ),
-      ),
+    setState(() {
+      if (tap.shiftId != null && tap.shiftId!.isNotEmpty) {
+        _selectedShiftId = tap.shiftId;
+      }
+      _index = 1;
+      _applicantsBadgeCleared = true;
+    });
+    if (tap.isChat) {
+      await _openChatByApplicationId(tap.applicationId!);
+    }
+  }
+
+  Future<void> _openChatByApplicationId(String applicationId) async {
+    if (ActiveChatTracker.isViewing(applicationId)) return;
+    final ctx = await EarnziService.instance
+        .fetchChatContextByApplicationId(applicationId);
+    if (!mounted || ctx == null || ctx.peerId.isEmpty) return;
+    if (ActiveChatTracker.isViewing(applicationId)) return;
+    await showShiftChatSheet(
+      context: context,
+      shiftId: ctx.shiftId,
+      applicationId: ctx.applicationId,
+      peerId: ctx.peerId,
+      peerName: ctx.peerName,
+      shiftTitle: ctx.shiftTitle,
     );
   }
 
@@ -136,7 +132,13 @@ class _EmployerShellState extends State<EmployerShell> {
             _selectedShiftId = notif.shiftId;
           }
           _index = 1;
+          _applicantsBadgeCleared = true;
         });
+        if (notif.type == 'shift_message' &&
+            notif.applicationId != null &&
+            notif.applicationId!.isNotEmpty) {
+          _openChatByApplicationId(notif.applicationId!);
+        }
       },
     );
   }
