@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../models/notification_model.dart';
 import '../services/supabase_service.dart';
 import '../theme/app_theme.dart';
+import 'ez_components.dart';
 
 /// Compact bell icon with unread badge used in Worker and Employer headers.
 class NotificationBellButton extends StatelessWidget {
@@ -281,35 +282,13 @@ class _NotificationsSheetState extends State<_NotificationsSheet> {
               child: CircularProgressIndicator(color: AppColors.primary),
             )
           else if (_items.isEmpty)
-            const Padding(
-              padding: EdgeInsets.all(36),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    Icons.notifications_off_outlined,
-                    size: 40,
-                    color: AppColors.textMuted,
-                  ),
-                  SizedBox(height: 10),
-                  Text(
-                    'All caught up!',
-                    style: TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  SizedBox(height: 4),
-                  Text(
-                    'Check-in requests, confirmations, and backup shift alerts appear here in realtime.',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      color: AppColors.textSecondary,
-                    ),
-                  ),
-                ],
-              ),
+            EzEmptyState(
+              icon: Icons.notifications_none_rounded,
+              headline: 'You’re all caught up.',
+              subtitle:
+                  'Shift confirmations, check-in updates, and payout notices appear here in realtime.',
+              actionLabel: 'Back to Home',
+              onAction: () => Navigator.pop(context),
             )
           else
             Flexible(

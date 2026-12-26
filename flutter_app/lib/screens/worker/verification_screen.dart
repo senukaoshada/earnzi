@@ -1,15 +1,18 @@
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import '../../models/user_profile.dart';
 import '../../services/r2_storage_service.dart';
 import '../../services/supabase_service.dart';
 import '../../theme/app_theme.dart';
 
-/// ID Verification Screen:
-/// - NIC Front + NIC Back required (NO selfie required!)
-/// - Optional University Student ID (for Workers) or Business Registration BR (for Employers)
-/// - Permanently stored privately in Cloudflare R2 `earnzi-private` (Admin-only access)
+/// ID Verification Screen (PDPA-ready for 1 Jan 2027 rules):
+/// - Plain-language Privacy Notice before NIC upload (purpose, legal basis,
+///   private storage behind short-lived authenticated links, logged admin access)
+/// - Explicit consent checkbox recorded before upload
+/// - NIC Front + NIC Back required (NO selfie required)
+/// - Optional University Student ID (Workers) or Business Registration BR (Employers)
 class VerificationScreen extends StatefulWidget {
   final UserProfile profile;
   const VerificationScreen({super.key, required this.profile});
@@ -28,6 +31,7 @@ class _VerificationScreenState extends State<VerificationScreen> {
   Uint8List? _extraDocBytes; // Uni Student ID or Business BR
   bool _isUniStudent = false;
   String _employerType = 'business';
+  bool _pdpaConsentAccepted = false;
   bool _submitting = false;
 
   @override
@@ -65,11 +69,21 @@ class _VerificationScreenState extends State<VerificationScreen> {
   }
 
   Future<void> _submit() async {
+    if (!_pdpaConsentAccepted) {
+      HapticFeedback.vibrate();
+      _msg(
+        'Please confirm that you understand the NIC Privacy Notice before uploading.',
+        isError: true,
+      );
+      return;
+    }
     if (_nicNumberCtrl.text.trim().length < 9) {
+      HapticFeedback.vibrate();
       _msg('Please enter your valid Sri Lankan NIC number.', isError: true);
       return;
     }
     if (_nicFrontBytes == null || _nicBackBytes == null) {
+      HapticFeedback.vibrate();
       _msg('Please upload both NIC Front and NIC Back photos.', isError: true);
       return;
     }
@@ -114,9 +128,11 @@ class _VerificationScreenState extends State<VerificationScreen> {
       );
 
       if (!mounted) return;
-      _msg('Verification submitted! Admin will approve shortly.');
+      HapticFeedback.mediumImpact();
+      _msg('Verification submitted! Our team will review your documents shortly.');
       Navigator.pop(context, true);
     } catch (e) {
+      HapticFeedback.vibrate();
       _msg('Submission failed: $e', isError: true);
     } finally {
       if (mounted) setState(() => _submitting = false);
@@ -144,28 +160,80 @@ class _VerificationScreenState extends State<VerificationScreen> {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          // PDPA Plain-Language Privacy Notice (Sri Lanka Personal Data Protection Act)
           Container(
-            padding: const EdgeInsets.all(14),
+            padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
-              color: AppColors.primarySoft,
-              borderRadius: BorderRadius.circular(14),
+              color: AppColors.surface,
+              borderRadius: BorderRadius.circular(16),
               border: Border.all(color: AppColors.primaryBorder),
             ),
-            child: const Row(
+            child: const Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Icon(Icons.lock_outline_rounded, color: AppColors.primaryDark),
-                SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    'Your NIC documents are encrypted and stored privately for safety & verification only. They are never shown publicly.',
-                    style: TextStyle(
-                      fontSize: 12.5,
+                Row(
+                  children: [
+                    Icon(
+                      Icons.privacy_tip_outlined,
                       color: AppColors.primaryDark,
-                      fontWeight: FontWeight.w500,
+                      size: 20,
                     ),
+                    SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'NIC Privacy Notice (PDPA Sri Lanka)',
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w800,
+                          color: AppColors.textPrimary,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                SizedBox(height: 8),
+                Text(
+                  '• Why we collect this: To verify your identity and protect workers and employers from fraud before your first booking.\n'
+                  '• Legal basis: Your explicit consent and safety verification required to use EarnZI.\n'
+                  '• How it is protected: Stored in private encrypted storage behind authenticated access. Never shown publicly. Every admin view is watermarked and logged.\n'
+                  '• Your rights: You may request access, correction, or account data review by contacting EarnZI support.',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    color: AppColors.textSecondary,
+                    height: 1.5,
                   ),
                 ),
               ],
+            ),
+          ),
+          const SizedBox(height: 12),
+
+          // Explicit PDPA Consent Checkbox
+          Container(
+            decoration: BoxDecoration(
+              color: AppColors.surface,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: _pdpaConsentAccepted
+                    ? AppColors.primary
+                    : AppColors.border,
+              ),
+            ),
+            child: CheckboxListTile(
+              value: _pdpaConsentAccepted,
+              onChanged: (v) =>
+                  setState(() => _pdpaConsentAccepted = v ?? false),
+              activeColor: AppColors.primary,
+              controlAffinity: ListTileControlAffinity.leading,
+              title: const Text(
+                'I consent to EarnZI securely storing and reviewing my NIC documents solely for identity verification and platform safety.',
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.textPrimary,
+                  height: 1.4,
+                ),
+              ),
             ),
           ),
           const SizedBox(height: 16),
@@ -211,7 +279,8 @@ class _VerificationScreenState extends State<VerificationScreen> {
                 'University Student Badge (Optional)',
                 style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5),
               ),
-              subtitle: const Text('Employers love hiring verified uni students'),
+              subtitle:
+                  const Text('Employers love hiring verified uni students'),
               value: _isUniStudent,
               onChanged: (v) => setState(() => _isUniStudent = v),
             ),
@@ -277,19 +346,21 @@ class _VerificationScreenState extends State<VerificationScreen> {
           ],
 
           const SizedBox(height: 24),
-          SizedBox(
-            height: 52,
-            child: ElevatedButton(
-              onPressed: _submitting ? null : _submit,
-              child: _submitting
-                  ? const SizedBox(
-                      width: 22,
-                      height: 22,
-                      child: CircularProgressIndicator(
-                          color: Colors.white, strokeWidth: 2.5),
-                    )
-                  : const Text('Submit for Verification'),
+          ElevatedButton(
+            onPressed: _submitting ? null : _submit,
+            style: ElevatedButton.styleFrom(
+              minimumSize: const Size(double.infinity, 52),
             ),
+            child: _submitting
+                ? const SizedBox(
+                    width: 22,
+                    height: 22,
+                    child: CircularProgressIndicator(
+                      color: Colors.white,
+                      strokeWidth: 2.5,
+                    ),
+                  )
+                : const Text('Submit for Verification'),
           ),
         ],
       ),
@@ -314,13 +385,13 @@ class _DocUploadBox extends StatelessWidget {
       onTap: onTap,
       borderRadius: BorderRadius.circular(14),
       child: Container(
-        height: 130,
+        height: 132,
         decoration: BoxDecoration(
           color: AppColors.surface,
           borderRadius: BorderRadius.circular(14),
           border: Border.all(
             color: bytes != null ? AppColors.primary : AppColors.border,
-            width: bytes != null ? 1.8 : 1,
+            width: bytes != null ? 1.8 : 1.2,
           ),
         ),
         child: bytes != null
@@ -339,8 +410,11 @@ class _DocUploadBox extends StatelessWidget {
                           color: AppColors.primary,
                           shape: BoxShape.circle,
                         ),
-                        child: const Icon(Icons.check,
-                            size: 14, color: Colors.white),
+                        child: const Icon(
+                          Icons.check_rounded,
+                          size: 14,
+                          color: Colors.white,
+                        ),
                       ),
                     ),
                   ],
@@ -349,16 +423,22 @@ class _DocUploadBox extends StatelessWidget {
             : Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  const Icon(Icons.upload_file_rounded,
-                      size: 30, color: AppColors.primary),
+                  const Icon(
+                    Icons.upload_file_rounded,
+                    size: 30,
+                    color: AppColors.primary,
+                  ),
                   const SizedBox(height: 6),
-                  Text(
-                    title,
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w600,
-                      color: AppColors.textPrimary,
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                    child: Text(
+                      title,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.textPrimary,
+                      ),
                     ),
                   ),
                   const Text(

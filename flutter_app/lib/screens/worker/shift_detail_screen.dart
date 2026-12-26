@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import '../../models/shift_model.dart';
@@ -6,14 +7,18 @@ import '../../models/user_profile.dart';
 import '../../services/map_launcher_service.dart';
 import '../../services/supabase_service.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/ez_components.dart';
 import '../../widgets/quick_signup_sheet.dart';
 import '../../widgets/shift_card.dart';
 import '../../widgets/trust_badges.dart';
 import '../../widgets/verified_badge.dart';
 
-/// Shift Details Screen with exact OpenStreetMap destination preview,
-/// free "Open in Maps / Get Directions" action, guest quick sign-up prompt,
-/// and atomic slot booking.
+/// Shift Details & Map Sheet:
+/// - Physical shifts with coordinates use a DraggableScrollableSheet (0.3 / 0.6 / 0.9)
+///   over an interactive OpenStreetMap view:
+///   collapsed shows venue, distance, time, pay; expanded adds landmark, meals,
+///   transport, dress code/requirements & secondary "Open in Maps" button.
+/// - Sticky action bar above SafeArea.
 class ShiftDetailScreen extends StatefulWidget {
   final ShiftModel shift;
   final bool alreadyApplied;
@@ -73,13 +78,16 @@ class _ShiftDetailScreenState extends State<ShiftDetailScreen> {
       return;
     }
 
+    HapticFeedback.selectionClick();
     setState(() => _submitting = true);
     try {
       final res = await EarnziService.instance.bookShiftSlot(_shift.id);
       if (!mounted) return;
+      HapticFeedback.mediumImpact();
       final autoBooked = res['auto_booked'] == true;
       final showNudge = res['instant_book_nudge'] == true;
-      final shiftsNeeded = (res['shifts_needed_for_gold'] as num?)?.toInt() ?? 10;
+      final shiftsNeeded =
+          (res['shifts_needed_for_gold'] as num?)?.toInt() ?? 10;
       final nextFilled = (res['slots_filled'] as num?)?.toInt() ??
           (autoBooked ? _shift.slotsFilled + 1 : _shift.slotsFilled);
       final nextStatus = res['status']?.toString() ??
@@ -95,8 +103,8 @@ class _ShiftDetailScreenState extends State<ShiftDetailScreen> {
             'Instant Booked! Your slot is confirmed immediately — check My Shifts.';
       } else if (showNudge) {
         snackMsg = shiftsNeeded > 0
-            ? 'Applied to Pending Review! Complete $shiftsNeeded more shift${shiftsNeeded == 1 ? '' : 's'} with 90%+ Reliability to unlock Gold Tier & Instant Booking.'
-            : 'Applied to Pending Review! Maintain 90%+ Reliability to unlock Gold Tier & Instant Booking.';
+            ? 'Applied to Pending Review! Complete $shiftsNeeded more shift${shiftsNeeded == 1 ? '' : 's'} with 90%+ Reliability to unlock Gold Tier.'
+            : 'Applied to Pending Review! Maintain 90%+ Reliability to unlock Gold Tier.';
       } else {
         snackMsg =
             'Application sent! You will be notified once the employer accepts you.';
@@ -104,27 +112,26 @@ class _ShiftDetailScreenState extends State<ShiftDetailScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(snackMsg),
-          backgroundColor: autoBooked ? AppColors.emerald : AppColors.primaryDark,
+          backgroundColor: autoBooked ? Ez.money : Ez.primaryDeep,
           behavior: SnackBarBehavior.floating,
           duration: Duration(seconds: showNudge ? 5 : 4),
         ),
       );
       Navigator.pop(context, true);
     } catch (e) {
+      HapticFeedback.vibrate();
       if (!mounted) return;
       setState(() => _submitting = false);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(e.toString().replaceFirst('Exception: ', '')),
-          backgroundColor: AppColors.danger,
+          backgroundColor: Ez.danger,
           behavior: SnackBarBehavior.floating,
         ),
       );
     }
   }
 
-  /// Launches Google Maps (Android/Web) or Google/Apple Maps (iPhone) directly
-  /// to exact `lat, lng` coordinates with zero paid API keys required.
   Future<void> _openInMapsGetDirections() async {
     await MapLauncherService.openShiftDirections(context, _shift);
   }
@@ -134,20 +141,22 @@ class _ShiftDetailScreenState extends State<ShiftDetailScreen> {
     showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Report Suspicious Shift'),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: const Text('Report Suspicious Shift', style: EzText.title),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text(
+            Text(
               'Jobs asking for registration fees or deposits are strictly banned on EarnZI.',
-              style: TextStyle(fontSize: 13, color: AppColors.textSecondary),
+              style: EzText.body.copyWith(color: Ez.inkSecondary),
             ),
             const SizedBox(height: 12),
             TextField(
               controller: reasonCtrl,
               maxLines: 3,
               decoration: const InputDecoration(
+                labelText: 'Reason',
                 hintText: 'Describe the issue...',
               ),
             ),
@@ -158,8 +167,8 @@ class _ShiftDetailScreenState extends State<ShiftDetailScreen> {
             onPressed: () => Navigator.pop(ctx),
             child: const Text('Cancel'),
           ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: AppColors.danger),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Ez.danger),
             onPressed: () async {
               if (reasonCtrl.text.trim().isEmpty) return;
               Navigator.pop(ctx);
@@ -169,8 +178,10 @@ class _ShiftDetailScreenState extends State<ShiftDetailScreen> {
                 ScaffoldMessenger.of(context).showSnackBar(
                   const SnackBar(
                     content: Text(
-                      'Report submitted. Thank you for keeping EarnZI safe!',
+                      'Report submitted. Thank you for keeping EarnZI safe.',
                     ),
+                    backgroundColor: Ez.primaryDeep,
+                    behavior: SnackBarBehavior.floating,
                   ),
                 );
               }
@@ -187,18 +198,218 @@ class _ShiftDetailScreenState extends State<ShiftDetailScreen> {
     });
   }
 
+  Widget _buildDetailContent(ShiftModel s, {ScrollController? controller}) {
+    final content = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        // Header: Category tile + Title + Venue/Distance + Emerald Pay
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            EzCategoryTile(
+              category: s.category,
+              workMode: s.workMode,
+              size: 48,
+            ),
+            const SizedBox(width: Ez.s12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(s.title, style: EzText.title),
+                  const SizedBox(height: 3),
+                  Text(
+                    s.distanceKm != null
+                        ? '${s.venueName} • ${ShiftCard.formatDistance(s.distanceKm!)} away'
+                        : '${s.venueName} • ${s.city}',
+                    style: const TextStyle(
+                      fontSize: 13.5,
+                      color: Ez.inkSecondary,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: Ez.s8),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Text(
+                  Formatters.lkr(s.payAmount),
+                  softWrap: false,
+                  style: EzText.moneyInline.copyWith(fontSize: 20),
+                ),
+                Text(
+                  '${Formatters.lkr(s.hourlyRate)}/hr',
+                  softWrap: false,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: Ez.inkMuted,
+                    fontWeight: FontWeight.w600,
+                    fontFeatures: EzText.tabular,
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+        const SizedBox(height: Ez.s12),
+
+        // Time & Slots Summary Row
+        Row(
+          children: [
+            const Icon(
+              Icons.access_time_rounded,
+              size: 16,
+              color: Ez.inkSecondary,
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                '${Formatters.shortDate(s.shiftDate)} • ${Formatters.cleanTimeText(s.startTime)} – ${Formatters.cleanTimeText(s.endTime)}',
+                style: const TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w600,
+                  color: Ez.ink,
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: Ez.s8),
+
+        // Compact Status & Verification Badges
+        Wrap(
+          spacing: 8,
+          runSpacing: 6,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            if (s.isUrgent) const EzUrgentChip(),
+            if (s.isInstantBook) const InstantBookBadge(compact: false),
+            if (s.employerVerified)
+              VerifiedPartnerLabel(label: 'Verified • ${s.employerName}'),
+            SoftPill(
+              text: s.isFull
+                  ? 'Full'
+                  : '${s.slotsRemaining} of ${s.slotsTotal} slots open',
+              bgColor: s.isFull || s.isLowSlots ? Ez.dangerSoft : Ez.tint,
+              textColor:
+                  s.isFull || s.isLowSlots ? Ez.danger : Ez.primaryDeep,
+            ),
+          ],
+        ),
+
+        const SizedBox(height: Ez.s16),
+        const Divider(color: Ez.divider),
+        const SizedBox(height: Ez.s12),
+
+        // Landmark / Address + Secondary "Open in Maps"
+        if (s.workMode == 'physical') ...[
+          if (s.address.isNotEmpty) ...[
+            const Text('Landmark & Address', style: EzText.cardTitle),
+            const SizedBox(height: 4),
+            Text(
+              s.address,
+              style: EzText.body.copyWith(color: Ez.inkSecondary),
+            ),
+            const SizedBox(height: Ez.s12),
+          ],
+          OutlinedButton.icon(
+            onPressed: _openInMapsGetDirections,
+            icon: const Icon(Icons.directions_rounded, size: 18),
+            label: const Text('Open in Maps'),
+          ),
+          const SizedBox(height: Ez.s16),
+        ],
+
+        // Perks: Transport, Meals, Direct Payout info
+        const Text('Perks & Payout', style: EzText.cardTitle),
+        const SizedBox(height: Ez.s8),
+        if (s.mealsIncluded)
+          const _PerkRow(
+            icon: Icons.restaurant_rounded,
+            label: 'Meals provided during shift',
+          ),
+        if (s.transportAllowance)
+          const _PerkRow(
+            icon: Icons.directions_car_rounded,
+            label: 'Transport allowance included',
+          ),
+        if (s.workMode == 'online')
+          const _PerkRow(
+            icon: Icons.laptop_mac_rounded,
+            label: 'Remote shift (Start Work & Submit Work in-app)',
+          ),
+        const _PerkRow(
+          icon: Icons.payments_outlined,
+          label: 'Direct payout via Cash or Bank Transfer once hours are approved',
+        ),
+
+        const SizedBox(height: Ez.s16),
+        const Text('Shift Details', style: EzText.cardTitle),
+        const SizedBox(height: 6),
+        Text(
+          s.description.isEmpty
+              ? 'Assist our team with shift duties smoothly and professionally.'
+              : s.description,
+          style: EzText.body.copyWith(color: Ez.inkSecondary),
+        ),
+        const SizedBox(height: Ez.s16),
+
+        const Text('Dress Code & Requirements', style: EzText.cardTitle),
+        const SizedBox(height: 6),
+        Text(
+          s.requirements.isEmpty
+              ? 'Neat casual attire, punctual arrival, and friendly attitude.'
+              : s.requirements,
+          style: EzText.body.copyWith(color: Ez.inkSecondary),
+        ),
+        const SizedBox(height: 32),
+      ],
+    );
+
+    if (controller == null) {
+      return SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(20, 16, 20, 32),
+        child: content,
+      );
+    }
+
+    return ListView(
+      controller: controller,
+      padding: const EdgeInsets.fromLTRB(20, 10, 20, 32),
+      children: [
+        Center(
+          child: Container(
+            width: 40,
+            height: 4,
+            margin: const EdgeInsets.only(bottom: 14),
+            decoration: BoxDecoration(
+              color: Ez.divider,
+              borderRadius: BorderRadius.circular(2),
+            ),
+          ),
+        ),
+        content,
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final s = _shift;
+    final showInteractiveMapSheet =
+        s.workMode == 'physical' && s.hasCoordinates;
 
     return Scaffold(
-      backgroundColor: AppColors.surface,
+      backgroundColor: Ez.canvas,
       appBar: AppBar(
         title: const Text('Shift Details'),
         centerTitle: true,
         actions: [
           IconButton(
-            tooltip: 'Report Scam',
+            tooltip: 'Report suspicious post',
             onPressed: () {
               if (widget.isGuest || !EarnziService.instance.isLoggedIn) {
                 _promptGuestAuth();
@@ -206,11 +417,10 @@ class _ShiftDetailScreenState extends State<ShiftDetailScreen> {
               }
               _reportShiftDialog();
             },
-            icon:
-                const Icon(Icons.flag_outlined, color: AppColors.textSecondary),
+            icon: const Icon(Icons.flag_outlined, color: Ez.inkSecondary),
           ),
           IconButton(
-            tooltip: 'Save Shift',
+            tooltip: 'Save shift',
             onPressed: () async {
               if (widget.isGuest || !EarnziService.instance.isLoggedIn) {
                 await _promptGuestAuth();
@@ -221,331 +431,121 @@ class _ShiftDetailScreenState extends State<ShiftDetailScreen> {
             },
             icon: Icon(
               _saved ? Icons.bookmark_rounded : Icons.bookmark_border_rounded,
-              color: _saved ? AppColors.primary : AppColors.textPrimary,
+              color: _saved ? Ez.primary : Ez.ink,
             ),
           ),
         ],
       ),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(20, 12, 20, 100),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              s.title,
-              style: const TextStyle(
-                fontSize: 22,
-                fontWeight: FontWeight.w800,
-                color: AppColors.textPrimary,
-              ),
-            ),
-            const SizedBox(height: 6),
-            Text(
-              '${s.venueName}${s.address.isNotEmpty ? ' • ${s.address}' : ''}',
-              style: const TextStyle(
-                fontSize: 13.5,
-                color: AppColors.textSecondary,
-              ),
-            ),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 6,
-              crossAxisAlignment: WrapCrossAlignment.center,
+      body: showInteractiveMapSheet
+          ? Stack(
               children: [
-                if (s.isInstantBook) const InstantBookBadge(compact: false),
-                if (s.employerVerified)
-                  VerifiedPartnerLabel(
-                    label: 'Verified Partner • ${s.employerName}',
-                  ),
-                if (s.distanceKm != null)
-                  Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: ShiftCard.distanceStyle(s.distanceKm!).bg,
-                      borderRadius: BorderRadius.circular(8),
+                // Full Map Backdrop
+                Positioned.fill(
+                  child: FlutterMap(
+                    options: MapOptions(
+                      initialCenter: LatLng(s.lat!, s.lng!),
+                      initialZoom: 15.6,
                     ),
-                    child: Text(
-                      '${ShiftCard.formatDistance(s.distanceKm!)} away',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        color: ShiftCard.distanceStyle(s.distanceKm!).fg,
+                    children: [
+                      TileLayer(
+                        urlTemplate:
+                            'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                        userAgentPackageName: 'com.earnzi.earnzi',
                       ),
-                    ),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 18),
-
-            // Big LKR Pay & Live Slots
-            Text(
-              Formatters.lkr(s.payAmount),
-              style: const TextStyle(
-                fontSize: 28,
-                fontWeight: FontWeight.w900,
-                color: AppColors.primaryDark,
-                letterSpacing: -0.5,
-              ),
-            ),
-            const SizedBox(height: 2),
-            Text(
-              '${s.durationHours.toStringAsFixed(s.durationHours % 1 == 0 ? 0 : 1)} Hours (${Formatters.lkr(s.hourlyRate)}/hr) • ${s.isFull ? 'FULL' : '${s.slotsRemaining} of ${s.slotsTotal} slots remaining'}',
-              style: TextStyle(
-                fontSize: 13.5,
-                color: s.isFull || s.isLowSlots
-                    ? AppColors.danger
-                    : AppColors.textSecondary,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            const SizedBox(height: 12),
-
-            Row(
-              children: [
-                const Icon(Icons.access_time_rounded,
-                    size: 18, color: AppColors.textSecondary),
-                const SizedBox(width: 8),
-                Text(
-                  '${Formatters.shortDate(s.shiftDate)}, ${s.startTime} - ${s.endTime}',
-                  style: const TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                    color: AppColors.textPrimary,
-                  ),
-                ),
-              ],
-            ),
-
-            if (s.isInstantBook) ...[
-              const SizedBox(height: 12),
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: AppColors.emeraldSoft,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: const Color(0xFFA7F3D0)),
-                ),
-                child: const Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Icon(
-                      Icons.bolt_rounded,
-                      size: 18,
-                      color: Color(0xFF047857),
-                    ),
-                    SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        'Instant Book enabled: Gold & Pro workers are confirmed automatically. Silver, Bronze & New workers can still apply normally into Pending Review.',
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          height: 1.35,
-                          fontWeight: FontWeight.w600,
-                          color: Color(0xFF047857),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-
-            if (s.isUrgent) ...[
-              const SizedBox(height: 12),
-              SoftPill.urgent('Urgent Shift'),
-            ],
-
-            const SizedBox(height: 16),
-
-            // Perks & Allowances (only when available)
-            if (s.mealsIncluded)
-              const _PerkRow(
-                  icon: Icons.restaurant_rounded, label: 'Meals Provided'),
-            if (s.transportAllowance)
-              const _PerkRow(
-                  icon: Icons.directions_car_rounded,
-                  label: 'Transport Allowance'),
-            if (s.instantPayout)
-              const _PerkRow(
-                  icon: Icons.bolt_rounded, label: 'Instant Payout'),
-            if (s.workMode == 'online')
-              const _PerkRow(
-                  icon: Icons.laptop_mac_rounded, label: 'Online / Remote Work'),
-
-            const SizedBox(height: 16),
-
-            // Exact Destination OSM Map Preview + Free "Open in Maps / Get Directions"
-            if (s.workMode == 'physical') ...[
-              const Text(
-                'Exact Workplace Location',
-                style: TextStyle(
-                  fontSize: 15.5,
-                  fontWeight: FontWeight.w800,
-                  color: AppColors.textPrimary,
-                ),
-              ),
-              const SizedBox(height: 8),
-              Container(
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: AppColors.border),
-                  color: AppColors.background,
-                ),
-                clipBehavior: Clip.antiAlias,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    if (s.hasCoordinates)
-                      SizedBox(
-                        height: 165,
-                        child: FlutterMap(
-                          options: MapOptions(
-                            initialCenter: LatLng(s.lat!, s.lng!),
-                            initialZoom: 15.8,
-                            interactionOptions: const InteractionOptions(
-                              flags: InteractiveFlag.none,
+                      MarkerLayer(
+                        markers: [
+                          Marker(
+                            point: LatLng(s.lat!, s.lng!),
+                            width: 48,
+                            height: 48,
+                            alignment: Alignment.topCenter,
+                            child: const Icon(
+                              Icons.location_pin,
+                              size: 46,
+                              color: Ez.primary,
                             ),
-                            onTap: (_, __) => _openInMapsGetDirections(),
-                          ),
-                          children: [
-                            TileLayer(
-                              urlTemplate:
-                                  'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                              userAgentPackageName: 'com.earnzi.earnzi',
-                            ),
-                            MarkerLayer(
-                              markers: [
-                                Marker(
-                                  point: LatLng(s.lat!, s.lng!),
-                                  width: 44,
-                                  height: 44,
-                                  alignment: Alignment.topCenter,
-                                  child: const Icon(
-                                    Icons.location_pin,
-                                    size: 42,
-                                    color: AppColors.primary,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
-                      ),
-                    Padding(
-                      padding: const EdgeInsets.all(12),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          if (s.hasCoordinates)
-                            Padding(
-                              padding: const EdgeInsets.only(bottom: 8),
-                              child: Text(
-                                '${s.venueName} (${s.lat!.toStringAsFixed(5)}, ${s.lng!.toStringAsFixed(5)})',
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                  color: AppColors.textSecondary,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ),
-                          OutlinedButton.icon(
-                            onPressed: _openInMapsGetDirections,
-                            style: OutlinedButton.styleFrom(
-                              foregroundColor: AppColors.primaryDark,
-                              side: const BorderSide(
-                                  color: AppColors.primaryBorder),
-                              backgroundColor: AppColors.primarySoft,
-                            ),
-                            icon: const Icon(Icons.directions_rounded, size: 19),
-                            label: const Text('Open in Maps / Get Directions'),
                           ),
                         ],
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
-              const SizedBox(height: 22),
-            ],
 
-            const Text(
-              'Job Description',
-              style: TextStyle(
-                fontSize: 16,
-                fontWeight: FontWeight.w800,
-                color: AppColors.textPrimary,
-              ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              s.description.isEmpty
-                  ? 'Assist our team with shift duties smoothly and professionally.'
-                  : s.description,
-              style: const TextStyle(
-                fontSize: 14,
-                height: 1.5,
-                color: AppColors.textSecondary,
-              ),
-            ),
-            const SizedBox(height: 18),
-
-            const Text(
-              'Requirements',
-              style: TextStyle(
-                fontSize: 16,
-                fontWeight: FontWeight.w800,
-                color: AppColors.textPrimary,
-              ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              s.requirements.isEmpty
-                  ? 'Punctual, reliable, and friendly attitude.'
-                  : s.requirements,
-              style: const TextStyle(
-                fontSize: 14,
-                height: 1.5,
-                color: AppColors.textSecondary,
-              ),
-            ),
-          ],
-        ),
-      ),
-      bottomNavigationBar: SafeArea(
-        child: Container(
-          padding: const EdgeInsets.fromLTRB(20, 12, 20, 14),
-          decoration: const BoxDecoration(
-            color: AppColors.surface,
-            border: Border(top: BorderSide(color: AppColors.border)),
-          ),
-          child: SizedBox(
-            height: 52,
-            child: ElevatedButton(
-              onPressed: (_applied || s.isFull || _submitting) ? null : _apply,
-              style: s.isFull && !_applied
-                  ? ElevatedButton.styleFrom(
-                      disabledBackgroundColor: AppColors.dangerSoft,
-                      disabledForegroundColor: AppColors.danger,
-                    )
-                  : null,
-              child: _submitting
-                  ? const SizedBox(
-                      width: 22,
-                      height: 22,
-                      child: CircularProgressIndicator(
-                          color: Colors.white, strokeWidth: 2.5),
-                    )
-                  : Text(
-                      _applied
-                          ? 'Applied ✓'
-                          : (s.isFull ? 'Shift FULL' : 'One-Tap Apply'),
-                      style: const TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w700,
+                // DraggableScrollableSheet at 0.3, 0.6, 0.9
+                DraggableScrollableSheet(
+                  initialChildSize: 0.6,
+                  minChildSize: 0.3,
+                  maxChildSize: 0.9,
+                  snap: true,
+                  snapSizes: const [0.3, 0.6, 0.9],
+                  builder: (ctx, scrollCtrl) => Container(
+                    decoration: const BoxDecoration(
+                      color: Ez.surface,
+                      borderRadius: BorderRadius.vertical(
+                        top: Radius.circular(Ez.rSheet),
                       ),
+                      boxShadow: Ez.e3,
                     ),
+                    child: _buildDetailContent(s, controller: scrollCtrl),
+                  ),
+                ),
+              ],
+            )
+          : Container(
+              color: Ez.surface,
+              child: _buildDetailContent(s),
+            ),
+      // Sticky Action Bar above SafeArea
+      bottomNavigationBar: Container(
+        decoration: const BoxDecoration(
+          color: Ez.surface,
+          border: Border(top: BorderSide(color: Ez.divider)),
+          boxShadow: Ez.e2,
+        ),
+        child: SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+            child: Row(
+              children: [
+                if (s.workMode == 'physical') ...[
+                  OutlinedButton.icon(
+                    onPressed: _openInMapsGetDirections,
+                    icon: const Icon(Icons.directions_rounded, size: 18),
+                    label: const Text('Maps'),
+                  ),
+                  const SizedBox(width: 10),
+                ],
+                Expanded(
+                  child: FilledButton(
+                    onPressed:
+                        (_applied || s.isFull || _submitting) ? null : _apply,
+                    style: s.isFull && !_applied
+                        ? FilledButton.styleFrom(
+                            disabledBackgroundColor: Ez.dangerSoft,
+                            disabledForegroundColor: Ez.danger,
+                            minimumSize: const Size(double.infinity, 50),
+                          )
+                        : FilledButton.styleFrom(
+                            minimumSize: const Size(double.infinity, 50),
+                          ),
+                    child: _submitting
+                        ? const SizedBox(
+                            width: 22,
+                            height: 22,
+                            child: CircularProgressIndicator(
+                              color: Colors.white,
+                              strokeWidth: 2.4,
+                            ),
+                          )
+                        : Text(
+                            _applied
+                                ? 'Applied'
+                                : (s.isFull ? 'Shift Full' : 'Apply for Shift'),
+                          ),
+                  ),
+                ),
+              ],
             ),
           ),
         ),
@@ -565,15 +565,18 @@ class _PerkRow extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(icon, size: 18, color: AppColors.primary),
+          Icon(icon, size: 18, color: Ez.primaryDeep),
           const SizedBox(width: 10),
-          Text(
-            label,
-            style: const TextStyle(
-              fontSize: 14,
-              fontWeight: FontWeight.w600,
-              color: AppColors.textPrimary,
+          Expanded(
+            child: Text(
+              label,
+              style: const TextStyle(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w500,
+                color: Ez.ink,
+              ),
             ),
           ),
         ],

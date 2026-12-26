@@ -1,110 +1,175 @@
 import 'package:flutter/material.dart';
+import 'ez_tokens.dart';
 
-/// Exact EarnZI Royal Blue Design System matching the approved mockups & logo.
+export 'ez_tokens.dart';
+
+/// Compatibility aliases backed directly by [Ez] design system tokens.
 class AppColors {
-  static const Color primary = Color(0xFF2563EB); // Vibrant Royal Blue
-  static const Color primaryDark = Color(0xFF1D4ED8);
-  static const Color primarySoft = Color(0xFFEFF6FF); // Soft Blue pill background
+  static const Color primary = Ez.primary;
+  static const Color primaryDark = Ez.primaryDeep;
+  static const Color primarySoft = Ez.tint;
   static const Color primaryBorder = Color(0xFFBFDBFE);
 
-  static const Color background = Color(0xFFF8FAFC); // Crisp cool light background
-  static const Color surface = Color(0xFFFFFFFF); // Crisp white cards
-  static const Color border = Color(0xFFE5E9EF);
+  static const Color background = Ez.canvas;
+  static const Color surface = Ez.surface;
+  static const Color border = Ez.divider;
+  static const Color controlBorder = Ez.controlBorder;
 
-  static const Color textPrimary = Color(0xFF0F172A); // Deep navy-charcoal
-  static const Color textSecondary = Color(0xFF64748B); // Slate gray
-  static const Color textMuted = Color(0xFF94A3B8);
+  static const Color textPrimary = Ez.ink;
+  static const Color textSecondary = Ez.inkSecondary;
+  static const Color textMuted = Ez.inkMuted;
 
-  static const Color urgentBg = Color(0xFFFEF3C7); // Warm cream pill
-  static const Color urgentText = Color(0xFFB45309); // Amber text
-  static const Color starGold = Color(0xFFF59E0B);
+  static const Color urgentBg = Ez.warningSoft;
+  static const Color urgentText = Ez.warningFg;
+  static const Color starGold = Ez.warning;
 
-  static const Color emerald = Color(0xFF10B981); // Nearby < 5 km & confirmed pin
-  static const Color emeraldSoft = Color(0xFFECFDF5);
-  static const Color amber = Color(0xFFF59E0B); // Low slots / > 15 km accent
-  static const Color amberSoft = Color(0xFFFFFBEB);
+  static const Color emerald = Ez.money;
+  static const Color emeraldSoft = Ez.moneySoft;
+  static const Color amber = Ez.warning;
+  static const Color amberSoft = Ez.warningSoft;
 
-  static const Color danger = Color(0xFFEF4444);
-  static const Color dangerSoft = Color(0xFFFEE2E2);
-  static const Color uniBlue = Color(0xFF4F46E5); // Crisp Indigo for Uni Student badge
-  static const Color uniBlueSoft = Color(0xFFEEF2FF);
+  static const Color danger = Ez.danger;
+  static const Color dangerSoft = Ez.dangerSoft;
+  static const Color uniBlue = Ez.indigo;
+  static const Color uniBlueSoft = Ez.tint;
 }
 
 class AppTheme {
   static ThemeData get lightTheme {
+    final scheme = ColorScheme.fromSeed(
+      seedColor: Ez.primary,
+      brightness: Brightness.light,
+    ).copyWith(
+      primary: Ez.primary,
+      onPrimary: Colors.white,
+      secondary: Ez.indigo,
+      surface: Ez.surface,
+      error: Ez.danger,
+      onError: Colors.white,
+    );
+
     return ThemeData(
       useMaterial3: true,
       brightness: Brightness.light,
-      scaffoldBackgroundColor: AppColors.background,
-      colorScheme: ColorScheme.fromSeed(
-        seedColor: AppColors.primary,
-        primary: AppColors.primary,
-        surface: AppColors.surface,
-      ),
+      fontFamily: 'PlusJakartaSans',
+      fontFamilyFallback: const ['NotoSansSinhala', 'NotoSansTamil'],
+      scaffoldBackgroundColor: Ez.canvas,
+      colorScheme: scheme,
+      extensions: const [EzColors.light],
+      dividerColor: Ez.divider,
       appBarTheme: const AppBarTheme(
-        backgroundColor: AppColors.surface,
-        foregroundColor: AppColors.textPrimary,
+        backgroundColor: Ez.surface,
+        foregroundColor: Ez.ink,
         elevation: 0,
         scrolledUnderElevation: 0.5,
         centerTitle: false,
         titleTextStyle: TextStyle(
-          color: AppColors.textPrimary,
-          fontSize: 18,
+          fontFamily: 'PlusJakartaSans',
+          fontFamilyFallback: ['NotoSansSinhala', 'NotoSansTamil'],
+          color: Ez.ink,
+          fontSize: 19,
           fontWeight: FontWeight.w700,
         ),
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: AppColors.surface,
-        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+        fillColor: Ez.surface,
+        floatingLabelBehavior: FloatingLabelBehavior.auto,
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 14,
+          vertical: 14,
+        ),
         border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-          borderSide: const BorderSide(color: AppColors.border),
+          borderRadius: BorderRadius.circular(Ez.rControl),
+          borderSide: const BorderSide(color: Ez.controlBorder, width: 1.2),
         ),
         enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-          borderSide: const BorderSide(color: AppColors.border),
+          borderRadius: BorderRadius.circular(Ez.rControl),
+          borderSide: const BorderSide(color: Ez.controlBorder, width: 1.2),
         ),
         focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-          borderSide: const BorderSide(color: AppColors.primary, width: 1.5),
+          borderRadius: BorderRadius.circular(Ez.rControl),
+          borderSide: const BorderSide(color: Ez.primary, width: 1.8),
         ),
-        hintStyle: const TextStyle(color: AppColors.textMuted, fontSize: 14),
+        errorBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(Ez.rControl),
+          borderSide: const BorderSide(color: Ez.danger, width: 1.4),
+        ),
+        focusedErrorBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(Ez.rControl),
+          borderSide: const BorderSide(color: Ez.danger, width: 1.8),
+        ),
+        labelStyle: const TextStyle(
+          color: Ez.inkSecondary,
+          fontSize: 14,
+          fontWeight: FontWeight.w500,
+        ),
+        hintStyle: const TextStyle(color: Ez.inkMuted, fontSize: 14),
+      ),
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          backgroundColor: Ez.primary,
+          foregroundColor: Colors.white,
+          minimumSize: const Size(48, 48),
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 13),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(Ez.rControl),
+          ),
+          textStyle: EzText.button,
+        ),
       ),
       elevatedButtonTheme: ElevatedButtonThemeData(
         style: ElevatedButton.styleFrom(
-          backgroundColor: AppColors.primary,
+          backgroundColor: Ez.primary,
           foregroundColor: Colors.white,
           elevation: 0,
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+          minimumSize: const Size(48, 48),
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 13),
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(Ez.rControl),
           ),
-          textStyle: const TextStyle(
-            fontSize: 15,
-            fontWeight: FontWeight.w700,
-          ),
+          textStyle: EzText.button,
         ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
-          foregroundColor: AppColors.textPrimary,
-          side: const BorderSide(color: AppColors.border),
+          foregroundColor: Ez.ink,
+          side: const BorderSide(color: Ez.controlBorder, width: 1.2),
+          minimumSize: const Size(48, 48),
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(Ez.rControl),
           ),
-          textStyle: const TextStyle(
-            fontSize: 14,
-            fontWeight: FontWeight.w600,
+          textStyle: EzText.button,
+        ),
+      ),
+      textButtonTheme: TextButtonThemeData(
+        style: TextButton.styleFrom(
+          foregroundColor: Ez.primaryDeep,
+          minimumSize: const Size(48, 48),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(Ez.rControl),
           ),
+          textStyle: EzText.button,
+        ),
+      ),
+      chipTheme: ChipThemeData(
+        shape: const StadiumBorder(),
+        side: const BorderSide(color: Ez.divider),
+        selectedColor: Ez.tint,
+        labelStyle: const TextStyle(
+          fontSize: 13,
+          fontWeight: FontWeight.w600,
+          color: Ez.ink,
         ),
       ),
     );
   }
 }
 
-/// Clean currency & date formatting helpers (zero external intl conflicts).
+/// Clean currency & date formatting helpers using non-breaking spaces (\u00A0)
+/// so "Rs. 2,500" and "4:00 PM" never wrap mid-value.
 class Formatters {
   static String lkr(num amount) {
     final intVal = amount.round();
@@ -117,7 +182,7 @@ class Formatters {
       }
       buf.write(str[i]);
     }
-    return 'Rs. ${intVal < 0 ? '-' : ''}${buf.toString()}';
+    return 'Rs.\u00A0${intVal < 0 ? '-' : ''}${buf.toString()}';
   }
 
   static const _months = [
@@ -130,7 +195,7 @@ class Formatters {
     final today = DateTime(now.year, now.month, now.day);
     final d = DateTime(date.year, date.month, date.day);
     final diff = d.difference(today).inDays;
-    final label = '${date.day} ${_months[date.month - 1]}';
+    final label = '${date.day}\u00A0${_months[date.month - 1]}';
     if (diff == 0) return 'Today, $label';
     if (diff == 1) return 'Tomorrow, $label';
     return label;
@@ -143,10 +208,18 @@ class Formatters {
   static String clockTime(DateTime dt) {
     final local = dt.toLocal();
     final hour12 = local.hour % 12 == 0 ? 12 : local.hour % 12;
-    final hh = hour12.toString().padLeft(2, '0');
+    final hh = hour12.toString();
     final mm = local.minute.toString().padLeft(2, '0');
     final period = local.hour >= 12 ? 'PM' : 'AM';
-    return '$hh:$mm $period';
+    return '$hh:$mm\u00A0$period';
+  }
+
+  /// Replaces spaces before AM/PM with a non-breaking space so times stay together.
+  static String cleanTimeText(String raw) {
+    return raw.replaceAllMapped(
+      RegExp(r'(\d{1,2}:\d{2})\s+(AM|PM)', caseSensitive: false),
+      (m) => '${m.group(1)}\u00A0${m.group(2)!.toUpperCase()}',
+    );
   }
 
   static String clockTimeWithDate(DateTime dt) {
@@ -156,7 +229,7 @@ class Formatters {
         local.month == now.month &&
         local.day == now.day;
     if (sameDay) return clockTime(local);
-    return '${local.day} ${_months[local.month - 1]}, ${clockTime(local)}';
+    return '${local.day}\u00A0${_months[local.month - 1]}, ${clockTime(local)}';
   }
 
   static String durationMinutes(int minutes) {

@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../../logic/shift_action_resolver.dart';
 import '../../models/application_model.dart';
 import '../../models/shift_invite_model.dart';
 import '../../models/standby_alert_model.dart';
@@ -7,9 +9,12 @@ import '../../models/user_profile.dart';
 import '../../services/map_launcher_service.dart';
 import '../../services/supabase_service.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/cash_receipt_dialog.dart';
+import '../../widgets/ez_components.dart';
 import '../../widgets/notifications_sheet.dart';
 import '../../widgets/phase2_worker_cards.dart';
 import '../../widgets/shift_chat_sheet.dart';
+import '../../widgets/shift_stepper.dart';
 import '../../widgets/shift_summary_sheet.dart';
 import '../../widgets/trust_badges.dart';
 
@@ -18,6 +23,7 @@ class MyShiftsScreen extends StatefulWidget {
   final VoidCallback? onProfileChanged;
   final int unreadNotifications;
   final VoidCallback? onOpenNotifications;
+  final VoidCallback? onFindShifts;
 
   const MyShiftsScreen({
     super.key,
@@ -25,6 +31,7 @@ class MyShiftsScreen extends StatefulWidget {
     this.onProfileChanged,
     this.unreadNotifications = 0,
     this.onOpenNotifications,
+    this.onFindShifts,
   });
 
   @override
@@ -252,32 +259,128 @@ class _MyShiftsScreenState extends State<MyShiftsScreen> {
     }
   }
 
-  Future<void> _requestCheckOut(ApplicationModel app) async {
+  Future<void> _requestCheckOut(ApplicationModel app, {bool isEarly = false}) async {
+    final isRemote = app.shift?.workMode.toLowerCase() == 'online';
+    final reasonCtrl = TextEditingController();
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: Text(
+          isEarly
+              ? 'Check out early?'
+              : (isRemote ? 'Submit completed work?' : 'Confirm Check Out'),
+          style: EzText.title,
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              isEarly
+                  ? 'Let your employer know why you are leaving early. Your worked hours will be submitted for review.'
+                  : (isRemote
+                      ? 'Confirm you have finished all remote tasks. Your employer will review and approve your shift.'
+                      : 'Confirm you are finishing "${app.shift?.title ?? 'this shift'}" now. Your employer will approve your hours next.'),
+              style: EzText.body.copyWith(color: Ez.inkSecondary),
+            ),
+            if (isEarly) ...[
+              const SizedBox(height: 12),
+              TextField(
+                controller: reasonCtrl,
+                maxLines: 2,
+                decoration: const InputDecoration(
+                  labelText: 'Reason for early check-out',
+                  hintText: 'e.g. Employer dismissed team early',
+                ),
+              ),
+            ],
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(isRemote ? 'Submit Work' : 'Confirm Check Out'),
+          ),
+        ],
+      ),
+    );
+    Future<void>.delayed(const Duration(milliseconds: 300), reasonCtrl.dispose);
+    if (confirmed != true || !mounted) return;
+
     setState(() => _busyAppIds.add(app.id));
     try {
       await EarnziService.instance.workerRequestCheckOut(app.id);
+      HapticFeedback.mediumImpact();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
+        SnackBar(
           content: Text(
-            'Check-out requested! Waiting for employer confirmation.',
+            isRemote
+                ? 'Work submitted! Waiting for employer approval.'
+                : 'Check-out requested! Waiting for employer to approve your hours.',
           ),
-          backgroundColor: AppColors.primaryDark,
+          backgroundColor: Ez.primaryDeep,
           behavior: SnackBarBehavior.floating,
         ),
       );
       await _loadSilent();
     } catch (e) {
+      HapticFeedback.vibrate();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(e.toString().replaceFirst('Exception: ', '')),
-          backgroundColor: AppColors.danger,
+          backgroundColor: Ez.danger,
           behavior: SnackBarBehavior.floating,
         ),
       );
     } finally {
       if (mounted) setState(() => _busyAppIds.remove(app.id));
+    }
+  }
+
+  Future<void> _handlePrimaryAction(
+    ApplicationModel app,
+    ShiftPrimaryAction action,
+  ) async {
+    switch (action.type) {
+      case ShiftPrimaryActionType.confirmAttendance:
+        await _confirmAttendance(app);
+        HapticFeedback.mediumImpact();
+        break;
+      case ShiftPrimaryActionType.headingToWorkplace:
+        await _markHeadingToWorkplace(app);
+        HapticFeedback.mediumImpact();
+        break;
+      case ShiftPrimaryActionType.checkIn:
+      case ShiftPrimaryActionType.startWork:
+        await _requestCheckIn(app);
+        HapticFeedback.mediumImpact();
+        break;
+      case ShiftPrimaryActionType.checkOut:
+      case ShiftPrimaryActionType.submitWork:
+        await _requestCheckOut(app);
+        break;
+      case ShiftPrimaryActionType.confirmPayment:
+        if (app.earning != null) {
+          final changed = await CashReceiptCoordinator.showPendingCashReceipts(
+            context: context,
+            earnings: [app.earning!],
+          );
+          if (changed && mounted) {
+            HapticFeedback.lightImpact();
+            widget.onProfileChanged?.call();
+            await _loadSilent();
+          }
+        }
+        break;
+      default:
+        break;
     }
   }
 
@@ -459,29 +562,6 @@ class _MyShiftsScreenState extends State<MyShiftsScreen> {
     });
   }
 
-  Color _badgeBg(ApplicationModel app) {
-    if (app.isAbsent || app.status == 'rejected' || app.isLateCancel) {
-      return AppColors.dangerSoft;
-    }
-    if (app.isCancelled || app.isWithdrawn) return AppColors.background;
-    if (app.isCompleted || app.isCheckedIn) return AppColors.emeraldSoft;
-    if (app.isCheckInPending || app.isCheckOutPending || app.isPending) {
-      return AppColors.urgentBg;
-    }
-    return AppColors.primarySoft;
-  }
-
-  Color _badgeFg(ApplicationModel app) {
-    if (app.isAbsent || app.status == 'rejected' || app.isLateCancel) {
-      return AppColors.danger;
-    }
-    if (app.isCancelled || app.isWithdrawn) return AppColors.textSecondary;
-    if (app.isCompleted || app.isCheckedIn) return const Color(0xFF047857);
-    if (app.isCheckInPending || app.isCheckOutPending || app.isPending) {
-      return AppColors.urgentText;
-    }
-    return AppColors.primaryDark;
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -533,37 +613,23 @@ class _MyShiftsScreenState extends State<MyShiftsScreen> {
         ],
       ),
       body: RefreshIndicator(
-        color: AppColors.primary,
+        color: Ez.primary,
         onRefresh: _load,
         child: _loading
-            ? const Center(
-                child: CircularProgressIndicator(color: AppColors.primary),
-              )
+            ? const EzShiftSkeletonList(count: 3, showStepperDots: true)
             : !hasAnything
                 ? ListView(
-                    children: const [
-                      SizedBox(height: 120),
-                      Icon(
-                        Icons.calendar_today_outlined,
-                        size: 48,
-                        color: AppColors.textMuted,
-                      ),
-                      SizedBox(height: 12),
-                      Center(
-                        child: Text(
-                          'No shifts applied yet',
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ),
-                      SizedBox(height: 6),
-                      Center(
-                        child: Text(
-                          'Explore shifts and tap Apply to get started!',
-                          style: TextStyle(color: AppColors.textSecondary),
-                        ),
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    children: [
+                      const SizedBox(height: 36),
+                      EzEmptyState(
+                        icon: Icons.calendar_today_rounded,
+                        headline: 'No shifts booked yet.',
+                        subtitle: 'Find one that fits your week.',
+                        actionLabel: widget.onFindShifts != null
+                            ? 'Find Shifts'
+                            : null,
+                        onAction: widget.onFindShifts,
                       ),
                     ],
                   )
@@ -647,543 +713,213 @@ class _MyShiftsScreenState extends State<MyShiftsScreen> {
   Widget _buildShiftCard(ApplicationModel app) {
     final s = app.shift;
     final busy = _busyAppIds.contains(app.id);
+    final actionState = resolveShiftAction(
+      app: app,
+      role: ShiftActorRole.worker,
+    );
+    final isPast = app.isCompleted || app.isAbsent || app.isCancelled || app.isWithdrawn;
+    final displayPay = app.earning != null
+        ? Formatters.lkr(app.earning!.calculatedAmount)
+        : (s != null
+            ? Formatters.lkr(
+                s.payAmount +
+                    (app.isStandbyReplacement ? app.surgeBonusAmount : 0),
+              )
+            : '');
 
     return Container(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(Ez.s16),
       decoration: BoxDecoration(
-        color: AppColors.surface,
-        borderRadius: BorderRadius.circular(16),
+        color: Ez.surface,
+        borderRadius: BorderRadius.circular(Ez.rCard),
         border: Border.all(
-          color: app.isCheckedIn
-              ? AppColors.emerald
-              : (app.isCheckInPending || app.isCheckOutPending
-                  ? AppColors.amber
-                  : AppColors.border),
-          width: (app.isCheckedIn || app.isCheckInPending || app.isCheckOutPending)
-              ? 1.4
-              : 1,
+          color: actionState.isException
+              ? Ez.danger.withValues(alpha: 0.45)
+              : (app.isCheckedIn ? Ez.primary : Ez.divider),
+          width: app.isCheckedIn ? 1.4 : 1,
         ),
+        boxShadow: isPast ? Ez.e0 : (app.isCheckedIn ? Ez.e2 : Ez.e1),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (s != null)
-            Text(
-              s.category.toUpperCase(),
-              style: const TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w700,
-                color: AppColors.textMuted,
-                letterSpacing: 0.5,
-              ),
-            ),
-          const SizedBox(height: 3),
+          // Top Row: 48dp Category Tile + Title/Venue + Emerald Pay + Overflow Menu
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              EzCategoryTile(
+                category: s?.category,
+                workMode: s?.workMode,
+                size: 48,
+              ),
+              const SizedBox(width: Ez.s12),
               Expanded(
-                child: Text(
-                  s?.title ?? 'Shift',
-                  style: const TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w800,
-                    color: AppColors.textPrimary,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Text(
-                app.earning != null
-                    ? Formatters.lkr(app.earning!.calculatedAmount)
-                    : (s != null
-                        ? Formatters.lkr(
-                            s.payAmount +
-                                (app.isStandbyReplacement
-                                    ? app.surgeBonusAmount
-                                    : 0),
-                          )
-                        : ''),
-                style: const TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w800,
-                  color: AppColors.primaryDark,
-                ),
-              ),
-            ],
-          ),
-          if (s != null) ...[
-            const SizedBox(height: 4),
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    '${s.venueName} • ${Formatters.shortDate(s.shiftDate)} (${s.startTime} - ${s.endTime})',
-                    style: const TextStyle(
-                      fontSize: 12.5,
-                      color: AppColors.textSecondary,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      s?.title ?? 'Shift',
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: EzText.cardTitle,
                     ),
-                  ),
-                ),
-                if (s.workMode == 'physical') ...[
-                  const SizedBox(width: 6),
-                  InkWell(
-                    onTap: () =>
-                        MapLauncherService.openShiftDirections(context, s),
-                    borderRadius: BorderRadius.circular(8),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 4,
-                      ),
-                      decoration: BoxDecoration(
-                        color: AppColors.primarySoft,
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(color: AppColors.primaryBorder),
-                      ),
-                      child: const Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.directions_rounded,
-                            size: 13.5,
-                            color: AppColors.primaryDark,
-                          ),
-                          SizedBox(width: 3),
-                          Text(
-                            'Maps',
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w700,
-                              color: AppColors.primaryDark,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ],
-          const SizedBox(height: 10),
-
-          // Status Pill
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            children: [
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                decoration: BoxDecoration(
-                  color: _badgeBg(app),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Text(
-                  app.displayStatusLabel,
-                  style: TextStyle(
-                    color: _badgeFg(app),
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
-              if (app.autoBooked) const InstantBookBadge(compact: true),
-              if (app.isNotStarted && app.isEnRoute)
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: AppColors.primarySoft,
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: AppColors.primaryBorder),
-                  ),
-                  child: const Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        Icons.directions_walk_rounded,
-                        size: 13,
-                        color: AppColors.primaryDark,
-                      ),
-                      SizedBox(width: 4),
+                    if (s != null) ...[
+                      const SizedBox(height: 2),
                       Text(
-                        'En Route',
-                        style: TextStyle(
-                          color: AppColors.primaryDark,
-                          fontSize: 11,
-                          fontWeight: FontWeight.w800,
+                        '${s.venueName} • ${Formatters.shortDate(s.shiftDate)} • ${Formatters.cleanTimeText(s.startTime)}',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          color: Ez.inkSecondary,
+                          fontWeight: FontWeight.w500,
                         ),
                       ),
                     ],
-                  ),
+                  ],
                 ),
-              if (app.hasSurgeBonus)
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: AppColors.emeraldSoft,
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: const Color(0xFFA7F3D0)),
+              ),
+              const SizedBox(width: 8),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Text(
+                    displayPay,
+                    softWrap: false,
+                    style: EzText.moneyInline,
                   ),
-                  child: Text(
-                    '+${Formatters.lkr(app.surgeBonusAmount)} Surge Bonus',
-                    style: const TextStyle(
-                      color: Color(0xFF047857),
-                      fontSize: 11,
-                      fontWeight: FontWeight.w800,
+                  PopupMenuButton<String>(
+                    tooltip: 'More shift options',
+                    padding: EdgeInsets.zero,
+                    icon: const Icon(
+                      Icons.more_horiz_rounded,
+                      color: Ez.inkSecondary,
+                      size: 20,
                     ),
+                    onSelected: (val) {
+                      if (val == 'maps' && s != null) {
+                        MapLauncherService.openShiftDirections(context, s);
+                      } else if (val == 'summary') {
+                        showShiftSummarySheet(
+                          context: context,
+                          application: app,
+                          shift: s,
+                          onRateEmployer: () => _rateEmployerDialog(app),
+                        );
+                      } else if (val == 'early_checkout') {
+                        _requestCheckOut(app, isEarly: true);
+                      } else if (val == 'cancel') {
+                        _promptCancelOrWithdraw(app);
+                      } else if (val == 'rate') {
+                        _rateEmployerDialog(app);
+                      }
+                    },
+                    itemBuilder: (_) => [
+                      if (s != null && s.workMode == 'physical')
+                        const PopupMenuItem(
+                          value: 'maps',
+                          child: Text('Open in Maps'),
+                        ),
+                      const PopupMenuItem(
+                        value: 'summary',
+                        child: Text('Shift Summary'),
+                      ),
+                      if (app.isCheckedIn)
+                        const PopupMenuItem(
+                          value: 'early_checkout',
+                          child: Text('Check Out early'),
+                        ),
+                      if (app.isCompleted)
+                        const PopupMenuItem(
+                          value: 'rate',
+                          child: Text('Rate Employer'),
+                        ),
+                      if (app.isNotStarted || app.isPending)
+                        PopupMenuItem(
+                          value: 'cancel',
+                          child: Text(
+                            app.isPending
+                                ? 'Withdraw Application'
+                                : 'Cancel Booking',
+                            style: const TextStyle(color: Ez.danger),
+                          ),
+                        ),
+                    ],
                   ),
-                ),
-              if (app.isLateArrival)
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: AppColors.amberSoft,
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: const Color(0xFFFDE68A)),
-                  ),
-                  child: const Text(
-                    'Late Arrival',
-                    style: TextStyle(
-                      color: AppColors.urgentText,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-              if (app.hasAnyManualEntry)
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: AppColors.amberSoft,
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: const Color(0xFFFDE68A)),
-                  ),
-                  child: const Text(
-                    'Employer-entered',
-                    style: TextStyle(
-                      color: AppColors.urgentText,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-              if (app.isCompleted && app.earning != null)
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: app.earning!.isPaid
-                        ? AppColors.emeraldSoft
-                        : (app.earning!.isIssueReported
-                            ? AppColors.dangerSoft
-                            : AppColors.amberSoft),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Text(
-                    app.earning!.isPaid
-                        ? 'Paid • ${app.earning!.paymentMethodLabel}'
-                        : app.earning!.statusLabel,
-                    style: TextStyle(
-                      color: app.earning!.isPaid
-                          ? const Color(0xFF047857)
-                          : (app.earning!.isIssueReported
-                              ? AppColors.danger
-                              : AppColors.urgentText),
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
+                ],
+              ),
             ],
           ),
+          const SizedBox(height: Ez.s12),
 
-          // Live Attendance Details Box (Accepted / Completed / Absent)
-          if (app.isNotStarted && app.isEnRoute) ...[
-            const SizedBox(height: 12),
-            const _InfoBox(
-              icon: Icons.directions_walk_rounded,
-              accent: AppColors.primaryDark,
-              bg: AppColors.primarySoft,
-              title: 'Status: En Route',
-              subtitle:
-                  'Employer has been notified that you are heading to the workplace. Tap Check In when you arrive.',
+          // Signature 5-Step Shift Path Stepper
+          ShiftPathStepper.fromState(actionState),
+          const SizedBox(height: Ez.s12),
+
+          // Contextual Hint Line (single source of truth from resolveShiftAction)
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+            decoration: BoxDecoration(
+              color: actionState.isException
+                  ? Ez.dangerSoft
+                  : (actionState.isPaid ? Ez.moneySoft : Ez.canvas),
+              borderRadius: BorderRadius.circular(Ez.rControl),
             ),
-          ] else if (app.isCheckInPending) ...[
-            const SizedBox(height: 12),
-            _InfoBox(
-              icon: Icons.hourglass_top_rounded,
-              accent: AppColors.urgentText,
-              bg: AppColors.amberSoft,
-              title:
-                  'Check-in Requested: ${app.checkInAt != null ? Formatters.clockTime(app.checkInAt!) : 'Just now'}',
-              subtitle:
-                  'Waiting for ${s?.employerName ?? 'employer'} to confirm your arrival${s?.venueName.isNotEmpty == true ? ' at ${s!.venueName}' : ''}.',
+            child: Row(
+              children: [
+                Icon(
+                  actionState.isException
+                      ? Icons.error_outline_rounded
+                      : (actionState.isPaid
+                          ? Icons.check_circle_rounded
+                          : Icons.info_outline_rounded),
+                  size: 16,
+                  color: actionState.isException
+                      ? Ez.danger
+                      : (actionState.isPaid ? Ez.money : Ez.primaryDeep),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    actionState.hint,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: actionState.isException
+                          ? Ez.danger
+                          : (actionState.isPaid ? Ez.money : Ez.ink),
+                    ),
+                  ),
+                ),
+              ],
             ),
-          ] else if (app.isCheckedIn) ...[
-            const SizedBox(height: 12),
-            _InfoBox(
-              icon: Icons.check_circle_rounded,
-              accent: const Color(0xFF047857),
-              bg: AppColors.emeraldSoft,
-              title:
-                  'Checked In: ${app.checkInAt != null ? Formatters.clockTime(app.checkInAt!) : 'Confirmed'}',
-              subtitle:
-                  'Your shift is active. Tap Check Out when your shift ends.',
-            ),
-          ] else if (app.isCheckOutPending) ...[
-            const SizedBox(height: 12),
-            _InfoBox(
-              icon: Icons.hourglass_bottom_rounded,
-              accent: AppColors.urgentText,
-              bg: AppColors.amberSoft,
-              title:
-                  'Check-out Requested: ${app.checkOutAt != null ? Formatters.clockTime(app.checkOutAt!) : 'Just now'}',
-              subtitle:
-                  'Check-in: ${app.checkInAt != null ? Formatters.clockTime(app.checkInAt!) : '—'} • Waiting for employer confirmation.',
-            ),
-          ] else if (app.isCompleted) ...[
-            const SizedBox(height: 12),
-            _InfoBox(
-              icon: Icons.verified_rounded,
-              accent: const Color(0xFF047857),
-              bg: AppColors.emeraldSoft,
-              title: 'Total Worked: ${app.workedDurationLabel}',
-              subtitle:
-                  'Check-in: ${app.checkInAt != null ? Formatters.clockTime(app.checkInAt!) : '—'}  •  Check-out: ${app.checkOutAt != null ? Formatters.clockTime(app.checkOutAt!) : '—'}',
-            ),
-          ] else if (app.isAbsent) ...[
-            const SizedBox(height: 12),
-            const _InfoBox(
-              icon: Icons.person_off_rounded,
-              accent: AppColors.danger,
-              bg: AppColors.dangerSoft,
-              title: 'Marked as Absent',
-              subtitle:
-                  'The employer marked this booking as absent and reopened the shift slot.',
+          ),
+
+          if (app.hasSurgeBonus || app.autoBooked) ...[
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                if (app.autoBooked) const InstantBookBadge(compact: true),
+                if (app.hasSurgeBonus)
+                  EzUrgentChip(
+                    label: '+${Formatters.lkr(app.surgeBonusAmount)} Surge',
+                  ),
+              ],
             ),
           ],
 
-          const SizedBox(height: 14),
+          const SizedBox(height: Ez.s12),
 
-          // Action Controls
-          if (app.isNotStarted) ...[
-            Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: s == null ? null : () => _openChat(app),
-                    icon: const Icon(
-                      Icons.chat_bubble_outline_rounded,
-                      size: 16,
-                      color: AppColors.primaryDark,
-                    ),
-                    label: const Text('Chat'),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  flex: 2,
-                  child: ElevatedButton.icon(
-                    onPressed: busy ? null : () => _requestCheckIn(app),
-                    icon: busy
-                        ? const SizedBox(
-                            width: 16,
-                            height: 16,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: Colors.white,
-                            ),
-                          )
-                        : const Icon(Icons.login_rounded, size: 18),
-                    label: const Text('Check In'),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 6),
-            Align(
-              alignment: Alignment.centerRight,
-              child: TextButton.icon(
-                onPressed: busy ? null : () => _promptCancelOrWithdraw(app),
-                style: TextButton.styleFrom(
-                  foregroundColor: (s?.isWithin12HoursOfStart == true)
-                      ? AppColors.danger
-                      : AppColors.textSecondary,
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                  minimumSize: Size.zero,
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                ),
-                icon: const Icon(Icons.cancel_outlined, size: 14),
-                label: Text(
-                  (s?.isWithin12HoursOfStart == true)
-                      ? 'Cancel Booking (<12h penalty)'
-                      : 'Cancel Booking (Free 12h+)',
-                  style: const TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-            ),
-          ] else if (app.isCheckInPending) ...[
-            Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: s == null ? null : () => _openChat(app),
-                    icon: const Icon(
-                      Icons.chat_bubble_outline_rounded,
-                      size: 16,
-                      color: AppColors.primaryDark,
-                    ),
-                    label: const Text('Chat'),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  flex: 2,
-                  child: ElevatedButton.icon(
-                    onPressed: null,
-                    icon: const Icon(Icons.lock_outline_rounded, size: 17),
-                    label: const Text('Check Out'),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 6),
-            const Align(
-              alignment: Alignment.centerRight,
-              child: Text(
-                'Available after check-in confirmation',
-                style: TextStyle(
-                  fontSize: 11.5,
-                  color: AppColors.textMuted,
-                ),
-              ),
-            ),
-          ] else if (app.isCheckedIn) ...[
-            Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: s == null ? null : () => _openChat(app),
-                    icon: const Icon(
-                      Icons.chat_bubble_outline_rounded,
-                      size: 16,
-                      color: AppColors.primaryDark,
-                    ),
-                    label: const Text('Chat'),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  flex: 2,
-                  child: ElevatedButton.icon(
-                    onPressed: busy ? null : () => _requestCheckOut(app),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: AppColors.primaryDark,
-                    ),
-                    icon: busy
-                        ? const SizedBox(
-                            width: 16,
-                            height: 16,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: Colors.white,
-                            ),
-                          )
-                        : const Icon(Icons.logout_rounded, size: 18),
-                    label: const Text('Check Out'),
-                  ),
-                ),
-              ],
-            ),
-          ] else if (app.isCheckOutPending) ...[
-            Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: s == null ? null : () => _openChat(app),
-                    icon: const Icon(
-                      Icons.chat_bubble_outline_rounded,
-                      size: 16,
-                      color: AppColors.primaryDark,
-                    ),
-                    label: const Text('Chat'),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  flex: 2,
-                  child: OutlinedButton(
-                    onPressed: null,
-                    child: const Text('Awaiting Confirmation...'),
-                  ),
-                ),
-              ],
-            ),
-          ] else if (app.isCompleted) ...[
-            Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: () => _rateEmployerDialog(app),
-                    icon: const Icon(
-                      Icons.star_outline_rounded,
-                      size: 16,
-                      color: AppColors.starGold,
-                    ),
-                    label: const Text('Rate'),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  flex: 2,
-                  child: ElevatedButton.icon(
-                    onPressed: () => showShiftSummarySheet(
-                      context: context,
-                      application: app,
-                      shift: s,
-                      onRateEmployer: () => _rateEmployerDialog(app),
-                    ),
-                    icon: const Icon(Icons.receipt_long_rounded, size: 17),
-                    label: const Text('Shift Summary'),
-                  ),
-                ),
-              ],
-            ),
-          ] else if (app.isPending) ...[
-            Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: s == null ? null : () => _openChat(app),
-                    icon: const Icon(
-                      Icons.chat_bubble_outline_rounded,
-                      size: 16,
-                      color: AppColors.primaryDark,
-                    ),
-                    label: const Text('Chat'),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: busy ? null : () => _promptCancelOrWithdraw(app),
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: AppColors.textSecondary,
-                    ),
-                    icon: const Icon(Icons.undo_rounded, size: 16),
-                    label: const Text('Withdraw'),
-                  ),
-                ),
-              ],
-            ),
-          ],
+          // Consistent Action Bar: Chat (left, flex 2) + Primary (right, flex 3)
+          ShiftActionBar(
+            primaryAction: actionState.primaryAction,
+            busy: busy,
+            onChat: s == null ? null : () => _openChat(app),
+            onPrimary: (act) => _handlePrimaryAction(app, act),
+          ),
         ],
       ),
     );
@@ -1205,14 +941,14 @@ class _ShiftFilterPill extends StatelessWidget {
   Widget build(BuildContext context) {
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(20),
+      borderRadius: BorderRadius.circular(Ez.rChip),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
         decoration: BoxDecoration(
-          color: selected ? AppColors.primary : AppColors.surface,
-          borderRadius: BorderRadius.circular(20),
+          color: selected ? Ez.primary : Ez.surface,
+          borderRadius: BorderRadius.circular(Ez.rChip),
           border: Border.all(
-            color: selected ? AppColors.primary : AppColors.border,
+            color: selected ? Ez.primary : Ez.divider,
           ),
         ),
         child: Text(
@@ -1220,67 +956,9 @@ class _ShiftFilterPill extends StatelessWidget {
           style: TextStyle(
             fontSize: 12.5,
             fontWeight: FontWeight.w700,
-            color: selected ? Colors.white : AppColors.textPrimary,
+            color: selected ? Colors.white : Ez.ink,
           ),
         ),
-      ),
-    );
-  }
-}
-
-class _InfoBox extends StatelessWidget {
-  final IconData icon;
-  final Color accent;
-  final Color bg;
-  final String title;
-  final String subtitle;
-
-  const _InfoBox({
-    required this.icon,
-    required this.accent,
-    required this.bg,
-    required this.title,
-    required this.subtitle,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: bg,
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(icon, size: 18, color: accent),
-          const SizedBox(width: 9),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w800,
-                    color: accent,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  subtitle,
-                  style: const TextStyle(
-                    fontSize: 12,
-                    color: AppColors.textSecondary,
-                    height: 1.35,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
       ),
     );
   }

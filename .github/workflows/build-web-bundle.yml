@@ -44,20 +44,28 @@ jobs:
               m = json.loads(mp.read_text())
               m["name"] = "EarnZI"
               m["short_name"] = "EarnZI"
-              m["description"] = "Earn Easy with Earnzi — Sri Lanka Part-Time Shifts"
-              m["theme_color"] = "#2563EB"
-              m["background_color"] = "#FFFFFF"
+              m["description"] = "Earn Easy with EarnZI — Sri Lanka Part-Time Shifts"
+              m["theme_color"] = "#1D4ED8"
+              m["background_color"] = "#F3F5FF"
               mp.write_text(json.dumps(m, indent=2))
           hp = Path("web/index.html")
           if hp.exists():
               h = hp.read_text()
-              h = h.replace("<title>earnzi</title>", "<title>EarnZI — Earn Easy with Earnzi</title>")
+              h = h.replace("<title>earnzi</title>", "<title>EarnZI — Earn Easy with EarnZI</title>")
               h = h.replace('content="earnzi"', 'content="EarnZI"')
-              if 'name="theme-color"' not in h:
-                  h = h.replace("</head>", '  <meta name="theme-color" content="#2563EB">\n</head>', 1)
+              fonts_link = (
+                  '  <meta name="theme-color" content="#1D4ED8">\n'
+                  '  <link rel="preconnect" href="https://fonts.googleapis.com">\n'
+                  '  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>\n'
+                  '  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Sinhala:wght@500;600;700;800&family=Noto+Sans+Tamil:wght@500;600;700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet">\n'
+              )
+              if 'Plus+Jakarta+Sans' not in h:
+                  h = h.replace("</head>", fonts_link + "</head>", 1)
               hp.write_text(h)
           EOF
           flutter pub get
+          flutter analyze --no-fatal-infos
+          flutter test
           flutter build web --release --base-href /app/
 
       - name: Assemble Complete Site Bundle (dist/)

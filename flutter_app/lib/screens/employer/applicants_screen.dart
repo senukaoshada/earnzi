@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../../logic/shift_action_resolver.dart';
 import '../../models/application_model.dart';
 import '../../models/shift_model.dart';
 import '../../models/user_profile.dart';
@@ -9,10 +10,12 @@ import '../../services/supabase_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/checkout_payment_sheet.dart';
 import '../../widgets/earnzi_logo.dart';
+import '../../widgets/ez_components.dart';
 import '../../widgets/invite_favorite_shift_sheet.dart';
 import '../../widgets/manual_attendance_sheet.dart';
 import '../../widgets/notifications_sheet.dart';
 import '../../widgets/shift_chat_sheet.dart';
+import '../../widgets/shift_stepper.dart';
 import '../../widgets/shift_summary_sheet.dart';
 import '../../widgets/standby_trigger_sheet.dart';
 import '../../widgets/trust_badges.dart';
@@ -46,6 +49,7 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
   List<UserProfile> _favoriteCrew = [];
   bool _loading = true;
   bool _bulkBusy = false;
+  bool _completedExpanded = false;
   final Set<String> _busyAppIds = {};
 
   RealtimeChannel? _appsChannel;
@@ -289,20 +293,113 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
   }
 
   Future<void> _acceptApplicant(ApplicationModel app, {bool isBackup = false}) async {
+    final shift = _activeShift;
+    final workerName = app.worker?.fullName ?? 'this worker';
+    final confirmed = await showModalBottomSheet<bool>(
+      context: context,
+      backgroundColor: Ez.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(Ez.rSheet)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 14, 20, 22),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Center(
+                child: Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: Ez.divider,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
+              Text(
+                isBackup ? 'Confirm Standby Booking' : 'Confirm Worker Booking',
+                style: EzText.title,
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'Accepting books $workerName for this shift immediately.',
+                style: EzText.body.copyWith(color: Ez.inkSecondary),
+              ),
+              if (shift != null) ...[
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: Ez.canvas,
+                    borderRadius: BorderRadius.circular(Ez.rControl),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(shift.title, style: EzText.cardTitle),
+                      const SizedBox(height: 4),
+                      Text(
+                        '${Formatters.shortDate(shift.shiftDate)} • ${Formatters.cleanTimeText(shift.startTime)} – ${Formatters.cleanTimeText(shift.endTime)}',
+                        style: const TextStyle(
+                          fontSize: 13,
+                          color: Ez.inkSecondary,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Pay: ${Formatters.lkr(shift.payAmount + (isBackup ? shift.standbySurgeBonus : 0))}',
+                        style: EzText.moneyInline.copyWith(fontSize: 15),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+              const SizedBox(height: 18),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () => Navigator.pop(ctx, false),
+                      child: const Text('Cancel'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    flex: 2,
+                    child: FilledButton(
+                      onPressed: () => Navigator.pop(ctx, true),
+                      child: const Text('Confirm & Book'),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
     setState(() => _busyAppIds.add(app.id));
     try {
       await EarnziService.instance.employerAcceptApplicant(
         app.id,
         isBackup: isBackup,
       );
+      HapticFeedback.mediumImpact();
       _snack(
         isBackup
-            ? '${app.worker?.fullName ?? 'Backup worker'} accepted & notified instantly!'
-            : '${app.worker?.fullName ?? 'Worker'} accepted for shift!',
+            ? '$workerName accepted & notified instantly!'
+            : '$workerName accepted for shift!',
         isSuccess: true,
       );
       await _loadSilent();
     } catch (e) {
+      HapticFeedback.vibrate();
       _snack(e.toString().replaceFirst('Exception: ', ''), isError: true);
     } finally {
       if (mounted) setState(() => _busyAppIds.remove(app.id));
@@ -1021,6 +1118,21 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
     final issueReportedApps = bookedCrew
         .where((a) => a.isCompleted && a.earning?.isIssueReported == true)
         .toList();
+    final unconfirmedRiskApps = bookedCrew
+        .where((a) => a.isNotStarted && a.isUnconfirmedRisk)
+        .toList();
+    final activeBookedCrew = bookedCrew
+        .where((a) => !a.isCompleted && !a.isAbsent)
+        .toList();
+    final completedOrPastCrew = bookedCrew
+        .where((a) => a.isCompleted || a.isAbsent)
+        .toList();
+    final unpaidDueCount = pendingPayoutApps.length + issueReportedApps.length;
+    final attentionCount = standbyResponses.length +
+        unconfirmedRiskApps.length +
+        pendingCheckIns.length +
+        pendingCheckOuts.length +
+        unpaidDueCount;
     final hasAbsent = bookedCrew.any((a) => a.isAbsent);
 
     return Scaffold(
@@ -1367,10 +1479,113 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
                 const Padding(
                   padding: EdgeInsets.all(40),
                   child: Center(
-                    child: CircularProgressIndicator(color: AppColors.primary),
+                    child: CircularProgressIndicator(color: Ez.primary),
                   ),
                 )
               else if (_tabIndex == 0) ...[
+                // Employer Needs Attention Banner (or calm blue "All shifts on track")
+                if (active != null) ...[
+                  if (attentionCount > 0)
+                    Container(
+                      margin: const EdgeInsets.only(bottom: Ez.s12),
+                      padding: const EdgeInsets.all(Ez.s16),
+                      decoration: BoxDecoration(
+                        gradient: Ez.attention,
+                        borderRadius: BorderRadius.circular(Ez.rCard),
+                        boxShadow: Ez.e2,
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              const Icon(
+                                Icons.warning_amber_rounded,
+                                color: Colors.white,
+                                size: 20,
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  'Needs Attention ($attentionCount)',
+                                  style: const TextStyle(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w800,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 6,
+                            children: [
+                              if (standbyResponses.isNotEmpty)
+                                _AttentionCountPill(
+                                  '${standbyResponses.length} standby ready',
+                                ),
+                              if (unconfirmedRiskApps.isNotEmpty)
+                                _AttentionCountPill(
+                                  '${unconfirmedRiskApps.length} unconfirmed risk',
+                                ),
+                              if (pendingCheckIns.isNotEmpty)
+                                _AttentionCountPill(
+                                  '${pendingCheckIns.length} check-in',
+                                ),
+                              if (pendingCheckOuts.isNotEmpty)
+                                _AttentionCountPill(
+                                  '${pendingCheckOuts.length} check-out',
+                                ),
+                              if (unpaidDueCount > 0)
+                                GestureDetector(
+                                  onTap: () => setState(
+                                    () => _completedExpanded = true,
+                                  ),
+                                  child: _AttentionCountPill(
+                                    '$unpaidDueCount payment${unpaidDueCount == 1 ? '' : 's'} due',
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    )
+                  else
+                    Container(
+                      margin: const EdgeInsets.only(bottom: Ez.s12),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 12,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Ez.tint,
+                        borderRadius: BorderRadius.circular(Ez.rCard),
+                      ),
+                      child: const Row(
+                        children: [
+                          Icon(
+                            Icons.check_circle_outline_rounded,
+                            color: Ez.primaryDeep,
+                            size: 20,
+                          ),
+                          SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              'All shifts on track',
+                              style: TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w700,
+                                color: Ez.primaryDeep,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+
                 // BULK ACTIONS PANEL
                 if (pendingCheckIns.length >= 2 ||
                     pendingCheckOuts.length >= 2 ||
@@ -1455,20 +1670,78 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
                   ),
                 ],
 
-                // SECTION 1: BOOKED CREW & LIVE ATTENDANCE
-                if (bookedCrew.isNotEmpty) ...[
+                // SECTION 1: ACTIVE BOOKED CREW & LIVE ATTENDANCE
+                if (activeBookedCrew.isNotEmpty) ...[
                   _SectionHeader(
-                    title: 'Booked Workers & Attendance (${bookedCrew.length})',
-                    subtitle: 'Live updates — no refresh needed',
+                    title: 'Active Crew & Attendance (${activeBookedCrew.length})',
+                    subtitle: 'Live updates — priority ordered',
                   ),
                   const SizedBox(height: 10),
-                  ...bookedCrew.map(
+                  ...activeBookedCrew.map(
                     (app) => _buildAttendanceCard(
                       app: app,
                       manualCheckInEligible: manualCheckInEligible,
                       manualCheckOutEligible: manualCheckOutEligible,
                     ),
                   ),
+                ],
+
+                // COLLAPSIBLE COMPLETED & PAID SECTION (always shows unpaid count in amber!)
+                if (completedOrPastCrew.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  InkWell(
+                    onTap: () => setState(
+                      () => _completedExpanded = !_completedExpanded,
+                    ),
+                    borderRadius: BorderRadius.circular(Ez.rCard),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 12,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Ez.surface,
+                        borderRadius: BorderRadius.circular(Ez.rCard),
+                        border: Border.all(color: Ez.divider),
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              'Completed & Paid (${completedOrPastCrew.length})',
+                              style: EzText.cardTitle.copyWith(fontSize: 15),
+                            ),
+                          ),
+                          if (unpaidDueCount > 0) ...[
+                            SoftPill(
+                              text:
+                                  '$unpaidDueCount payment${unpaidDueCount == 1 ? '' : 's'} due',
+                              bgColor: Ez.warningSoft,
+                              textColor: Ez.warningFg,
+                            ),
+                            const SizedBox(width: 6),
+                          ],
+                          Icon(
+                            _completedExpanded
+                                ? Icons.keyboard_arrow_up_rounded
+                                : Icons.keyboard_arrow_down_rounded,
+                            color: Ez.inkSecondary,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  if (_completedExpanded) ...[
+                    const SizedBox(height: 10),
+                    ...completedOrPastCrew.map(
+                      (app) => _buildAttendanceCard(
+                        app: app,
+                        manualCheckInEligible: manualCheckInEligible,
+                        manualCheckOutEligible: manualCheckOutEligible,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 6),
                 ],
 
                 // SECTION 2: OTHER APPLICANTS / BACKUP POOL
@@ -1527,16 +1800,19 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
                     otherApplicants.isEmpty &&
                     standbyResponses.isEmpty)
                   Container(
-                    padding: const EdgeInsets.all(28),
                     decoration: BoxDecoration(
-                      color: AppColors.surface,
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: AppColors.border),
+                      color: Ez.surface,
+                      borderRadius: BorderRadius.circular(Ez.rCard),
+                      border: Border.all(color: Ez.divider),
+                      boxShadow: Ez.e1,
                     ),
-                    child: const Text(
-                      'No applicants yet for this shift. Verified workers nearby will start applying soon!',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(color: AppColors.textSecondary),
+                    child: EzEmptyState(
+                      icon: Icons.people_outline_rounded,
+                      headline: 'No applicants yet.',
+                      subtitle:
+                          'Clear pay and timing help people decide. Verified workers nearby will apply here.',
+                      actionLabel: 'Refresh List',
+                      onAction: _load,
                     ),
                   ),
               ] else
@@ -1727,6 +2003,13 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            ShiftPathStepper.fromState(
+              resolveShiftAction(
+                app: app,
+                role: ShiftActorRole.employer,
+              ),
+            ),
+            const SizedBox(height: 12),
             InkWell(
               onTap: w == null
                   ? null
@@ -3026,6 +3309,32 @@ class _TabButton extends StatelessWidget {
             fontWeight: active ? FontWeight.w800 : FontWeight.w600,
             color: active ? AppColors.textPrimary : AppColors.textSecondary,
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _AttentionCountPill extends StatelessWidget {
+  final String text;
+
+  const _AttentionCountPill(this.text);
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.18),
+        borderRadius: BorderRadius.circular(Ez.rChip),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.32)),
+      ),
+      child: Text(
+        text,
+        style: const TextStyle(
+          fontSize: 12,
+          fontWeight: FontWeight.w700,
+          color: Colors.white,
         ),
       ),
     );

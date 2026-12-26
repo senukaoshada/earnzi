@@ -422,33 +422,41 @@ class _WorkerOnboardingScreenState extends State<WorkerOnboardingScreen> {
                       Text(
                         'Step $stepNumber of 3',
                         style: const TextStyle(
-                          fontSize: 12.5,
+                          fontSize: 13,
                           fontWeight: FontWeight.w800,
-                          color: AppColors.primary,
+                          color: Ez.primary,
                         ),
                       ),
                       const SizedBox(width: 8),
-                      Text(
-                        _pageIndex == 0
-                            ? 'Quick Setup (~20 sec)'
-                            : 'Tap Your Skills (~15 sec)',
-                        style: const TextStyle(
-                          fontSize: 12.5,
-                          color: AppColors.textSecondary,
-                          fontWeight: FontWeight.w500,
+                      Expanded(
+                        child: Text(
+                          _pageIndex == 0
+                              ? 'About you'
+                              : 'Skills & verification',
+                          style: const TextStyle(
+                            fontSize: 13,
+                            color: Ez.inkSecondary,
+                            fontWeight: FontWeight.w500,
+                          ),
                         ),
                       ),
                     ],
                   ),
                   const SizedBox(height: 8),
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(6),
-                    child: LinearProgressIndicator(
-                      value: stepNumber / 3.0,
-                      minHeight: 6,
-                      backgroundColor: AppColors.primarySoft,
-                      color: AppColors.primary,
-                    ),
+                  Row(
+                    children: List.generate(3, (i) {
+                      final active = i < stepNumber;
+                      return Expanded(
+                        child: Container(
+                          height: 5,
+                          margin: EdgeInsets.only(right: i < 2 ? 6 : 0),
+                          decoration: BoxDecoration(
+                            color: active ? Ez.primary : Ez.tint,
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                        ),
+                      );
+                    }),
                   ),
                 ],
               ),

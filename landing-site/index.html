@@ -3,203 +3,1060 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>EarnZI — Earn Easy with Earnzi | Part-Time Shifts in Sri Lanka</title>
-  <meta name="description" content="Find verified part-time shifts, event crew, cafe, retail & flexible gigs across Sri Lanka. Built for university students and local employers." />
+  <title>EarnZI — Earn Easy with EarnZI | Part-Time Shifts in Sri Lanka</title>
+  <meta name="description" content="Discover verified part-time shifts, weekend events, cafe, retail & flexible gigs across Sri Lanka. Built for university students, job seekers, and local businesses." />
   <link rel="icon" type="image/png" href="earnzi_icon.png" />
   <link rel="apple-touch-icon" href="earnzi_icon.png" />
-  <meta name="theme-color" content="#2563EB" />
+  <meta name="theme-color" content="#1D4ED8" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Sinhala:wght@500;600;700;800&family=Noto+Sans+Tamil:wght@500;600;700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" />
   <style>
     :root {
       --primary: #2563EB;
-      --primary-dark: #1D4ED8;
-      --primary-soft: #EFF6FF;
-      --bg: #F6F8FA;
+      --primary-deep: #1D4ED8;
+      --indigo: #4338CA;
+      --indigo-deep: #3730A3;
+      --money: #047857;
+      --money-soft: #ECFDF5;
+      --mint-on-blue: #A7F3D0;
+      --warning: #F59E0B;
+      --warning-soft: #FEF3C7;
+      --warning-fg: #92400E;
+      --danger: #BE123C;
+      --canvas: #F3F5FF;
       --surface: #FFFFFF;
-      --border: #E5E9EF;
-      --text: #0F172A;
-      --muted: #64748B;
+      --tint: #E8EDFF;
+      --ink: #0F172A;
+      --ink-secondary: #475569;
+      --ink-muted: #64748B;
+      --control-border: #7C87A6;
+      --divider: #DDE3F5;
+      --hero-grad: linear-gradient(135deg, #1D4ED8 0%, #4338CA 65%, #3730A3 100%);
+      --e1: 0 4px 12px rgba(30, 58, 138, 0.06);
+      --e2: 0 8px 24px rgba(30, 58, 138, 0.12);
+      --e3: 0 12px 32px rgba(30, 58, 138, 0.20);
     }
-    * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
-    body { background: var(--bg); color: var(--text); line-height: 1.5; }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      font-family: 'Plus Jakarta Sans', 'Noto Sans Sinhala', 'Noto Sans Tamil', -apple-system, BlinkMacSystemFont, sans-serif;
+    }
+
+    html { scroll-behavior: smooth; }
+
+    body {
+      background: var(--canvas);
+      color: var(--ink);
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    body[data-lang="si"], body[data-lang="ta"] {
+      line-height: 1.65;
+      letter-spacing: 0 !important;
+    }
+    body[data-lang="si"] *, body[data-lang="ta"] * {
+      letter-spacing: 0 !important;
+    }
+
     a { text-decoration: none; color: inherit; }
+    .nowrap { white-space: nowrap; }
+    .tabular { font-variant-numeric: tabular-nums; }
 
-    header {
-      background: rgba(255,255,255,.92); backdrop-filter: blur(10px);
-      border-bottom: 1px solid var(--border); position: sticky; top: 0; z-index: 20;
+    /* Sticky Header (hidden CTA while hero CTAs are visible) */
+    header.sticky-nav {
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      background: rgba(255, 255, 255, 0.96);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--divider);
+      z-index: 40;
+      transform: translateY(-100%);
+      opacity: 0;
+      pointer-events: none;
+      transition: transform 0.24s ease, opacity 0.24s ease;
     }
-    .nav { max-width: 1120px; margin: 0 auto; padding: 14px 20px; display: flex; align-items: center; justify-content: space-between; }
-    .logo { display: inline-flex; align-items: center; gap: 10px; font-weight: 900; font-size: 22px; letter-spacing: -0.4px; }
-    .logo-icon { width: 36px; height: 36px; border-radius: 10px; overflow: hidden; display: grid; place-items: center; }
+    header.sticky-nav.visible {
+      transform: translateY(0);
+      opacity: 1;
+      pointer-events: auto;
+    }
+    .nav-inner {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 12px 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .logo {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 800;
+      font-size: 20px;
+      letter-spacing: -0.3px;
+    }
+    .logo-icon {
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+      overflow: hidden;
+      display: grid;
+      place-items: center;
+      background: #fff;
+      flex-shrink: 0;
+    }
     .logo-icon img { width: 100%; height: 100%; object-fit: cover; display: block; }
-    .logo span { color: var(--primary); }
+    .logo .zi { color: var(--primary); }
+    .logo.on-hero { color: #FFFFFF; }
+    .logo.on-hero .zi { color: #FFFFFF; }
 
-    .hero { max-width: 1120px; margin: 0 auto; padding: 56px 20px 44px; display: grid; grid-template-columns: 1.15fr .85fr; gap: 36px; align-items: center; }
-    @media (max-width: 860px) { .hero { grid-template-columns: 1fr; padding-top: 32px; } }
-    .badge { display: inline-flex; align-items: center; gap: 6px; padding: 6px 14px; border-radius: 99px; background: var(--primary-soft); color: var(--primary-dark); font-size: 13px; font-weight: 700; margin-bottom: 16px; }
-    h1 { font-size: clamp(32px, 5vw, 50px); line-height: 1.12; font-weight: 900; letter-spacing: -1px; margin-bottom: 16px; }
-    h1 span { color: var(--primary); }
-    .lead { font-size: 17px; color: var(--muted); max-width: 540px; margin-bottom: 26px; }
+    /* Language switcher */
+    .lang-switch {
+      display: inline-flex;
+      align-items: center;
+      background: rgba(255, 255, 255, 0.14);
+      border: 1px solid rgba(255, 255, 255, 0.24);
+      border-radius: 999px;
+      padding: 3px;
+      gap: 2px;
+    }
+    .lang-switch.light {
+      background: var(--tint);
+      border-color: var(--divider);
+    }
+    .lang-btn {
+      border: none;
+      background: transparent;
+      color: rgba(255, 255, 255, 0.88);
+      font-size: 12px;
+      font-weight: 700;
+      padding: 6px 10px;
+      min-height: 32px;
+      border-radius: 999px;
+      cursor: pointer;
+      transition: background 0.15s, color 0.15s;
+    }
+    .lang-switch.light .lang-btn { color: var(--ink-secondary); }
+    .lang-btn.active {
+      background: #FFFFFF;
+      color: var(--primary-deep);
+    }
+    .lang-switch.light .lang-btn.active {
+      background: var(--primary);
+      color: #FFFFFF;
+    }
 
-    .cta-row { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 18px; }
+    /* Hero Gradient Section */
+    .hero-wrap {
+      background: var(--hero-grad);
+      color: #FFFFFF;
+      padding: 16px 16px 56px;
+      border-radius: 0 0 28px 28px;
+      box-shadow: var(--e3);
+    }
+    .hero-top-bar {
+      max-width: 1120px;
+      margin: 0 auto 28px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .hero-grid {
+      max-width: 1120px;
+      margin: 0 auto;
+      display: grid;
+      grid-template-columns: 1.08fr 0.92fr;
+      gap: 32px;
+      align-items: center;
+    }
+    @media (max-width: 880px) {
+      .hero-grid { grid-template-columns: 1fr; text-align: center; }
+      .hero-lead { margin-left: auto; margin-right: auto; }
+      .hero-badge { margin-left: auto; margin-right: auto; }
+    }
+
+    .hero-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 14px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.14);
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      color: #FFFFFF;
+      font-size: 13px;
+      font-weight: 700;
+      margin-bottom: 16px;
+    }
+    .sl-flag {
+      width: 22px;
+      height: 14px;
+      border-radius: 2px;
+      flex-shrink: 0;
+      box-shadow: 0 0 0 1px rgba(255,255,255,0.25);
+    }
+
+    .hero-wrap h1 {
+      font-size: clamp(30px, 4.6vw, 46px);
+      line-height: 1.15;
+      font-weight: 800;
+      letter-spacing: -0.6px;
+      color: #FFFFFF;
+      margin-bottom: 14px;
+    }
+    .hero-lead {
+      font-size: 15.5px;
+      color: rgba(255, 255, 255, 0.9);
+      max-width: 520px;
+      margin-bottom: 24px;
+      font-weight: 500;
+    }
+
+    .cta-stack {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 12px;
+      max-width: 440px;
+      margin-bottom: 14px;
+    }
+    @media (max-width: 880px) {
+      .cta-stack { margin-left: auto; margin-right: auto; }
+    }
+    @media (min-width: 540px) and (min-width: 881px) {
+      .cta-stack { max-width: 440px; }
+    }
+
     .btn {
-      display: inline-flex; align-items: center; justify-content: center; gap: 10px;
-      padding: 15px 24px; border-radius: 14px; font-weight: 700; font-size: 15.5px; transition: .18s; cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      min-height: 50px;
+      padding: 13px 20px;
+      border-radius: 12px;
+      font-weight: 700;
+      font-size: 15px;
+      cursor: pointer;
+      transition: transform 0.15s ease, background 0.15s ease, opacity 0.15s ease;
+      text-align: center;
+      width: 100%;
     }
-    .btn-primary { background: var(--primary); color: #fff; box-shadow: 0 10px 24px rgba(37,99,235,.28); }
-    .btn-primary:hover { background: var(--primary-dark); transform: translateY(-1px); }
-    .btn-outline { background: var(--surface); color: var(--text); border: 1.5px solid var(--border); }
-    .btn-outline:hover { border-color: var(--primary); color: var(--primary-dark); }
-    .version-note { font-size: 13px; color: var(--muted); }
-
-    /* Mock Phone Preview Card */
-    .phone-card {
-      background: var(--surface); border: 1px solid var(--border); border-radius: 26px;
-      padding: 20px; box-shadow: 0 24px 50px rgba(17,24,39,.08); max-width: 390px; margin: 0 auto; width: 100%;
+    .btn:active { transform: scale(0.99); }
+    .btn-hero-primary {
+      background: #FFFFFF;
+      color: var(--primary-deep);
+      box-shadow: 0 8px 20px rgba(15, 23, 42, 0.16);
     }
-    .shift-preview { border: 1px solid var(--border); border-radius: 16px; padding: 14px; margin-bottom: 12px; }
-    .shift-top { display: flex; justify-content: space-between; gap: 8px; }
-    .shift-title { font-weight: 800; font-size: 15px; }
-    .shift-pay { font-weight: 900; font-size: 15px; color: var(--primary-dark); text-align: right; }
-    .shift-sub { font-size: 12.5px; color: var(--muted); margin-top: 2px; }
-    .pills { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
-    .pill { padding: 4px 9px; border-radius: 7px; font-size: 11.5px; font-weight: 700; background: var(--primary-soft); color: var(--primary-dark); }
-    .pill.urgent { background: #FEF3C7; color: #B45309; }
+    .btn-hero-primary:hover { background: #F8FAFF; }
+    .btn-hero-outline {
+      background: rgba(255, 255, 255, 0.12);
+      color: #FFFFFF;
+      border: 1.5px solid rgba(255, 255, 255, 0.55);
+    }
+    .btn-hero-outline:hover { background: rgba(255, 255, 255, 0.20); }
+    .btn-primary {
+      background: var(--primary);
+      color: #FFFFFF;
+      width: auto;
+      min-height: 44px;
+      padding: 10px 18px;
+      font-size: 14px;
+    }
+    .btn-primary:hover { background: var(--primary-deep); }
 
-    /* Features & Install Steps */
-    .section { max-width: 1120px; margin: 0 auto; padding: 34px 20px; }
-    .section h2 { font-size: 26px; font-weight: 800; margin-bottom: 18px; text-align: center; }
-    .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 16px; }
-    .feat { background: var(--surface); border: 1px solid var(--border); border-radius: 18px; padding: 22px; }
-    .feat .icon { width: 42px; height: 42px; border-radius: 12px; background: var(--primary-soft); color: var(--primary-dark); display: grid; place-items: center; font-size: 20px; margin-bottom: 12px; }
-    .feat h3 { font-size: 16.5px; font-weight: 800; margin-bottom: 6px; }
-    .feat p { font-size: 14px; color: var(--muted); }
+    .hero-footnote {
+      font-size: 13px;
+      color: rgba(255, 255, 255, 0.85);
+      font-weight: 500;
+    }
 
-    .install-box { background: var(--surface); border: 1px solid var(--border); border-radius: 20px; padding: 26px; margin-top: 10px; }
-    .steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 18px; margin-top: 16px; }
-    .step { display: flex; gap: 12px; align-items: flex-start; }
-    .step-num { width: 30px; height: 30px; border-radius: 50%; background: var(--primary); color: #fff; font-weight: 800; display: grid; place-items: center; flex-shrink: 0; font-size: 14px; }
+    /* Example Next Shift Live-Looking Card */
+    .preview-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      max-width: 430px;
+      width: 100%;
+      margin: 0 auto;
+      text-align: left;
+    }
+    .card {
+      background: var(--surface);
+      border-radius: 16px;
+      padding: 16px;
+      box-shadow: var(--e1);
+      border: 1px solid var(--divider);
+      color: var(--ink);
+    }
+    .card-elevated {
+      box-shadow: var(--e2);
+      border-radius: 20px;
+    }
 
-    footer { text-align: center; padding: 34px 20px; color: var(--muted); font-size: 13.5px; border-top: 1px solid var(--border); margin-top: 30px; background: var(--surface); }
+    .example-head {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 14px;
+    }
+    .example-tag {
+      background: #F3E8FF;
+      color: #6D28D9;
+      font-size: 11.5px;
+      font-weight: 700;
+      padding: 3px 10px;
+      border-radius: 999px;
+    }
+    .example-title {
+      font-size: 15px;
+      font-weight: 700;
+      color: var(--ink);
+    }
+
+    /* 5-Step Shift Path Stepper */
+    .stepper {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 4px;
+      position: relative;
+      margin-bottom: 14px;
+    }
+    .step-item {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      position: relative;
+      z-index: 1;
+    }
+    .step-item:not(:last-child)::after {
+      content: '';
+      position: absolute;
+      top: 12px;
+      left: calc(50% + 12px);
+      width: calc(100% - 24px);
+      height: 2px;
+      background: var(--primary);
+      z-index: 0;
+    }
+    .step-item.to-paid::after {
+      background: var(--money);
+    }
+    .step-item.future::after {
+      background: var(--divider);
+    }
+    .step-dot {
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      display: grid;
+      place-items: center;
+      background: var(--primary);
+      color: #FFFFFF;
+      position: relative;
+      z-index: 2;
+      flex-shrink: 0;
+    }
+    .step-dot.paid {
+      background: var(--money);
+    }
+    .step-label {
+      margin-top: 6px;
+      font-size: 10.5px;
+      font-weight: 600;
+      color: var(--ink-secondary);
+      text-align: center;
+      line-height: 1.25;
+    }
+    .step-label.paid-lbl {
+      color: var(--money);
+      font-weight: 700;
+    }
+
+    /* Shift Item Layout */
+    .shift-row {
+      display: flex;
+      align-items: flex-start;
+      gap: 12px;
+    }
+    .cat-tile {
+      width: 48px;
+      height: 48px;
+      border-radius: 12px;
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+    }
+    .cat-events { background: #F3E8FF; color: #6D28D9; }
+    .cat-cafe { background: #FFEDD5; color: #9A3412; }
+    .cat-retail { background: #CCFBF1; color: #0F766E; }
+    .cat-promo { background: #FCE7F3; color: #BE185D; }
+    .cat-remote { background: #CFFAFE; color: #155E75; }
+    .cat-blue { background: var(--tint); color: var(--primary-deep); }
+    .cat-money { background: var(--money-soft); color: var(--money); }
+
+    .shift-info { flex: 1; min-width: 0; }
+    .shift-title {
+      font-size: 16px;
+      font-weight: 700;
+      color: var(--ink);
+      line-height: 1.3;
+    }
+    .shift-meta {
+      font-size: 12.5px;
+      color: var(--ink-secondary);
+      margin-top: 3px;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex-wrap: wrap;
+    }
+    .shift-pay-col {
+      text-align: right;
+      flex-shrink: 0;
+    }
+    .shift-pay {
+      font-size: 17px;
+      font-weight: 800;
+      color: var(--money);
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+      line-height: 1.25;
+    }
+    .shift-rate {
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--ink-muted);
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+      margin-top: 2px;
+    }
+
+    .pills {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-top: 12px;
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 700;
+      background: var(--tint);
+      color: var(--primary-deep);
+    }
+    .pill.urgent {
+      background: var(--warning-soft);
+      color: var(--warning-fg);
+    }
+    .pill.verified {
+      background: var(--money-soft);
+      color: var(--money);
+    }
+
+    /* Main Content Sections */
+    .section {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 32px 16px 8px;
+    }
+    .section-title {
+      font-size: 22px;
+      font-weight: 800;
+      color: var(--ink);
+      margin-bottom: 16px;
+      letter-spacing: -0.3px;
+    }
+
+    .how-strip {
+      background: var(--surface);
+      border: 1px solid var(--divider);
+      border-radius: 16px;
+      padding: 18px 16px;
+      box-shadow: var(--e1);
+      margin-bottom: 8px;
+    }
+    .how-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 14px;
+    }
+    .how-head h3 {
+      font-size: 16px;
+      font-weight: 700;
+    }
+    .how-sub {
+      font-size: 12.5px;
+      color: var(--ink-secondary);
+      margin-top: 6px;
+      text-align: center;
+    }
+
+    .trust-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(270px, 1fr));
+      gap: 12px;
+    }
+    .trust-card {
+      background: var(--surface);
+      border: 1px solid var(--divider);
+      border-radius: 16px;
+      padding: 16px;
+      box-shadow: var(--e1);
+      display: flex;
+      align-items: flex-start;
+      gap: 14px;
+    }
+    .trust-card h3 {
+      font-size: 16px;
+      font-weight: 700;
+      margin-bottom: 4px;
+      color: var(--ink);
+    }
+    .trust-card p {
+      font-size: 13.5px;
+      color: var(--ink-secondary);
+      line-height: 1.5;
+    }
+
+    .install-box {
+      background: var(--surface);
+      border: 1px solid var(--divider);
+      border-radius: 20px;
+      padding: 22px 18px;
+      box-shadow: var(--e1);
+    }
+    .install-steps {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 16px;
+      margin-top: 16px;
+    }
+    .install-step {
+      display: flex;
+      gap: 12px;
+      align-items: flex-start;
+    }
+    .step-badge {
+      width: 30px;
+      height: 30px;
+      border-radius: 50%;
+      background: var(--primary);
+      color: #FFFFFF;
+      font-weight: 800;
+      font-size: 14px;
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+    }
+    .checksum-note {
+      margin-top: 16px;
+      padding: 10px 12px;
+      border-radius: 12px;
+      background: var(--canvas);
+      border: 1px solid var(--divider);
+      font-size: 12.5px;
+      color: var(--ink-secondary);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    footer {
+      text-align: center;
+      padding: 28px 16px 36px;
+      color: var(--ink-secondary);
+      font-size: 13px;
+      border-top: 1px solid var(--divider);
+      margin-top: 32px;
+      background: var(--surface);
+    }
   </style>
 </head>
-<body>
+<body data-lang="en">
 
-  <header>
-    <div class="nav">
-      <div class="logo">
+  <!-- Sticky Header (appears only after hero CTAs scroll out of view) -->
+  <header class="sticky-nav" id="stickyNav" aria-label="Primary navigation">
+    <div class="nav-inner">
+      <a href="#" class="logo">
         <div class="logo-icon"><img src="earnzi_icon.png" alt="EarnZI" /></div>
-        <div>Earn<span>ZI</span></div>
+        <div>Earn<span class="zi">ZI</span></div>
+      </a>
+      <div style="display:flex;align-items:center;gap:10px">
+        <div class="lang-switch light" role="group" aria-label="Language switcher">
+          <button type="button" class="lang-btn active" data-set-lang="en">EN</button>
+          <button type="button" class="lang-btn" data-set-lang="si">සිං</button>
+          <button type="button" class="lang-btn" data-set-lang="ta">தமி</button>
+        </div>
+        <a href="#install" class="btn btn-primary" data-i18n="getApp">Get the App</a>
       </div>
-      <a href="#install" class="btn btn-primary" style="padding:10px 18px;font-size:13.5px;border-radius:10px">Get the App</a>
     </div>
   </header>
 
-  <section class="hero">
-    <div>
-      <div class="badge">🇱🇰 Sri Lanka's Trusted Part-Time Shift App</div>
-      <h1>Earn Easy with <span>EarnZI</span></h1>
-      <p class="lead">
-        Discover verified daily shifts, weekend events, cafe, retail & flexible remote gigs near you. Built for university students, job seekers, and local businesses.
-      </p>
-      <div class="cta-row">
-        <a id="apkBtn" href="https://github.com/senukaoshada/earnzi/releases/download/latest-apk/EarnZI.apk" class="btn btn-primary">
-          ⬇️ Download Android App (.apk)
-        </a>
-        <a id="webAppBtn" href="./app/" class="btn btn-outline">
-          🌐 Open Web App (iPhone & PC)
-        </a>
+  <!-- Hero Gradient Surface -->
+  <section class="hero-wrap" id="heroSection">
+    <div class="hero-top-bar">
+      <div class="logo on-hero">
+        <div class="logo-icon"><img src="earnzi_icon.png" alt="EarnZI" /></div>
+        <div>Earn<span class="zi">ZI</span></div>
       </div>
-      <div id="versionNote" class="version-note">Version 1.0.0 • Free for Job Seekers • Android 8.0+ & iOS Web</div>
+      <div class="lang-switch" role="group" aria-label="Language switcher">
+        <button type="button" class="lang-btn active" data-set-lang="en">EN</button>
+        <button type="button" class="lang-btn" data-set-lang="si">සිං</button>
+        <button type="button" class="lang-btn" data-set-lang="ta">தமி</button>
+      </div>
     </div>
 
-    <div class="phone-card">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px">
-        <div class="logo" style="font-size:17px"><div class="logo-icon" style="width:28px;height:28px;border-radius:8px"><img src="earnzi_icon.png" alt="EarnZI" /></div><div>Earn<span>ZI</span></div></div>
-        <span class="pill">📍 Colombo, LK</span>
+    <div class="hero-grid">
+      <div>
+        <div class="hero-badge">
+          <!-- Crisp Inline SVG Sri Lanka Flag (replaces broken LK emoji) -->
+          <svg class="sl-flag" viewBox="0 0 28 16" aria-hidden="true">
+            <rect width="28" height="16" fill="#FFBE29" rx="1.5"/>
+            <rect x="1.5" y="1.5" width="3.5" height="13" fill="#00534E"/>
+            <rect x="5" y="1.5" width="3.5" height="13" fill="#EB7400"/>
+            <rect x="10" y="1.5" width="16.5" height="13" fill="#8D153A"/>
+            <circle cx="18.2" cy="8" r="2.6" fill="#FFBE29"/>
+          </svg>
+          <span data-i18n="heroBadge">Sri Lanka's Trusted Part-Time Shift App</span>
+        </div>
+
+        <h1 data-i18n="heroTitle">Earn Easy with EarnZI</h1>
+        <p class="hero-lead" data-i18n="heroLead">
+          Discover verified daily shifts, weekend events, cafe, retail &amp; flexible remote gigs near you. Built for university students, job seekers, and local businesses.
+        </p>
+
+        <div class="cta-stack" id="heroCtas">
+          <a id="apkBtn" href="https://github.com/senukaoshada/earnzi/releases/download/latest-apk/EarnZI.apk" class="btn btn-hero-primary">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+              <polyline points="7 10 12 15 17 10"/>
+              <line x1="12" y1="15" x2="12" y2="3"/>
+            </svg>
+            <span data-i18n="downloadApk">Download Android App (.apk)</span>
+          </a>
+          <a id="webAppBtn" href="./app/" class="btn btn-hero-outline">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="10"/>
+              <line x1="2" y1="12" x2="22" y2="12"/>
+              <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>
+            </svg>
+            <span data-i18n="openWebApp">Open Web App (iPhone &amp; PC)</span>
+          </a>
+        </div>
+        <div id="versionNote" class="hero-footnote" data-i18n="platformNote">
+          Android 8.0+. On iPhone, use the web app.
+        </div>
       </div>
 
-      <div class="shift-preview">
-        <div class="shift-top">
-          <div>
-            <div class="shift-title">Event Crew - BMICH</div>
-            <div class="shift-sub">BMICH, Colombo 07 • 5:00 PM - 10:00 PM</div>
+      <!-- Live-looking Next Shift Card with 5-step Shift Path + Example label -->
+      <div class="preview-stack">
+        <div class="card card-elevated">
+          <div class="example-head">
+            <span class="example-tag" data-i18n="exampleLabel">Example</span>
+            <span class="example-title" data-i18n="nextShift">Next Shift</span>
           </div>
-          <div class="shift-pay">Rs. 2,500<div style="font-size:11px;color:var(--muted);font-weight:600">Rs. 500/hr</div></div>
-        </div>
-        <div class="pills">
-          <span class="pill urgent">Urgent</span>
-          <span class="pill">Meals</span>
-          <span class="pill">Transport</span>
-          <span class="pill">Instant Pay</span>
-        </div>
-      </div>
 
-      <div class="shift-preview">
-        <div class="shift-top">
-          <div>
-            <div class="shift-title">Cafe Barista - Nugegoda</div>
-            <div class="shift-sub">High Level Rd • 8:00 AM - 4:00 PM</div>
+          <div class="stepper" role="group" aria-label="Shift progress: Booked, Confirmed, Checked In, Completed, Paid">
+            <div class="step-item">
+              <div class="step-dot" aria-hidden="true">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+              </div>
+              <span class="step-label" data-i18n="stBooked">Booked</span>
+            </div>
+            <div class="step-item">
+              <div class="step-dot" aria-hidden="true">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+              </div>
+              <span class="step-label" data-i18n="stConfirmed">Confirmed</span>
+            </div>
+            <div class="step-item">
+              <div class="step-dot" aria-hidden="true">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+              </div>
+              <span class="step-label" data-i18n="stCheckedIn">Checked In</span>
+            </div>
+            <div class="step-item to-paid">
+              <div class="step-dot" aria-hidden="true">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+              </div>
+              <span class="step-label" data-i18n="stCompleted">Completed</span>
+            </div>
+            <div class="step-item">
+              <div class="step-dot paid" aria-hidden="true">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+              </div>
+              <span class="step-label paid-lbl" data-i18n="stPaid">Paid</span>
+            </div>
           </div>
-          <div class="shift-pay">Rs. 3,200<div style="font-size:11px;color:var(--muted);font-weight:600">Rs. 400/hr</div></div>
+
+          <div class="shift-row">
+            <div class="cat-tile cat-events" aria-hidden="true">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M5.8 11.3 2 22l10.7-3.79"/>
+                <path d="M4 3h.01"/><path d="M22 8h.01"/><path d="M15 2h.01"/><path d="M22 20h.01"/>
+                <path d="m22 2-2.24.75a2.9 2.9 0 0 0-1.96 3.12v0c.1.86-.57 1.63-1.45 1.63h-.38c-.86 0-1.6.6-1.76 1.44L14 10"/>
+                <path d="m22 13-.82-.33c-.86-.34-1.82.2-1.98 1.11v0c-.11.7-.72 1.22-1.43 1.22H17"/>
+                <path d="m11 2 .33.82c.34.86-.2 1.82-1.11 1.98v0C9.52 4.9 9 5.52 9 6.23V7"/>
+                <path d="M11 13c1.93 1.93 2.83 4.17 2 5-.83.83-3.07-.07-5-2-1.93-1.93-2.83-4.17-2-5 .83-.83 3.07.07 5 2Z"/>
+              </svg>
+            </div>
+            <div class="shift-info">
+              <div class="shift-title">Event Crew - BMICH</div>
+              <div class="shift-meta">
+                <span>BMICH, Colombo 07</span>
+                <span>•</span>
+                <span class="nowrap">5:00&nbsp;PM – 10:00&nbsp;PM</span>
+              </div>
+            </div>
+            <div class="shift-pay-col">
+              <div class="shift-pay">Rs.&nbsp;2,500</div>
+              <div class="shift-rate">Rs.&nbsp;500/hr</div>
+            </div>
+          </div>
+
+          <!-- Strictly max 3 tags; Urgent keeps violet category icon & adds amber chip -->
+          <div class="pills">
+            <span class="pill urgent">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+              <span data-i18n="tagUrgent">Urgent</span>
+            </span>
+            <span class="pill" data-i18n="tagMeals">Meals</span>
+            <span class="pill" data-i18n="tagTransport">Transport</span>
+          </div>
         </div>
-        <div class="pills">
-          <span class="pill">Meals</span>
-          <span class="pill">Transport</span>
-          <span class="pill">✓ Verified Partner</span>
+
+        <div class="card">
+          <div class="shift-row">
+            <div class="cat-tile cat-cafe" aria-hidden="true">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M17 8h1a4 4 0 1 1 0 8h-1"/>
+                <path d="M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4Z"/>
+                <line x1="6" y1="2" x2="6" y2="4"/>
+                <line x1="10" y1="2" x2="10" y2="4"/>
+                <line x1="14" y1="2" x2="14" y2="4"/>
+              </svg>
+            </div>
+            <div class="shift-info">
+              <div class="shift-title">Cafe Barista - Nugegoda</div>
+              <div class="shift-meta">
+                <span>High Level Rd</span>
+                <span>•</span>
+                <span class="nowrap">8:00&nbsp;AM – 4:00&nbsp;PM</span>
+              </div>
+            </div>
+            <div class="shift-pay-col">
+              <div class="shift-pay">Rs.&nbsp;3,200</div>
+              <div class="shift-rate">Rs.&nbsp;400/hr</div>
+            </div>
+          </div>
+          <div class="pills">
+            <span class="pill" data-i18n="tagMeals">Meals</span>
+            <span class="pill" data-i18n="tagTransport">Transport</span>
+            <span class="pill verified">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+              <span data-i18n="tagVerified">Verified Partner</span>
+            </span>
+          </div>
         </div>
       </div>
     </div>
   </section>
 
+  <!-- How a shift works (5-step signature strip) -->
   <section class="section">
-    <h2>Why Sri Lankans Trust EarnZI</h2>
-    <div class="grid-3">
-      <div class="feat">
-        <div class="icon">🛡️</div>
-        <h3>NIC & Partner Verified</h3>
-        <p>Every worker and employer is verified by our team — zero scam posts, zero registration fees.</p>
+    <div class="how-strip">
+      <div class="how-head">
+        <h3 data-i18n="howTitle">How a shift works</h3>
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#475569" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/>
+        </svg>
       </div>
-      <div class="feat">
-        <div class="icon">🎓</div>
-        <h3>University Student Friendly</h3>
-        <p>Special Verified Uni Student badge for flexible evening & weekend shifts around your lectures.</p>
+      <div class="stepper" role="list">
+        <div class="step-item" role="listitem">
+          <div class="step-dot" style="width:18px;height:18px"></div>
+          <span class="step-label" data-i18n="stBooked">Booked</span>
+        </div>
+        <div class="step-item" role="listitem">
+          <div class="step-dot" style="width:18px;height:18px"></div>
+          <span class="step-label" data-i18n="stConfirmed">Confirmed</span>
+        </div>
+        <div class="step-item" role="listitem">
+          <div class="step-dot" style="width:18px;height:18px"></div>
+          <span class="step-label" data-i18n="stCheckedIn">Checked In</span>
+        </div>
+        <div class="step-item to-paid" role="listitem">
+          <div class="step-dot" style="width:18px;height:18px"></div>
+          <span class="step-label" data-i18n="stCompleted">Completed</span>
+        </div>
+        <div class="step-item" role="listitem">
+          <div class="step-dot paid" style="width:22px;height:22px">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+          </div>
+          <span class="step-label paid-lbl" data-i18n="stPaid">Paid</span>
+        </div>
       </div>
-      <div class="feat">
-        <div class="icon">⚡</div>
-        <h3>1-Tap Apply & Clear LKR Pay</h3>
-        <p>No long CVs. See exact LKR rates, meal/transport perks, and connect via WhatsApp once accepted.</p>
+      <p class="how-sub" data-i18n="howDesc">
+        Apply and confirm attendance before start. Check in on site (or Start Work for remote gigs). Employers pay directly via Cash or Bank Transfer once your hours are approved.
+      </p>
+    </div>
+  </section>
+
+  <!-- Trust Section (Rounded SVG icons on category tints, accurate wording) -->
+  <section class="section">
+    <h2 class="section-title" data-i18n="trustTitle">Why Sri Lankans Trust EarnZI</h2>
+    <div class="trust-grid">
+      <div class="trust-card">
+        <div class="cat-tile cat-blue" aria-hidden="true">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+            <path d="m9 12 2 2 4-4"/>
+          </svg>
+        </div>
+        <div>
+          <h3 data-i18n="trust1Title">NIC &amp; Partner Verified</h3>
+          <p data-i18n="trust1Body">We check NIC and business details before your first booking. Report suspicious posts.</p>
+        </div>
+      </div>
+
+      <div class="trust-card">
+        <div class="cat-tile cat-events" aria-hidden="true">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M22 10v6M2 10l10-5 10 5-10 5z"/>
+            <path d="M6 12v5c3 3 9 3 12 0v-5"/>
+          </svg>
+        </div>
+        <div>
+          <h3 data-i18n="trust2Title">University Student Friendly</h3>
+          <p data-i18n="trust2Body">Special Verified Uni Student badge for flexible evening &amp; weekend shifts around your lectures.</p>
+        </div>
+      </div>
+
+      <div class="trust-card">
+        <div class="cat-tile cat-money" aria-hidden="true">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="2" y="6" width="20" height="12" rx="2"/>
+            <circle cx="12" cy="12" r="2"/>
+            <path d="M6 12h.01M18 12h.01"/>
+          </svg>
+        </div>
+        <div>
+          <h3 data-i18n="trust3Title">Clear LKR Pay &amp; Direct Payout</h3>
+          <p data-i18n="trust3Body">See exact LKR pay, meal &amp; transport perks upfront. Employers pay you directly via Cash or Bank Transfer upon shift approval, and you confirm receipt in-app.</p>
+        </div>
       </div>
     </div>
   </section>
 
+  <!-- Install Section -->
   <section class="section" id="install">
     <div class="install-box">
-      <h2 style="text-align:left;margin-bottom:6px">How to Install EarnZI on Android (30 Seconds)</h2>
-      <p style="color:var(--muted);font-size:14px">While our Google Play Store listing is being prepared, you can safely install the official EarnZI APK directly:</p>
-      <div class="steps">
-        <div class="step">
-          <div class="step-num">1</div>
-          <div><strong>Tap Download APK</strong><br /><span style="font-size:13.5px;color:var(--muted)">Download the official <code>EarnZI.apk</code> file above.</span></div>
+      <h2 class="section-title" style="margin-bottom:6px" data-i18n="installTitle">Install EarnZI on Android</h2>
+      <p style="color:var(--ink-secondary);font-size:14px" data-i18n="installLead">
+        While our Google Play Store release is being prepared, install our signed Android APK over HTTPS — or open the Web App on iPhone and PC.
+      </p>
+      <div class="install-steps">
+        <div class="install-step">
+          <div class="step-badge">1</div>
+          <div>
+            <strong data-i18n="ins1Title">Download Signed APK</strong><br />
+            <span style="font-size:13.5px;color:var(--ink-secondary)" data-i18n="ins1Body">Tap Download Android App above to get the signed <code>EarnZI.apk</code> over HTTPS.</span>
+          </div>
         </div>
-        <div class="step">
-          <div class="step-num">2</div>
-          <div><strong>Allow Browser Install</strong><br /><span style="font-size:13.5px;color:var(--muted)">If Android asks, tap <em>Settings → Allow from this source</em>.</span></div>
+        <div class="install-step">
+          <div class="step-badge">2</div>
+          <div>
+            <strong data-i18n="ins2Title">Allow Browser Install</strong><br />
+            <span style="font-size:13.5px;color:var(--ink-secondary)" data-i18n="ins2Body">If Android prompts, enable <em>Allow from this source</em> for your browser.</span>
+          </div>
         </div>
-        <div class="step">
-          <div class="step-num">3</div>
-          <div><strong>Open & Start Earning!</strong><br /><span style="font-size:13.5px;color:var(--muted)">Sign up in 1 minute, verify your NIC, and apply to shifts!</span></div>
+        <div class="install-step">
+          <div class="step-badge">3</div>
+          <div>
+            <strong data-i18n="ins3Title">Create Account &amp; Verify</strong><br />
+            <span style="font-size:13.5px;color:var(--ink-secondary)" data-i18n="ins3Body">Create your account, verify your NIC before your first shift, and start earning.</span>
+          </div>
         </div>
+      </div>
+      <div class="checksum-note">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#047857" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+          <path d="m9 12 2 2 4-4"/>
+        </svg>
+        <span id="checksumText">Signed release APK served over HTTPS via GitHub Releases. Verify package ID <code>com.earnzi.earnzi</code>.</span>
       </div>
     </div>
   </section>
 
   <footer>
-    <strong>EarnZI</strong> — Earn Easy with Earnzi • Sri Lanka<br />
-    Questions or Employer Partnerships? Contact <strong>senukaoshada777@gmail.com</strong>
+    <strong>EarnZI</strong> — Earn Easy with EarnZI • Sri Lanka<br />
+    <span style="font-size:12.5px;color:var(--ink-muted)">Android 8.0+. On iPhone, use the web app.</span>
   </footer>
 
   <script>
-    // Dynamically fetch latest APK download URL & version from Supabase app_config
+    const I18N = {
+      en: {
+        getApp: 'Get the App',
+        heroBadge: "Sri Lanka's Trusted Part-Time Shift App",
+        heroTitle: 'Earn Easy with EarnZI',
+        heroLead: 'Discover verified daily shifts, weekend events, cafe, retail & flexible remote gigs near you. Built for university students, job seekers, and local businesses.',
+        downloadApk: 'Download Android App (.apk)',
+        openWebApp: 'Open Web App (iPhone & PC)',
+        platformNote: 'Android 8.0+. On iPhone, use the web app.',
+        exampleLabel: 'Example',
+        nextShift: 'Next Shift',
+        stBooked: 'Booked',
+        stConfirmed: 'Confirmed',
+        stCheckedIn: 'Checked In',
+        stCompleted: 'Completed',
+        stPaid: 'Paid',
+        tagUrgent: 'Urgent',
+        tagMeals: 'Meals',
+        tagTransport: 'Transport',
+        tagVerified: 'Verified Partner',
+        howTitle: 'How a shift works',
+        howDesc: 'Apply and confirm attendance before start. Check in on site (or Start Work for remote gigs). Employers pay directly via Cash or Bank Transfer once your hours are approved.',
+        trustTitle: 'Why Sri Lankans Trust EarnZI',
+        trust1Title: 'NIC & Partner Verified',
+        trust1Body: 'We check NIC and business details before your first booking. Report suspicious posts.',
+        trust2Title: 'University Student Friendly',
+        trust2Body: 'Special Verified Uni Student badge for flexible evening & weekend shifts around your lectures.',
+        trust3Title: 'Clear LKR Pay & Direct Payout',
+        trust3Body: 'See exact LKR pay, meal & transport perks upfront. Employers pay you directly via Cash or Bank Transfer upon shift approval, and you confirm receipt in-app.',
+        installTitle: 'Install EarnZI on Android',
+        installLead: 'While our Google Play Store release is being prepared, install our signed Android APK over HTTPS — or open the Web App on iPhone and PC.',
+        ins1Title: 'Download Signed APK',
+        ins1Body: 'Tap Download Android App above to get the signed EarnZI.apk over HTTPS.',
+        ins2Title: 'Allow Browser Install',
+        ins2Body: 'If Android prompts, enable Allow from this source for your browser.',
+        ins3Title: 'Create Account & Verify',
+        ins3Body: 'Create your account, verify your NIC before your first shift, and start earning.'
+      },
+      si: {
+        getApp: 'ඇප් එක ගන්න',
+        heroBadge: 'ශ්‍රී ලංකාවේ විශ්වාසනීය අර්ධ-කාලීන රැකියා ඇප් එක',
+        heroTitle: 'EarnZI සමඟ පහසුවෙන් උපයන්න',
+        heroLead: 'ඔබ අසල ඇති තහවුරු කළ දෛනික ශිෆ්ට්, උත්සව, කැෆේ, වෙළඳසැල් සහ දුරස්ථ රැකියා සොයාගන්න. විශ්වවිද්‍යාල සිසුන් සහ දේශීය ව්‍යාපාර සඳහා නිර්මාණය කර ඇත.',
+        downloadApk: 'Android ඇප් එක බාගන්න (.apk)',
+        openWebApp: 'වෙබ් ඇප් එක විවෘත කරන්න (iPhone සහ PC)',
+        platformNote: 'Android 8.0+. iPhone සඳහා වෙබ් ඇප් එක භාවිතා කරන්න.',
+        exampleLabel: 'උදාහරණය',
+        nextShift: 'ඊළඟ ශිෆ්ට් එක',
+        stBooked: 'වෙන් කළා',
+        stConfirmed: 'තහවුරු කළා',
+        stCheckedIn: 'පැමිණියා',
+        stCompleted: 'සම්පූර්ණයි',
+        stPaid: 'ගෙව්වා',
+        tagUrgent: 'හදිසි',
+        tagMeals: 'ආහාර',
+        tagTransport: 'ප්‍රවාහන',
+        tagVerified: 'තහවුරු කළ ආයතනය',
+        howTitle: 'ශිෆ්ට් එකක් ක්‍රියාත්මක වන ආකාරය',
+        howDesc: 'අයදුම් කර පැමිණීම තහවුරු කරන්න. සේවා ස්ථානයේදී Check In වන්න. පැය අනුමත වූ පසු සේවායෝජකයා මුදල් හෝ බැංකු මාරු මගින් කෙලින්ම ගෙවයි.',
+        trustTitle: 'ශ්‍රී ලාංකිකයන් EarnZI විශ්වාස කරන්නේ ඇයි',
+        trust1Title: 'NIC සහ ව්‍යාපාර තහවුරු කිරීම',
+        trust1Body: 'ඔබගේ පළමු වෙන්කරවා ගැනීමට පෙර අපි NIC සහ ව්‍යාපාර තොරතුරු පරීක්ෂා කරමු. සැකසහිත දැන්වීම් වාර්තා කරන්න.',
+        trust2Title: 'විශ්වවිද්‍යාල සිසුන්ට පහසුයි',
+        trust2Body: 'දේශන අතරතුර සවස් සහ සති අන්ත ශිෆ්ට් සඳහා විශේෂ Verified Uni Student ලාංඡනය.',
+        trust3Title: 'පැහැදිලි LKR ගෙවීම්',
+        trust3Body: 'නිශ්චිත LKR වැටුප් සහ පහසුකම් කලින්ම බලන්න. ශිෆ්ට් එක අවසන් වූ පසු සේවායෝජකයා කෙලින්ම ගෙවන අතර ඇප් එකෙන් තහවුරු කළ හැක.',
+        installTitle: 'Android සඳහා EarnZI ස්ථාපනය කරන්න',
+        installLead: 'Google Play නිකුතුව සූදානම් වන තුරු HTTPS හරහා අත්සන් කළ APK ගොනුව ස්ථාපනය කරන්න — නැතහොත් iPhone/PC වල වෙබ් ඇප් එක භාවිතා කරන්න.',
+        ins1Title: 'APK ගොනුව බාගන්න',
+        ins1Body: 'ඉහත බොත්තම ඔබා HTTPS හරහා නිල EarnZI.apk ගොනුව බාගන්න.',
+        ins2Title: 'ස්ථාපනයට අවසර දෙන්න',
+        ins2Body: 'Android විමසුවහොත් බ්‍රව්සරයෙන් ස්ථාපනය කිරීමට අවසර දෙන්න.',
+        ins3Title: 'ගිණුම සාදා තහවුරු කරන්න',
+        ins3Body: 'ගිණුම සාදා ඔබගේ පළමු ශිෆ්ට් එකට පෙර NIC තහවුරු කර උපයන්න.'
+      },
+      ta: {
+        getApp: 'ஆப் பெறுக',
+        heroBadge: 'இலங்கையின் நம்பகமான பகுதிநேர பணி ஆப்',
+        heroTitle: 'EarnZI உடன் எளிதாக சம்பாதிக்கவும்',
+        heroLead: 'உங்கள் அருகில் உள்ள சரிபார்க்கப்பட்ட தினசரி பணிகள், நிகழ்வுகள், கஃபே, சில்லறை மற்றும் தொலைநிலை பணிகளை கண்டறியுங்கள். பல்கலைக்கழக மாணவர்கள் மற்றும் உள்ளூர் வணிகங்களுக்காக உருவாக்கப்பட்டது.',
+        downloadApk: 'Android ஆப் பதிவிறக்கவும் (.apk)',
+        openWebApp: 'வெப் ஆப் திறக்கவும் (iPhone & PC)',
+        platformNote: 'Android 8.0+. iPhone-இல் வெப் ஆப் பயன்படுத்தவும்.',
+        exampleLabel: 'உதாரணம்',
+        nextShift: 'அடுத்த பணி',
+        stBooked: 'பதிவு',
+        stConfirmed: 'உறுதி',
+        stCheckedIn: 'வருகை',
+        stCompleted: 'முடிந்தது',
+        stPaid: 'செலுத்தப்பட்டது',
+        tagUrgent: 'அவசரம்',
+        tagMeals: 'உணவு',
+        tagTransport: 'போக்குவரத்து',
+        tagVerified: 'சரிபார்க்கப்பட்ட கூட்டாளர்',
+        howTitle: 'ஒரு பணி எவ்வாறு செயல்படுகிறது',
+        howDesc: 'விண்ணப்பித்து வருகையை உறுதிசெய்யுங்கள். பணியிடத்தில் Check In செய்யுங்கள். நேரங்கள் அங்கீகரிக்கப்பட்டதும் முதலாளி நேரடியாக பணம் அல்லது வங்கி பரிமாற்றம் மூலம் செலுத்துவார்.',
+        trustTitle: 'இலங்கையர்கள் EarnZI-ஐ நம்பும் காரணம்',
+        trust1Title: 'NIC & வணிக சரிபார்ப்பு',
+        trust1Body: 'உங்கள் முதல் பதிவிற்கு முன் NIC மற்றும் வணிக விவரங்களை நாங்கள் சரிபார்க்கிறோம். சந்தேகத்திற்கிடமான பதிவுகளை புகாரளிக்கவும்.',
+        trust2Title: 'பல்கலைக்கழக மாணவர்களுக்கு ஏற்றது',
+        trust2Body: 'விரிவுரைகளுக்கு ஏற்ப மாலை மற்றும் வார இறுதி பணிகளுக்கான சிறப்பு மாணவர் பேட்ஜ்.',
+        trust3Title: 'தெளிவான LKR ஊதியம்',
+        trust3Body: 'முன்கூட்டியே LKR ஊதியம் மற்றும் சலுகைகளை பாருங்கள். பணி முடிந்ததும் முதலாளி நேரடியாக செலுத்துவார்; நீங்கள் ஆப்பில் உறுதிப்படுத்தலாம்.',
+        installTitle: 'Android-இல் EarnZI நிறுவுக',
+        installLead: 'Google Play வெளியீடு தயாராகும் வரை, HTTPS வழியாக கையொப்பமிடப்பட்ட APK-ஐ நிறுவவும் — அல்லது iPhone/PC-இல் வெப் ஆப் பயன்படுத்தவும்.',
+        ins1Title: 'APK பதிவிறக்கவும்',
+        ins1Body: 'மேலே உள்ள பொத்தானை அழுத்தி HTTPS வழியாக EarnZI.apk-ஐ பதிவிறக்கவும்.',
+        ins2Title: 'நிறுவலுக்கு அனுமதி அளிக்கவும்',
+        ins2Body: 'Android கேட்டால் உங்கள் உலாவியிலிருந்து நிறுவ அனுமதிக்கவும்.',
+        ins3Title: 'கணக்கு உருவாக்கி சரிபார்க்கவும்',
+        ins3Body: 'கணக்கை உருவாக்கி முதல் பணிக்கு முன் NIC சரிபார்த்து சம்பாதிக்கத் தொடங்குங்கள்.'
+      }
+    };
+
+    function applyLang(lang) {
+      const dict = I18N[lang] || I18N.en;
+      document.body.setAttribute('data-lang', lang);
+      document.documentElement.lang = lang;
+      document.querySelectorAll('[data-i18n]').forEach(el => {
+        const key = el.getAttribute('data-i18n');
+        if (dict[key]) el.textContent = dict[key];
+      });
+      document.querySelectorAll('[data-set-lang]').forEach(btn => {
+        btn.classList.toggle('active', btn.getAttribute('data-set-lang') === lang);
+      });
+      try { localStorage.setItem('earnzi_lang', lang); } catch (_) {}
+    }
+
+    document.querySelectorAll('[data-set-lang]').forEach(btn => {
+      btn.addEventListener('click', () => applyLang(btn.getAttribute('data-set-lang')));
+    });
+
+    try {
+      const saved = localStorage.getItem('earnzi_lang');
+      if (saved && I18N[saved]) applyLang(saved);
+    } catch (_) {}
+
+    // Hide sticky header "Get the App" while hero CTAs are visible
+    const stickyNav = document.getElementById('stickyNav');
+    const heroCtas = document.getElementById('heroCtas');
+    if ('IntersectionObserver' in window && heroCtas && stickyNav) {
+      const io = new IntersectionObserver(entries => {
+        stickyNav.classList.toggle('visible', !entries[0].isIntersecting);
+      }, { threshold: 0.05 });
+      io.observe(heroCtas);
+    }
+
+    // Dynamically sync APK URL & optional checksum from Supabase app_config
     const SUPABASE_URL = 'https://tfkxpwebcsdmwairlqzr.supabase.co';
     const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InRma3hwd2ViY3NkbXdhaXJscXpyIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTc4NDMwODgsImV4cCI6MjExMzQxOTA4OH0.cdZH0LJ5EGe7m1rNH-una1xtH6yiMMn4BefX5--hlFc';
 
@@ -210,12 +1067,12 @@
       .then(rows => {
         if (!Array.isArray(rows)) return;
         const cfg = Object.fromEntries(rows.map(r => [r.key, r.value]));
-        if (cfg.apk_download_url && cfg.apk_download_url.startsWith('http')) {
+        if (cfg.apk_download_url && cfg.apk_download_url.startsWith('https://')) {
           document.getElementById('apkBtn').href = cfg.apk_download_url;
         }
-        if (cfg.latest_android_version) {
-          document.getElementById('versionNote').textContent =
-            `Version ${cfg.latest_android_version} • Free for Job Seekers • Android 8.0+ & iOS Web`;
+        if (cfg.apk_sha256) {
+          document.getElementById('checksumText').innerHTML =
+            `Signed HTTPS APK • SHA-256: <code>${String(cfg.apk_sha256).replace(/[^a-fA-F0-9]/g, '')}</code>`;
         }
       })
       .catch(() => {});

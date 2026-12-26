@@ -280,6 +280,7 @@ class _WorkerShellState extends State<WorkerShell> {
               onProfileChanged: widget.onProfileChanged,
               unreadNotifications: _unreadCount,
               onOpenNotifications: _openNotificationsSheet,
+              onFindShifts: () => setState(() => _index = 0),
             )
           : _GuestTabPrompt(
               icon: Icons.calendar_today_rounded,
@@ -296,6 +297,7 @@ class _WorkerShellState extends State<WorkerShell> {
               onProfileChanged: widget.onProfileChanged,
               unreadNotifications: _unreadCount,
               onOpenNotifications: _openNotificationsSheet,
+              onBrowseShifts: () => setState(() => _index = 0),
             )
           : _GuestTabPrompt(
               icon: Icons.payments_rounded,

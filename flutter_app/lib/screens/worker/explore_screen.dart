@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../../logic/shift_action_resolver.dart';
 import '../../models/application_model.dart';
 import '../../models/shift_invite_model.dart';
 import '../../models/shift_model.dart';
@@ -10,11 +12,14 @@ import '../../services/location_service.dart';
 import '../../services/supabase_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/earnzi_logo.dart';
+import '../../widgets/ez_components.dart';
 import '../../widgets/location_picker_sheet.dart';
 import '../../widgets/phase2_worker_cards.dart';
 import '../../widgets/quick_signup_sheet.dart';
 import '../../widgets/shift_card.dart';
+import '../../widgets/shift_chat_sheet.dart';
 import '../../widgets/shift_map_view.dart';
+import '../../widgets/shift_stepper.dart';
 import '../../widgets/trust_badges.dart';
 import 'shift_detail_screen.dart';
 
@@ -56,7 +61,6 @@ class _ExploreScreenState extends State<ExploreScreen> {
     'Tutoring',
     'Online',
   ];
-  static const _radiusOptions = <double?>[null];
 
   // View mode (List View default for fast loading & low data)
   bool _showMap = false;
@@ -95,6 +99,7 @@ class _ExploreScreenState extends State<ExploreScreen> {
   bool _loading = true;
   bool _loadingMore = false;
   bool _hasMore = true;
+  String? _loadError;
 
   // Realtime channels
   RealtimeChannel? _shiftsChannel;
@@ -269,61 +274,6 @@ class _ExploreScreenState extends State<ExploreScreen> {
     }
   }
 
-  Future<void> _unableToAttend(ApplicationModel app) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-        title: const Text(
-          'Unable to Attend Shift?',
-          style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
-        ),
-        content: Text(
-          'Cancel your booking for "${app.shift?.title ?? 'this shift'}"?\n\nYour slot will reopen immediately so the employer can call a Standby replacement. Standard late-cancellation reliability rules apply (< 12h before start).',
-          style: const TextStyle(fontSize: 13.5, height: 1.4),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Keep Booking'),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: AppColors.danger),
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Confirm Unable to Attend'),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true || !mounted) return;
-    setState(() => _busyPhase2Ids.add(app.id));
-    try {
-      await EarnziService.instance.workerCancelBooking(app.id);
-      widget.onProfileChanged?.call();
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Booking cancelled & slot reopened for employer.'),
-            backgroundColor: AppColors.primaryDark,
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
-      }
-      await _reloadPhase2Banners();
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(e.toString().replaceFirst('Exception: ', '')),
-            backgroundColor: AppColors.danger,
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _busyPhase2Ids.remove(app.id));
-    }
-  }
 
   Future<void> _respondInvite(ShiftInviteModel invite, bool accept) async {
     setState(() => _busyPhase2Ids.add(invite.id));
@@ -459,6 +409,7 @@ class _ExploreScreenState extends State<ExploreScreen> {
       setState(() {
         _loading = true;
         _hasMore = true;
+        _loadError = null;
       });
     } else {
       if (_loadingMore || !_hasMore) return;
@@ -525,6 +476,9 @@ class _ExploreScreenState extends State<ExploreScreen> {
       setState(() {
         _loading = false;
         _loadingMore = false;
+        if (reset && _shifts.isEmpty) {
+          _loadError = 'Could not load nearby shifts. Check your connection and retry.';
+        }
       });
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -1177,18 +1131,22 @@ class _ExploreScreenState extends State<ExploreScreen> {
                   ),
                   const SizedBox(height: 10),
 
-                  // Quick Horizontal Filter Chips: All, 3 km, 5 km, 10 km, 20 km, Meals, Transport
+                  // Category Filter Chips with Category Tints + Quick Perks
                   SizedBox(
-                    height: 36,
+                    height: 38,
                     child: ListView(
                       scrollDirection: Axis.horizontal,
                       children: [
-                        for (final r in _radiusOptions) ...[
+                        for (final cat in _categories) ...[
                           _QuickFilterChip(
-                            label: r == null ? 'All' : '${r.round()} km',
-                            selected: _radiusKm == r,
+                            label: cat == 'Online' ? 'Remote' : cat,
+                            icon: cat == 'All'
+                                ? Icons.grid_view_rounded
+                                : EzCategoryStyle.of(cat).icon,
+                            selected: _selectedCategory == cat,
                             onTap: () {
-                              setState(() => _radiusKm = r);
+                              HapticFeedback.selectionClick();
+                              setState(() => _selectedCategory = cat);
                               _loadFeed(reset: true);
                             },
                           ),
@@ -1199,6 +1157,7 @@ class _ExploreScreenState extends State<ExploreScreen> {
                           icon: Icons.restaurant_rounded,
                           selected: _mealsOnly,
                           onTap: () {
+                            HapticFeedback.selectionClick();
                             setState(() => _mealsOnly = !_mealsOnly);
                             _loadFeed(reset: true);
                           },
@@ -1209,6 +1168,7 @@ class _ExploreScreenState extends State<ExploreScreen> {
                           icon: Icons.directions_car_rounded,
                           selected: _transportOnly,
                           onTap: () {
+                            HapticFeedback.selectionClick();
                             setState(() => _transportOnly = !_transportOnly);
                             _loadFeed(reset: true);
                           },
@@ -1350,14 +1310,205 @@ class _ExploreScreenState extends State<ExploreScreen> {
     );
   }
 
+  Future<void> _handleNextShiftAction(
+    ApplicationModel app,
+    ShiftPrimaryAction action,
+  ) async {
+    switch (action.type) {
+      case ShiftPrimaryActionType.confirmAttendance:
+        await _confirmAttendance(app);
+        break;
+      case ShiftPrimaryActionType.headingToWorkplace:
+        await _markHeadingToWorkplace(app);
+        break;
+      case ShiftPrimaryActionType.checkIn:
+      case ShiftPrimaryActionType.startWork:
+        setState(() => _busyPhase2Ids.add(app.id));
+        try {
+          await EarnziService.instance.workerRequestCheckIn(app.id);
+          HapticFeedback.mediumImpact();
+          await _reloadPhase2Banners();
+        } catch (e) {
+          HapticFeedback.vibrate();
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(e.toString().replaceFirst('Exception: ', '')),
+                backgroundColor: Ez.danger,
+                behavior: SnackBarBehavior.floating,
+              ),
+            );
+          }
+        } finally {
+          if (mounted) setState(() => _busyPhase2Ids.remove(app.id));
+        }
+        break;
+      case ShiftPrimaryActionType.checkOut:
+      case ShiftPrimaryActionType.submitWork:
+        final ok = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: Text(
+              action.type == ShiftPrimaryActionType.submitWork
+                  ? 'Submit completed work?'
+                  : 'Check out of shift?',
+            ),
+            content: const Text(
+              'Your employer will review and approve your shift hours next.',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: Text(action.label),
+              ),
+            ],
+          ),
+        );
+        if (ok != true) return;
+        setState(() => _busyPhase2Ids.add(app.id));
+        try {
+          await EarnziService.instance.workerRequestCheckOut(app.id);
+          HapticFeedback.mediumImpact();
+          await _reloadPhase2Banners();
+        } catch (e) {
+          HapticFeedback.vibrate();
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(e.toString().replaceFirst('Exception: ', '')),
+                backgroundColor: Ez.danger,
+                behavior: SnackBarBehavior.floating,
+              ),
+            );
+          }
+        } finally {
+          if (mounted) setState(() => _busyPhase2Ids.remove(app.id));
+        }
+        break;
+      default:
+        break;
+    }
+  }
+
+  Widget? _buildNextShiftHeroCard() {
+    final activeApps = _myApps
+        .where((a) =>
+            a.shift != null &&
+            (a.isBooked || a.isCheckInPending || a.isCheckedIn || a.isCheckOutPending) &&
+            !a.isCompleted &&
+            !a.isAbsent &&
+            !a.isCancelled)
+        .toList();
+    if (activeApps.isEmpty) return null;
+    activeApps.sort((a, b) {
+      final ad = a.shift?.startDateTime ?? DateTime(2099);
+      final bd = b.shift?.startDateTime ?? DateTime(2099);
+      return ad.compareTo(bd);
+    });
+    final next = activeApps.first;
+    final shift = next.shift!;
+    final state = resolveShiftAction(app: next, role: ShiftActorRole.worker);
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: Ez.s12),
+      padding: const EdgeInsets.all(Ez.s16),
+      decoration: BoxDecoration(
+        gradient: Ez.hero,
+        borderRadius: BorderRadius.circular(Ez.rSheet),
+        boxShadow: Ez.e3,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: Ez.glassTile(alpha: 0.16),
+                  borderRadius: BorderRadius.circular(Ez.rChip),
+                ),
+                child: const Text(
+                  'Next Shift',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                    color: Colors.white,
+                  ),
+                ),
+              ),
+              const Spacer(),
+              Text(
+                Formatters.lkr(shift.payAmount + next.surgeBonusAmount),
+                softWrap: false,
+                style: const TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w800,
+                  color: Ez.mintOnBlue,
+                  fontFeatures: EzText.tabular,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: Ez.s12),
+          Text(
+            shift.title,
+            style: const TextStyle(
+              fontSize: 17,
+              fontWeight: FontWeight.w800,
+              color: Colors.white,
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            '${shift.venueName} • ${Formatters.shortDate(shift.shiftDate)} • ${Formatters.cleanTimeText(shift.startTime)}',
+            style: TextStyle(
+              fontSize: 12.5,
+              color: Colors.white.withValues(alpha: 0.88),
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+          const SizedBox(height: Ez.s16),
+          ShiftPathStepper.fromState(state, onGradient: true),
+          const SizedBox(height: Ez.s12),
+          Text(
+            state.hint,
+            style: TextStyle(
+              fontSize: 12.5,
+              color: Colors.white.withValues(alpha: 0.92),
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: Ez.s12),
+          ShiftActionBar(
+            primaryAction: state.primaryAction,
+            busy: _busyPhase2Ids.contains(next.id),
+            onGradient: true,
+            onChat: () => showShiftChatSheet(
+              context: context,
+              shiftId: shift.id,
+              applicationId: next.id,
+              peerId: shift.employerId,
+              peerName: shift.employerName,
+              shiftTitle: shift.title,
+            ),
+            onPrimary: (act) => _handleNextShiftAction(next, act),
+          ),
+        ],
+      ),
+    );
+  }
+
   List<Widget> _buildPhase2HeaderWidgets() {
     if (widget.profile == null || !widget.profile!.isWorker) return const [];
-    final actionApps = _myApps
-        .where((a) =>
-            a.needsAttendanceConfirmation || a.canMarkHeadingToWorkplace)
-        .toList();
+    final nextHero = _buildNextShiftHeroCard();
 
     final widgets = <Widget>[
+      if (nextHero != null) nextHero,
       StandbyOptInCard(
         enabled: _standbyOptInLocal,
         busy: _togglingStandby,
@@ -1365,18 +1516,6 @@ class _ExploreScreenState extends State<ExploreScreen> {
       ),
       const SizedBox(height: 12),
     ];
-
-    for (final app in actionApps) {
-      widgets.add(
-        AttendanceActionCard(
-          app: app,
-          busy: _busyPhase2Ids.contains(app.id),
-          onConfirm: () => _confirmAttendance(app),
-          onUnableToAttend: () => _unableToAttend(app),
-          onHeadingToWorkplace: () => _markHeadingToWorkplace(app),
-        ),
-      );
-    }
 
     for (final inv in _invites) {
       widgets.add(
@@ -1402,18 +1541,18 @@ class _ExploreScreenState extends State<ExploreScreen> {
     }
 
     if (_shifts.isNotEmpty &&
-        (actionApps.isNotEmpty ||
+        (nextHero != null ||
             _invites.isNotEmpty ||
             _standbyAlerts.isNotEmpty)) {
       widgets.add(
         Padding(
           padding: const EdgeInsets.only(top: 2, bottom: 10),
           child: Text(
-            'Available Nearby (${_shifts.length})',
+            'Nearby Shifts (${_shifts.length})',
             style: const TextStyle(
               fontSize: 15,
               fontWeight: FontWeight.w800,
-              color: AppColors.textPrimary,
+              color: Ez.ink,
             ),
           ),
         ),
@@ -1425,8 +1564,12 @@ class _ExploreScreenState extends State<ExploreScreen> {
 
   Widget _buildListView(int? beyond15Index) {
     if (_loading) {
-      return const Center(
-        child: CircularProgressIndicator(color: AppColors.primary),
+      return const EzShiftSkeletonList(count: 3, showStepperDots: false);
+    }
+    if (_loadError != null && _shifts.isEmpty) {
+      return EzErrorRetry(
+        message: _loadError!,
+        onRetry: () => _loadFeed(reset: true),
       );
     }
 
