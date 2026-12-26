@@ -229,6 +229,15 @@ class _ShiftSummarySheet extends StatelessWidget {
                   ),
                 ],
                 if (application.earning != null) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    application.earning!.payRuleLabel,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.textSecondary,
+                    ),
+                  ),
                   const SizedBox(height: 10),
                   Row(
                     children: [

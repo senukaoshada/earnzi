@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../models/earning_model.dart';
+import '../../models/earning_trust_info.dart';
+import '../../widgets/earning_trust_panel.dart';
 import '../../models/user_profile.dart';
 import '../../services/supabase_service.dart';
 import '../../theme/app_theme.dart';
@@ -35,6 +37,7 @@ class EarningsScreen extends StatefulWidget {
 
 class _EarningsScreenState extends State<EarningsScreen> {
   List<EarningModel> _earnings = [];
+  Map<String, EarningTrustInfo> _trust = {};
   bool _loading = true;
   RealtimeChannel? _earningsChannel;
 
@@ -66,9 +69,13 @@ class _EarningsScreenState extends State<EarningsScreen> {
   Future<void> _fetchAndCheckReceipts() async {
     try {
       final list = await EarnziService.instance.fetchMyEarnings();
+      final trust = await EarnziService.instance.fetchEarningTrustInfo(
+        list.map((e) => e.applicationId).toList(),
+      );
       if (!mounted) return;
       setState(() {
         _earnings = list;
+        _trust = trust;
         _loading = false;
       });
       await _checkCashReceipts(list);
@@ -468,7 +475,15 @@ class _EarningsScreenState extends State<EarningsScreen> {
   Widget _buildEarningCard(EarningModel e) {
     final Color statusBg;
     final Color statusFg;
-    if (e.isPaid) {
+    final trustInfo = _trust[e.applicationId] ?? EarningTrustInfo.none;
+    final awaitingReceipt = e.isPaid &&
+        !e.isCash &&
+        !trustInfo.paymentConfirmed &&
+        e.cashReceiptDismissedAt == null;
+    if (awaitingReceipt) {
+      statusBg = AppColors.amberSoft;
+      statusFg = AppColors.urgentText;
+    } else if (e.isPaid) {
       statusBg = AppColors.emeraldSoft;
       statusFg = const Color(0xFF047857);
     } else if (e.isIssueReported) {
@@ -550,7 +565,7 @@ class _EarningsScreenState extends State<EarningsScreen> {
                   borderRadius: BorderRadius.circular(8),
                 ),
                 child: Text(
-                  e.statusLabel,
+                  awaitingReceipt ? 'Marked paid' : e.statusLabel,
                   style: TextStyle(
                     fontSize: 11.5,
                     fontWeight: FontWeight.w800,
@@ -639,6 +654,13 @@ class _EarningsScreenState extends State<EarningsScreen> {
               ),
             ),
           ],
+
+          // Pay rule, edit trail, hours confirmation and receipt state (backend-sourced)
+          EarningTrustPanel(
+            earning: e,
+            info: _trust[e.applicationId] ?? EarningTrustInfo.none,
+            onChanged: _loadSilent,
+          ),
 
           // Payment note / reference
           if (e.paymentNote.trim().isNotEmpty && !e.isIssueReported) ...[

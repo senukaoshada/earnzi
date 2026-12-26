@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../logic/shift_action_resolver.dart';
 import '../../models/application_model.dart';
+import '../../models/earning_trust_info.dart';
 import '../../models/shift_model.dart';
 import '../../models/user_profile.dart';
 import '../../services/map_launcher_service.dart';
@@ -25,6 +26,7 @@ import '../../widgets/verified_badge.dart';
 /// Strictly keeps card actions consistent: In-App Chat on the left, Primary Action on the right.
 class ApplicantsScreen extends StatefulWidget {
   final int initialTab; // 0 = Shift Attendance & Applicants, 1 = Favorite Crew
+  final bool crewOnly; // true = standalone "My Crew" tab (no shift dashboard)
   final String? initialShiftId;
   final int unreadNotifications;
   final VoidCallback? onOpenNotifications;
@@ -32,6 +34,7 @@ class ApplicantsScreen extends StatefulWidget {
   const ApplicantsScreen({
     super.key,
     this.initialTab = 0,
+    this.crewOnly = false,
     this.initialShiftId,
     this.unreadNotifications = 0,
     this.onOpenNotifications,
@@ -47,6 +50,7 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
   ShiftModel? _activeShift;
   List<ApplicationModel> _applicants = [];
   List<UserProfile> _favoriteCrew = [];
+  Map<String, EarningTrustInfo> _trustByAppId = {};
   bool _loading = true;
   bool _bulkBusy = false;
   bool _completedExpanded = false;
@@ -149,6 +153,13 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
       final apps = selected != null
           ? await EarnziService.instance.fetchShiftApplicants(selected.id)
           : <ApplicationModel>[];
+      final earnedAppIds = apps
+          .where((a) => a.earning != null)
+          .map((a) => a.id)
+          .toList();
+      final trustMap = earnedAppIds.isNotEmpty
+          ? await EarnziService.instance.fetchEarningTrustInfo(earnedAppIds)
+          : <String, EarningTrustInfo>{};
 
       if (!mounted) return;
       setState(() {
@@ -156,6 +167,7 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
         _activeShift = selected;
         _applicants = apps;
         _favoriteCrew = favs;
+        _trustByAppId = trustMap;
         _loading = false;
       });
     } catch (_) {
@@ -247,6 +259,129 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
     } catch (e) {
       _snack(e.toString().replaceFirst('Exception: ', ''), isError: true);
     }
+  }
+
+  Future<void> _openShiftSettingsSheet(ShiftModel shift) async {
+    bool autoRelease = shift.autoReleaseUnconfirmed;
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Ez.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(Ez.rSheet)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Center(
+                  child: Container(
+                    width: 36,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: Ez.divider,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                const Text(
+                  'Shift Settings',
+                  style: TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                    color: Ez.ink,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  shift.title,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    color: Ez.inkSecondary,
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 10,
+                  ),
+                  decoration: BoxDecoration(
+                    color: Ez.canvas,
+                    borderRadius: BorderRadius.circular(Ez.rControl),
+                    border: Border.all(color: Ez.divider),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.event_repeat_rounded,
+                        size: 20,
+                        color: Ez.ink,
+                      ),
+                      const SizedBox(width: 10),
+                      const Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Auto-release unconfirmed',
+                              style: TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w700,
+                                color: Ez.ink,
+                              ),
+                            ),
+                            SizedBox(height: 2),
+                            Text(
+                              'Unconfirmed workers lose their spot 2 hours before start.',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: Ez.inkSecondary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Switch(
+                        value: autoRelease,
+                        activeTrackColor: Ez.primary,
+                        thumbColor:
+                            const WidgetStatePropertyAll(Colors.white),
+                        onChanged: (v) async {
+                          HapticFeedback.selectionClick();
+                          setSheetState(() => autoRelease = v);
+                          await _toggleAutoRelease(shift, v);
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+                if (shift.status == 'open' &&
+                    (shift.isPrivateFavorites ||
+                        shift.isInFavoritesWindow)) ...[
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      onPressed: () {
+                        Navigator.pop(ctx);
+                        _publishShiftPublicNow(shift);
+                      },
+                      icon: const Icon(Icons.public_rounded, size: 18),
+                      label: const Text('Publish to Public Now'),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _toggleAutoRelease(ShiftModel shift, bool enabled) async {
@@ -1122,10 +1257,21 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
         .where((a) => a.isNotStarted && a.isUnconfirmedRisk)
         .toList();
     final activeBookedCrew = bookedCrew
-        .where((a) => !a.isCompleted && !a.isAbsent)
+        .where(
+          (a) =>
+              (!a.isCompleted && !a.isAbsent) ||
+              (a.isCompleted &&
+                  (a.earning == null ||
+                      a.earning!.isPending ||
+                      a.earning!.isIssueReported)),
+        )
         .toList();
     final completedOrPastCrew = bookedCrew
-        .where((a) => a.isCompleted || a.isAbsent)
+        .where(
+          (a) =>
+              a.isAbsent ||
+              (a.isCompleted && a.earning?.isPaid == true),
+        )
         .toList();
     final unpaidDueCount = pendingPayoutApps.length + issueReportedApps.length;
     final attentionCount = standbyResponses.length +
@@ -1147,10 +1293,11 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
               // Header
               Row(
                 children: [
-                  const EarnziLogo(
+                  EarnziLogo(
                     iconSize: 34,
                     fontSize: 19,
-                    subtitle: 'Employer Dashboard',
+                    subtitle:
+                        widget.crewOnly ? 'My Crew' : 'Employer Dashboard',
                   ),
                   const Spacer(),
                   if (widget.onOpenNotifications != null)
@@ -1158,7 +1305,7 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
                       unreadCount: widget.unreadNotifications,
                       onTap: widget.onOpenNotifications!,
                     ),
-                  if (_shifts.length > 1)
+                  if (_shifts.length > 1 && !widget.crewOnly)
                     TextButton.icon(
                       onPressed: () {
                         showModalBottomSheet<void>(
@@ -1190,138 +1337,184 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
                           ),
                         );
                       },
-                      icon: const Icon(Icons.swap_vert_rounded, size: 18),
-                      label: const Text('Shift'),
+                      icon: const Icon(Icons.expand_more_rounded, size: 18),
+                      label: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 150),
+                        child: Text(
+                          _activeShift?.title ?? 'Switch shift',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
                     ),
                 ],
               ),
               const SizedBox(height: 12),
 
-              // Active Shift Progress & Attendance Summary Card
-              if (active != null)
+              // Brand-Gradient Next Shift Hero Card with Glass Stat Tiles
+              if (active != null && !widget.crewOnly)
                 Container(
-                  padding: const EdgeInsets.all(16),
+                  padding: const EdgeInsets.all(18),
                   decoration: BoxDecoration(
-                    color: AppColors.surface,
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(color: AppColors.border),
+                    gradient: Ez.hero,
+                    borderRadius: BorderRadius.circular(Ez.rSheet),
+                    boxShadow: Ez.e3,
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Expanded(
-                            child: Text(
-                              '${active.title} • ${active.slotsFilled}/${active.slotsTotal} Filled',
-                              style: const TextStyle(
-                                fontSize: 15.5,
-                                fontWeight: FontWeight.w800,
-                                color: AppColors.textPrimary,
-                              ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    const EzLiveDot(onDark: true),
+                                    const SizedBox(width: 8),
+                                    EzStatusChip(
+                                      status: active.status,
+                                      hasEnded: active.hasEnded,
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 8),
+                                Text(
+                                  active.title,
+                                  style: const TextStyle(
+                                    fontSize: 18,
+                                    fontWeight: FontWeight.w800,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                                const SizedBox(height: 3),
+                                Text(
+                                  '${Formatters.shortDate(active.shiftDate)} · ${Formatters.cleanTimeText(active.startTime)} – ${Formatters.cleanTimeText(active.endTime)}',
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: Colors.white.withValues(alpha: 0.88),
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
-                          const SizedBox(width: 8),
-                          SoftPill(
-                            text: active.status.toUpperCase(),
-                            bgColor: active.isFull
-                                ? AppColors.primarySoft
-                                : AppColors.emeraldSoft,
-                            textColor: active.isFull
-                                ? AppColors.primaryDark
-                                : const Color(0xFF047857),
-                          ),
+                          if ((active.status == 'open' ||
+                                  active.status == 'filled') &&
+                              !active.hasEnded)
+                            IconButton(
+                              tooltip: 'Shift settings',
+                              onPressed: () => _openShiftSettingsSheet(active),
+                              icon: const Icon(
+                                Icons.tune_rounded,
+                                color: Colors.white,
+                              ),
+                            ),
                         ],
                       ),
-                      const SizedBox(height: 10),
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(6),
-                        child: LinearProgressIndicator(
-                          value: active.fillProgress,
-                          minHeight: 8,
-                          backgroundColor: AppColors.border,
-                          color: AppColors.primary,
-                        ),
-                      ),
-                      const SizedBox(height: 8),
+                      const SizedBox(height: 14),
+                      // 3 Glass Stat Tiles: Filled | Working | Starts in
                       Row(
                         children: [
                           Expanded(
-                            child: Text(
-                              '${Formatters.shortDate(active.shiftDate)} • ${active.startTime} - ${active.endTime}',
-                              style: const TextStyle(
-                                fontSize: 12.5,
-                                color: AppColors.textSecondary,
-                              ),
+                            child: _HeroGlassStat(
+                              label: 'Filled',
+                              value: '${active.slotsFilled}/${active.slotsTotal}',
                             ),
                           ),
-                          if (active.workMode == 'physical')
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: _HeroGlassStat(
+                              label: 'Working',
+                              value:
+                                  '${bookedCrew.where((a) => a.isCheckedIn).length}',
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: _HeroGlassStat(
+                              label: active.hasEnded ? 'Status' : 'Starts',
+                              value: active.hasEnded
+                                  ? 'Ended'
+                                  : active.timeUntilStartLabel
+                                      .replaceFirst('Starts in ', ''),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: [
+                          if (!active.employerVerified)
+                            const SoftPill(
+                              text: 'Unverified employer',
+                              bgColor: Ez.warningSoft,
+                              textColor: Ez.warningFg,
+                              icon: Icons.info_outline_rounded,
+                            ),
+                          if (active.isInstantBook)
+                            const InstantBookBadge(compact: true),
+                          if ((active.status == 'open' ||
+                                  active.status == 'filled') &&
+                              !active.hasEnded)
                             InkWell(
-                              onTap: () =>
-                                  MapLauncherService.openShiftDirections(
-                                context,
-                                active,
-                              ),
-                              borderRadius: BorderRadius.circular(8),
+                              onTap: () => _openShiftSettingsSheet(active),
+                              borderRadius: BorderRadius.circular(Ez.rChip),
                               child: Container(
                                 padding: const EdgeInsets.symmetric(
-                                  horizontal: 8,
+                                  horizontal: 9,
                                   vertical: 4,
                                 ),
                                 decoration: BoxDecoration(
-                                  color: AppColors.primarySoft,
-                                  borderRadius: BorderRadius.circular(8),
-                                  border: Border.all(
-                                    color: AppColors.primaryBorder,
-                                  ),
+                                  color: Ez.glassTile(alpha: 0.16),
+                                  borderRadius: BorderRadius.circular(Ez.rChip),
+                                  border: Border.all(color: Ez.glassEdge),
                                 ),
-                                child: const Row(
+                                child: Row(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
-                                    Icon(
-                                      Icons.directions_rounded,
-                                      size: 13.5,
-                                      color: AppColors.primaryDark,
+                                    const Icon(
+                                      Icons.event_repeat_rounded,
+                                      size: 13,
+                                      color: Colors.white,
                                     ),
-                                    SizedBox(width: 3),
+                                    const SizedBox(width: 4),
                                     Text(
-                                      'Open in Maps',
-                                      style: TextStyle(
+                                      active.autoReleaseUnconfirmed
+                                          ? 'Auto-release: On'
+                                          : 'Auto-release: Off',
+                                      style: const TextStyle(
                                         fontSize: 11.5,
                                         fontWeight: FontWeight.w700,
-                                        color: AppColors.primaryDark,
+                                        color: Colors.white,
                                       ),
                                     ),
                                   ],
                                 ),
                               ),
                             ),
-                        ],
-                      ),
-                      const SizedBox(height: 10),
-                      Wrap(
-                        spacing: 6,
-                        runSpacing: 6,
-                        children: [
-                          if (active.isInstantBook)
-                            const InstantBookBadge(compact: true),
                           if (active.isPrivateFavorites)
                             const SoftPill(
-                              text: 'Private • Favorites Only',
-                              bgColor: AppColors.uniBlueSoft,
-                              textColor: AppColors.uniBlue,
+                              text: 'Private · Favorites Only',
+                              bgColor: Ez.tint,
+                              textColor: Ez.indigo,
                             )
                           else if (active.isInFavoritesWindow)
                             SoftPill.urgent(
-                              'Favorites First • ${active.favoritesWindowRemainingLabel}',
+                              'Favorites First · ${active.favoritesWindowRemainingLabel}',
                             ),
-                          if (active.standbyActive)
+                          if (active.standbyActive && !active.hasEnded)
                             SoftPill(
                               text: active.standbySurgeBonus > 0
-                                  ? '⚡ Standby (+${Formatters.lkr(active.standbySurgeBonus)})'
-                                  : '⚡ Standby Active',
-                              bgColor: AppColors.amberSoft,
-                              textColor: AppColors.urgentText,
+                                  ? 'Standby (+${Formatters.lkr(active.standbySurgeBonus)})'
+                                  : 'Standby Active',
+                              bgColor: Ez.warningSoft,
+                              textColor: Ez.warningFg,
+                              icon: Icons.bolt_rounded,
                             ),
                           if (pendingCheckIns.isNotEmpty)
                             SoftPill.urgent(
@@ -1333,147 +1526,78 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
                             ),
                           if (issueReportedApps.isNotEmpty)
                             SoftPill(
-                              text:
-                                  '${issueReportedApps.length} Payment Issue',
-                              bgColor: AppColors.dangerSoft,
-                              textColor: AppColors.danger,
+                              text: '${issueReportedApps.length} Payment Issue',
+                              bgColor: Ez.dangerSoft,
+                              textColor: Ez.danger,
                             ),
                           if (pendingPayoutApps.isNotEmpty)
                             SoftPill.urgent(
-                              '${pendingPayoutApps.length} Pending Payout',
-                            ),
-                          SoftPill(
-                            text:
-                                '${bookedCrew.where((a) => a.isCheckedIn).length} Working',
-                            bgColor: AppColors.emeraldSoft,
-                            textColor: const Color(0xFF047857),
-                          ),
-                          if (otherApplicants.isNotEmpty)
-                            SoftPill(
-                              text:
-                                  '${otherApplicants.length} Other Applicant${otherApplicants.length == 1 ? '' : 's'}',
+                              '${pendingPayoutApps.length} Unpaid',
                             ),
                         ],
                       ),
-                      if (active.status == 'open' || active.status == 'filled') ...[
-                        const SizedBox(height: 10),
-                        const Divider(height: 1, color: AppColors.border),
-                        const SizedBox(height: 8),
-                        Row(
+                      if (active.workMode == 'physical' ||
+                          ((active.status == 'open' &&
+                                  !active.hasEnded &&
+                                  active.slotsRemaining > 0))) ...[
+                        const SizedBox(height: 12),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
                           children: [
-                            const Icon(
-                              Icons.event_repeat_rounded,
-                              size: 16,
-                              color: AppColors.textSecondary,
-                            ),
-                            const SizedBox(width: 6),
-                            const Expanded(
-                              child: Text(
-                                'Auto-Release Unconfirmed at T-2h',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w700,
-                                  color: AppColors.textPrimary,
+                            if (active.status == 'open' &&
+                                !active.hasEnded &&
+                                active.slotsRemaining > 0)
+                              FilledButton.icon(
+                                onPressed: () => _openStandbySheet(active),
+                                style: FilledButton.styleFrom(
+                                  backgroundColor: Colors.white,
+                                  foregroundColor: Ez.primaryDeep,
+                                  minimumSize: const Size(0, 40),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 14,
+                                    vertical: 8,
+                                  ),
+                                ),
+                                icon: const Icon(Icons.bolt_rounded, size: 16),
+                                label: Text(
+                                  active.standbyActive
+                                      ? 'Update Standby'
+                                      : 'Call Standby Pool',
                                 ),
                               ),
-                            ),
-                            Transform.scale(
-                              scale: 0.85,
-                              child: Switch(
-                                value: active.autoReleaseUnconfirmed,
-                                activeTrackColor: AppColors.primary,
-                                thumbColor:
-                                    const WidgetStatePropertyAll(Colors.white),
-                                onChanged: (v) => _toggleAutoRelease(active, v),
+                            if (active.workMode == 'physical')
+                              OutlinedButton.icon(
+                                onPressed: () =>
+                                    MapLauncherService.openShiftDirections(
+                                  context,
+                                  active,
+                                ),
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: Colors.white,
+                                  side: const BorderSide(color: Ez.glassEdge),
+                                  minimumSize: const Size(0, 40),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 8,
+                                  ),
+                                ),
+                                icon: const Icon(
+                                  Icons.directions_rounded,
+                                  size: 16,
+                                ),
+                                label: const Text('Maps'),
                               ),
-                            ),
                           ],
                         ),
-                        if (active.status == 'open' &&
-                            (active.isPrivateFavorites ||
-                                active.isInFavoritesWindow ||
-                                active.slotsRemaining > 0)) ...[
-                          const SizedBox(height: 6),
-                          Wrap(
-                            spacing: 8,
-                            runSpacing: 8,
-                            children: [
-                              if (active.isPrivateFavorites ||
-                                  active.isInFavoritesWindow)
-                                OutlinedButton.icon(
-                                  onPressed: () =>
-                                      _publishShiftPublicNow(active),
-                                  style: OutlinedButton.styleFrom(
-                                    foregroundColor: AppColors.primaryDark,
-                                    side: const BorderSide(
-                                      color: AppColors.primaryBorder,
-                                    ),
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 10,
-                                      vertical: 7,
-                                    ),
-                                  ),
-                                  icon: const Icon(
-                                    Icons.public_rounded,
-                                    size: 15,
-                                  ),
-                                  label: const Text(
-                                    'Publish to Public Now',
-                                    style: TextStyle(fontSize: 12),
-                                  ),
-                                ),
-                              if (active.slotsRemaining > 0)
-                                ElevatedButton.icon(
-                                  onPressed: () => _openStandbySheet(active),
-                                  style: ElevatedButton.styleFrom(
-                                    backgroundColor: active.standbyActive
-                                        ? AppColors.urgentText
-                                        : AppColors.primaryDark,
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 12,
-                                      vertical: 7,
-                                    ),
-                                  ),
-                                  icon: const Icon(
-                                    Icons.bolt_rounded,
-                                    size: 15,
-                                  ),
-                                  label: Text(
-                                    active.standbyActive
-                                        ? 'Update Standby / Surge'
-                                        : 'Call Standby Pool',
-                                    style: const TextStyle(fontSize: 12),
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ],
                       ],
                     ],
                   ),
                 ),
               const SizedBox(height: 14),
 
-              // Tabs: Attendance & Applicants | Favorite Crew
-              Row(
-                children: [
-                  Expanded(
-                    child: _TabButton(
-                      label: 'Shift Crew (${_applicants.length})',
-                      active: _tabIndex == 0,
-                      onTap: () => setState(() => _tabIndex = 0),
-                    ),
-                  ),
-                  Expanded(
-                    child: _TabButton(
-                      label: 'Favorite Crew (${_favoriteCrew.length})',
-                      active: _tabIndex == 1,
-                      onTap: () => setState(() => _tabIndex = 1),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 14),
+              // Shift Crew / Favorite Crew tabs removed: Crew is now its own screen.
+              const SizedBox(height: 4),
 
               if (_loading)
                 const Padding(
@@ -1674,7 +1798,8 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
                 if (activeBookedCrew.isNotEmpty) ...[
                   _SectionHeader(
                     title: 'Active Crew & Attendance (${activeBookedCrew.length})',
-                    subtitle: 'Live updates — priority ordered',
+                    subtitle: 'Priority ordered · includes unpaid completed shifts',
+                    trailing: const EzLiveDot(),
                   ),
                   const SizedBox(height: 10),
                   ...activeBookedCrew.map(
@@ -2309,21 +2434,36 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
                         ),
                         const SizedBox(width: 6),
                         Expanded(
-                          child: Text(
-                            app.earning!.isPaid
-                                ? 'Paid • ${app.earning!.paymentMethodLabel}'
-                                : (app.earning!.isIssueReported
-                                    ? 'Issue: ${app.earning!.issueReason ?? 'Payment Issue'}'
-                                    : 'Pending Payout'),
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w800,
-                              color: app.earning!.isPaid
-                                  ? const Color(0xFF047857)
-                                  : (app.earning!.isIssueReported
-                                      ? AppColors.danger
-                                      : AppColors.urgentText),
-                            ),
+                          child: Builder(
+                            builder: (_) {
+                              final trust =
+                                  _trustByAppId[app.id] ?? EarningTrustInfo.none;
+                              final confirmed = trust.paymentConfirmed ||
+                                  app.earning!.cashReceiptDismissedAt != null;
+                              final String label;
+                              final Color fg;
+                              if (app.earning!.isPaid) {
+                                label = confirmed
+                                    ? 'Paid · ${app.earning!.paymentMethodLabel} (Confirmed)'
+                                    : 'Marked paid · ${app.earning!.paymentMethodLabel} (Awaiting worker)';
+                                fg = confirmed ? Ez.money : Ez.warningFg;
+                              } else if (app.earning!.isIssueReported) {
+                                label =
+                                    'Issue: ${app.earning!.issueReason ?? 'Payment Issue'}';
+                                fg = Ez.danger;
+                              } else {
+                                label = 'Pending Payout';
+                                fg = Ez.warningFg;
+                              }
+                              return Text(
+                                label,
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: fg,
+                                ),
+                              );
+                            },
                           ),
                         ),
                         Text(
@@ -2331,11 +2471,38 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
                           style: const TextStyle(
                             fontSize: 13.5,
                             fontWeight: FontWeight.w900,
+                            fontFeatures: EzText.tabular,
                             color: AppColors.textPrimary,
                           ),
                         ),
                       ],
                     ),
+                    const SizedBox(height: 4),
+                    Text(
+                      app.earning!.payRuleLabel,
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        fontFeatures: EzText.tabular,
+                        color: Ez.inkSecondary,
+                      ),
+                    ),
+                    if ((_trustByAppId[app.id]?.needsTimeConfirmation == true) ||
+                        (_trustByAppId[app.id]?.timesDisputed == true)) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        _trustByAppId[app.id]?.timesDisputed == true
+                            ? 'Worker disputed hours${(_trustByAppId[app.id]?.timeDisputeNote ?? '').isNotEmpty ? ': "${_trustByAppId[app.id]!.timeDisputeNote}"' : ''}'
+                            : 'Waiting for worker to confirm employer-entered hours',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          color: _trustByAppId[app.id]?.timesDisputed == true
+                              ? Ez.danger
+                              : Ez.warningFg,
+                        ),
+                      ),
+                    ],
                     if (app.earning!.isIssueReported &&
                         app.earning!.issueNote != null &&
                         app.earning!.issueNote!.trim().isNotEmpty) ...[
@@ -2407,7 +2574,8 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
             ],
 
             // Urgent Unconfirmed (No-Show Risk) Banner with 1-Tap "Release & Call Standby"
-            if (app.isNotStarted &&
+            if (_activeShift?.hasEnded != true &&
+                app.isNotStarted &&
                 (app.isUnconfirmedRisk ||
                     (!app.isAttendanceConfirmed &&
                         !app.isEnRoute &&
@@ -2557,7 +2725,8 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
             ],
 
             // Separate "Remove / Replace" (wrong-fit safety) & "Mark as Absent" actions
-            if (app.isNotStarted || app.isCheckInPending) ...[
+            if (_activeShift?.hasEnded != true &&
+                (app.isNotStarted || app.isCheckInPending)) ...[
               const SizedBox(height: 6),
               Row(
                 mainAxisAlignment: MainAxisAlignment.end,
@@ -2636,6 +2805,12 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
       );
     }
     if (app.isNotStarted) {
+      if (_activeShift?.hasEnded == true) {
+        return OutlinedButton(
+          onPressed: null,
+          child: const Text('Shift Ended'),
+        );
+      }
       return ElevatedButton(
         onPressed: busy
             ? null
@@ -2644,7 +2819,7 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
                   eligible: manualCheckInEligible,
                   singleAppId: app.id,
                 ),
-        child: const Text('Manual Check-in'),
+        child: const Text('Mark Arrived'),
       );
     }
     if (app.isCheckedIn) {
@@ -2671,21 +2846,28 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
         );
       }
       if (app.earning?.isPending == true) {
+        final payLabel = app.earning != null
+            ? 'Mark Paid · ${Formatters.lkr(app.earning!.calculatedAmount)}'
+            : 'Mark Paid';
         return ElevatedButton(
           onPressed: busy ? null : () => _settlePendingPayouts([app]),
-          style: ElevatedButton.styleFrom(backgroundColor: AppColors.primary),
-          child: const Text('Mark Paid'),
+          style: ElevatedButton.styleFrom(backgroundColor: Ez.primary),
+          child: Text(payLabel, maxLines: 1, overflow: TextOverflow.ellipsis),
         );
       }
-      return ElevatedButton(
+      return TextButton.icon(
         onPressed: () => showShiftSummarySheet(
           context: context,
           application: app,
           shift: _activeShift,
           workerName: app.worker?.fullName,
         ),
-        style: ElevatedButton.styleFrom(backgroundColor: AppColors.emerald),
-        child: const Text('Shift Summary'),
+        style: TextButton.styleFrom(
+          foregroundColor: Ez.money,
+          minimumSize: const Size(0, 44),
+        ),
+        icon: const Icon(Icons.receipt_long_outlined, size: 17),
+        label: const Text('Summary'),
       );
     }
     return OutlinedButton(
@@ -2917,7 +3099,7 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
               const SizedBox(width: 10),
               Expanded(
                 child: ElevatedButton(
-                  onPressed: (busy || shiftIsFull)
+                  onPressed: (busy || shiftIsFull || _activeShift?.hasEnded == true)
                       ? null
                       : () => _acceptApplicant(app, isBackup: isBackup),
                   child: Text(
@@ -2944,33 +3126,11 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
             borderRadius: BorderRadius.circular(16),
             border: Border.all(color: AppColors.border),
           ),
-          child: const Column(
-            children: [
-              Icon(
-                Icons.favorite_border_rounded,
-                size: 40,
-                color: AppColors.textMuted,
-              ),
-              SizedBox(height: 10),
-              Text(
-                'No Favorite Crew Saved Yet',
-                style: TextStyle(
-                  fontSize: 15.5,
-                  fontWeight: FontWeight.w800,
-                  color: AppColors.textPrimary,
-                ),
-              ),
-              SizedBox(height: 5),
-              Text(
-                'Tap the heart icon on any worker during Check-out or in Completed Shifts to build your trusted crew for 1-click re-hiring.',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 13,
-                  color: AppColors.textSecondary,
-                  height: 1.4,
-                ),
-              ),
-            ],
+          child: EzEmptyState(
+            icon: Icons.favorite_border_rounded,
+            headline: 'Build your go-to crew.',
+            subtitle:
+                'Save good workers with the heart icon after a shift, then invite them first next time.',
           ),
         ),
       ];
@@ -3242,8 +3402,13 @@ class _WorkerAvatar extends StatelessWidget {
 class _SectionHeader extends StatelessWidget {
   final String title;
   final String subtitle;
+  final Widget? trailing;
 
-  const _SectionHeader({required this.title, required this.subtitle});
+  const _SectionHeader({
+    required this.title,
+    required this.subtitle,
+    this.trailing,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -3271,45 +3436,56 @@ class _SectionHeader extends StatelessWidget {
             ],
           ),
         ),
+        if (trailing != null) ...[
+          const SizedBox(width: 8),
+          trailing!,
+        ],
       ],
     );
   }
 }
 
-class _TabButton extends StatelessWidget {
+class _HeroGlassStat extends StatelessWidget {
   final String label;
-  final bool active;
-  final VoidCallback onTap;
+  final String value;
 
-  const _TabButton({
-    required this.label,
-    required this.active,
-    required this.onTap,
-  });
+  const _HeroGlassStat({required this.label, required this.value});
 
   @override
   Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.only(bottom: 10),
-        decoration: BoxDecoration(
-          border: Border(
-            bottom: BorderSide(
-              color: active ? AppColors.primary : AppColors.border,
-              width: active ? 2.5 : 1,
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+      decoration: BoxDecoration(
+        color: Ez.glassTile(alpha: 0.14),
+        borderRadius: BorderRadius.circular(Ez.rControl),
+        border: Border.all(color: Ez.glassEdge),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w600,
+              color: Colors.white.withValues(alpha: 0.85),
             ),
           ),
-        ),
-        child: Text(
-          label,
-          textAlign: TextAlign.center,
-          style: TextStyle(
-            fontSize: 14,
-            fontWeight: active ? FontWeight.w800 : FontWeight.w600,
-            color: active ? AppColors.textPrimary : AppColors.textSecondary,
+          const SizedBox(height: 3),
+          Text(
+            value,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w800,
+              fontFeatures: EzText.tabular,
+              color: Colors.white,
+            ),
           ),
-        ),
+        ],
       ),
     );
   }

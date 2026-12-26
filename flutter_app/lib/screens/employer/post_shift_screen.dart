@@ -1,14 +1,17 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import '../../config/app_config.dart';
+import '../../models/shift_model.dart';
 import '../../models/town_model.dart';
 import '../../models/user_profile.dart';
 import '../../services/location_service.dart';
-import '../../services/map_launcher_service.dart';
 import '../../services/supabase_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/earnzi_logo.dart';
+import '../../widgets/ez_components.dart';
+import '../../widgets/shift_card.dart';
 
 /// Employer "Post a Shift" Screen.
 /// Enforces exact workplace destination coordinates (NO generic town-center posting):
@@ -18,11 +21,13 @@ import '../../widgets/earnzi_logo.dart';
 class PostShiftScreen extends StatefulWidget {
   final UserProfile profile;
   final VoidCallback onShiftPosted;
+  final VoidCallback? onCancel;
 
   const PostShiftScreen({
     super.key,
     required this.profile,
     required this.onShiftPosted,
+    this.onCancel,
   });
 
   @override
@@ -66,6 +71,7 @@ class _PostShiftScreenState extends State<PostShiftScreen> {
   final _landmarkCtrl = TextEditingController();
   final _descCtrl = TextEditingController();
   final _reqCtrl = TextEditingController();
+  final _transportAmountCtrl = TextEditingController();
 
   // Exact workplace coordinates state (town only quick-zooms the map!)
   List<SriLankaTown> _towns = SriLankaTown.builtInFallbackTowns;
@@ -73,21 +79,50 @@ class _PostShiftScreenState extends State<PostShiftScreen> {
   final _mapCtrl = MapController();
   LatLng? _exactWorkplacePin;
   bool _hasExactWorkplacePin = false;
-  bool _pinFromGps = false;
   bool _fetchingGps = false;
 
-  bool _mealsIncluded = true;
-  bool _transportAllowance = true;
-  bool _instantPayout = true;
+  bool _mealsIncluded = false;
+  bool _transportAllowance = false;
+  bool _instantPayout = false;
   bool _isUrgent = false;
   bool _submitting = false;
 
   @override
   void initState() {
     super.initState();
+    _applyNextValidSlot();
     _loadTowns();
     _loadFavoriteCrewCount();
   }
+
+  /// Default to the next valid start (top of the next hour), never a time in the past.
+  void _applyNextValidSlot() {
+    final now = DateTime.now();
+    final start = DateTime(now.year, now.month, now.day, now.hour + 1);
+    final end = start.add(const Duration(hours: 8));
+    _shiftDate = DateTime(start.year, start.month, start.day);
+    _startTod = TimeOfDay(hour: start.hour, minute: 0);
+    _endTod = TimeOfDay(hour: end.hour, minute: 0);
+    _startTime = _fmtTod(_startTod);
+    _endTime = _fmtTod(_endTod);
+    _durationHours = 8.0;
+  }
+
+  String _fmtTod(TimeOfDay t) {
+    final h12 = t.hourOfPeriod == 0 ? 12 : t.hourOfPeriod;
+    final period = t.period == DayPeriod.am ? 'AM' : 'PM';
+    return '${h12.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')} $period';
+  }
+
+  DateTime get _startDateTime => DateTime(
+        _shiftDate.year,
+        _shiftDate.month,
+        _shiftDate.day,
+        _startTod.hour,
+        _startTod.minute,
+      );
+
+  bool get _startInPast => !_startDateTime.isAfter(DateTime.now());
 
   Future<void> _loadFavoriteCrewCount() async {
     try {
@@ -115,41 +150,31 @@ class _PostShiftScreenState extends State<PostShiftScreen> {
     _landmarkCtrl.dispose();
     _descCtrl.dispose();
     _reqCtrl.dispose();
+    _transportAmountCtrl.dispose();
     super.dispose();
   }
 
-  void _pickRole() {
-    showModalBottomSheet(
+  void _showTierInfoDialog() {
+    showDialog<void>(
       context: context,
-      backgroundColor: AppColors.surface,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (ctx) => SafeArea(
-        child: ListView(
-          shrinkWrap: true,
-          padding: const EdgeInsets.all(16),
-          children: [
-            const Text('Select Job Role',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-            const SizedBox(height: 8),
-            for (final r in _roles)
-              ListTile(
-                leading: Icon(r.$3, color: AppColors.primary),
-                title: Text(r.$1,
-                    style: const TextStyle(fontWeight: FontWeight.w600)),
-                subtitle: Text(r.$2),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  setState(() {
-                    _selectedRole = r.$1;
-                    _selectedCategory = r.$2;
-                    _workMode = r.$2 == 'Online' ? 'online' : 'physical';
-                  });
-                },
-              ),
-          ],
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        title: const Text(
+          'Gold & Pro Workers',
+          style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
         ),
+        content: const Text(
+          'Pro and Gold workers have completed verified shifts on EarnZI with high on-time attendance.\n\n'
+          '• Manual Approve: Pro workers list first, then Gold, then by time applied.\n'
+          '• Instant Book: Gold & Pro workers book straight into open slots, while other applicants still wait for your approval.',
+          style: TextStyle(fontSize: 13.5, height: 1.45),
+        ),
+        actions: [
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Got it'),
+          ),
+        ],
       ),
     );
   }
@@ -223,7 +248,6 @@ class _PostShiftScreenState extends State<PostShiftScreen> {
       _zoomTown = nearestTown;
       _exactWorkplacePin = exact;
       _hasExactWorkplacePin = true;
-      _pinFromGps = true;
     });
     try {
       _mapCtrl.move(exact, 16.8);
@@ -306,7 +330,6 @@ class _PostShiftScreenState extends State<PostShiftScreen> {
                             // Clear exact confirmation so generic town center can NEVER be posted
                             _exactWorkplacePin = null;
                             _hasExactWorkplacePin = false;
-                            _pinFromGps = false;
                           });
                           try {
                             _mapCtrl.move(LatLng(t.lat, t.lng), 14.5);
@@ -347,7 +370,6 @@ class _PostShiftScreenState extends State<PostShiftScreen> {
       setState(() {
         _exactWorkplacePin = picked;
         _hasExactWorkplacePin = true;
-        _pinFromGps = false;
       });
       try {
         _mapCtrl.move(picked, 16.5);
@@ -368,6 +390,13 @@ class _PostShiftScreenState extends State<PostShiftScreen> {
       _snack('Please enter at least 1 available crew slot.', isError: true);
       return;
     }
+    if (_startInPast) {
+      _snack(
+        'Start time is in the past. Please choose a later date or time.',
+        isError: true,
+      );
+      return;
+    }
     if (_workMode == 'physical' && _venueCtrl.text.trim().isEmpty) {
       _snack('Please enter the Venue / Business name.', isError: true);
       return;
@@ -382,10 +411,33 @@ class _PostShiftScreenState extends State<PostShiftScreen> {
       return;
     }
 
+    if (_transportAllowance) {
+      final transportAmt =
+          double.tryParse(_transportAmountCtrl.text.replaceAll(',', '').trim()) ??
+              0;
+      if (transportAmt <= 0) {
+        _snack(
+          'Please enter the Transport Allowance amount in LKR (or turn the toggle off).',
+          isError: true,
+        );
+        return;
+      }
+    }
+
     final city = _zoomTown.nameEn;
     final title = _customTitleCtrl.text.trim().isNotEmpty
         ? _customTitleCtrl.text.trim()
         : '$_selectedRole - $city';
+
+    final transportAmt =
+        double.tryParse(_transportAmountCtrl.text.replaceAll(',', '').trim()) ??
+            0;
+    final rawDesc = _descCtrl.text.trim();
+    final fullDesc = (_transportAllowance && transportAmt > 0)
+        ? (rawDesc.isEmpty
+            ? 'Transport allowance: ${Formatters.lkr(transportAmt)}'
+            : '$rawDesc\nTransport allowance: ${Formatters.lkr(transportAmt)}')
+        : rawDesc;
 
     final double totalPay;
     final double hourlyRate;
@@ -431,17 +483,19 @@ class _PostShiftScreenState extends State<PostShiftScreen> {
         transportAllowance: _transportAllowance,
         instantPayout: _instantPayout,
         isUrgent: _isUrgent,
-        description: _descCtrl.text.trim(),
+        description: fullDesc,
         requirements: _reqCtrl.text.trim(),
       );
       if (!mounted) return;
+      HapticFeedback.mediumImpact();
       _snack(
         widget.profile.isVerified
             ? 'Shift posted LIVE on EarnZI!'
-            : 'Shift submitted! It will go live once Admin verifies it.',
+            : 'Shift submitted! Unverified employer shifts show an "Unverified employer" label once approved.',
       );
       widget.onShiftPosted();
     } catch (e) {
+      HapticFeedback.heavyImpact();
       _snack('Could not post shift: $e', isError: true);
     } finally {
       if (mounted) setState(() => _submitting = false);
@@ -459,30 +513,207 @@ class _PostShiftScreenState extends State<PostShiftScreen> {
     );
   }
 
+  void _handleContinue() {
+    if (_stepIndex == 0) {
+      if (_startInPast) {
+        _snack(
+          'Start time is in the past. Choose a later date or time.',
+          isError: true,
+        );
+        return;
+      }
+      HapticFeedback.selectionClick();
+      setState(() => _stepIndex = 1);
+      return;
+    }
+    if (_stepIndex == 1) {
+      final enteredAmount =
+          double.tryParse(_payCtrl.text.replaceAll(',', '').trim()) ?? 0;
+      final slots = int.tryParse(_slotsCtrl.text.trim()) ?? 0;
+      if (_workMode == 'physical' && _venueCtrl.text.trim().isEmpty) {
+        _snack('Please enter the Venue / Business name.', isError: true);
+        return;
+      }
+      if (_workMode == 'physical' &&
+          (!_hasExactWorkplacePin || _exactWorkplacePin == null)) {
+        _snack(
+          'Place the exact workplace pin on the map (or tap Use Current Location).',
+          isError: true,
+        );
+        return;
+      }
+      if (enteredAmount <= 0) {
+        _snack('Please enter a valid positive pay amount in LKR.', isError: true);
+        return;
+      }
+      if (slots <= 0) {
+        _snack('Please enter at least 1 worker slot.', isError: true);
+        return;
+      }
+      HapticFeedback.selectionClick();
+      setState(() => _stepIndex = 2);
+      return;
+    }
+    _submit();
+  }
+
   @override
   Widget build(BuildContext context) {
     final mapCenter = _exactWorkplacePin ?? LatLng(_zoomTown.lat, _zoomTown.lng);
     final rawPay = double.tryParse(_payCtrl.text.replaceAll(',', '').trim()) ?? 0;
-    final slots = int.tryParse(_slotsCtrl.text.trim()) ?? 1;
+    final slots = (int.tryParse(_slotsCtrl.text.trim()) ?? 1).clamp(1, 999);
     final perWorkerPay =
         _payRateType == 'hourly' ? rawPay * _durationHours : rawPay;
-    final totalShiftCost = perWorkerPay * (slots < 1 ? 1 : slots);
-    const stepNames = ['Role', 'When & Where', 'Pay & Review'];
+    final totalShiftCost = perWorkerPay * slots;
+    final durationLabel =
+        '${_durationHours.toStringAsFixed(_durationHours % 1 == 0 ? 0 : 1)}h shift';
+    const stepNames = ['Role & time', 'Place & pay', 'Workers & perks'];
+
+    final previewTitle = _customTitleCtrl.text.trim().isNotEmpty
+        ? _customTitleCtrl.text.trim()
+        : '$_selectedRole - ${_zoomTown.nameEn}';
+    final previewShift = ShiftModel(
+      id: 'preview',
+      employerId: widget.profile.id,
+      employerName: widget.profile.businessName?.isNotEmpty == true
+          ? widget.profile.businessName!
+          : widget.profile.fullName,
+      employerVerified: widget.profile.isVerified,
+      title: previewTitle,
+      category: _selectedCategory,
+      workMode: _workMode,
+      bookingMode: _bookingMode,
+      visibilityMode: _visibilityMode,
+      autoReleaseUnconfirmed: _autoReleaseUnconfirmed,
+      venueName: _workMode == 'online'
+          ? 'Remote · Work from Home'
+          : (_venueCtrl.text.trim().isNotEmpty
+              ? _venueCtrl.text.trim()
+              : 'Your Venue Name'),
+      city: _zoomTown.nameEn,
+      address: _landmarkCtrl.text.trim(),
+      shiftDate: _shiftDate,
+      startTime: _startTime,
+      endTime: _endTime,
+      durationHours: _durationHours,
+      payRateType: _payRateType,
+      payAmount: perWorkerPay,
+      hourlyRate: _payRateType == 'hourly'
+          ? rawPay
+          : (_durationHours > 0 ? perWorkerPay / _durationHours : perWorkerPay),
+      slotsTotal: slots,
+      mealsIncluded: _mealsIncluded,
+      transportAllowance: _transportAllowance,
+      instantPayout: _instantPayout,
+      isUrgent: _isUrgent,
+      status: 'open',
+    );
 
     return Scaffold(
       backgroundColor: Ez.canvas,
+      bottomNavigationBar: Container(
+        decoration: BoxDecoration(
+          color: Ez.surface,
+          border: const Border(top: BorderSide(color: Ez.divider)),
+          boxShadow: Ez.e2,
+        ),
+        child: SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '$slots worker${slots == 1 ? '' : 's'} × ${Formatters.lkr(perWorkerPay)}',
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                          fontFeatures: EzText.tabular,
+                          color: Ez.inkSecondary,
+                        ),
+                      ),
+                    ),
+                    Text(
+                      '= ${Formatters.lkr(totalShiftCost)}',
+                      softWrap: false,
+                      style: EzText.moneyInline.copyWith(fontSize: 16),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      flex: 2,
+                      child: OutlinedButton(
+                        onPressed: _submitting
+                            ? null
+                            : () {
+                                if (_stepIndex > 0) {
+                                  setState(() => _stepIndex -= 1);
+                                } else {
+                                  widget.onCancel?.call();
+                                }
+                              },
+                        child: Text(_stepIndex == 0 ? 'Cancel' : 'Back'),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      flex: 3,
+                      child: FilledButton(
+                        onPressed: (_submitting || (_stepIndex == 0 && _startInPast))
+                            ? null
+                            : _handleContinue,
+                        style: FilledButton.styleFrom(
+                          minimumSize: const Size(double.infinity, 48),
+                        ),
+                        child: _submitting
+                            ? const SizedBox(
+                                width: 20,
+                                height: 20,
+                                child: CircularProgressIndicator(
+                                  color: Colors.white,
+                                  strokeWidth: 2.5,
+                                ),
+                              )
+                            : Text(_stepIndex == 2 ? 'Post Shift' : 'Continue'),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
       body: SafeArea(
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 14, 16, 28),
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
           children: [
-            const EarnziLogo(
-              iconSize: 34,
-              fontSize: 20,
-              subtitle: AppConfig.appTagline,
+            Row(
+              children: [
+                const EarnziLogo(
+                  iconSize: 32,
+                  fontSize: 19,
+                  subtitle: AppConfig.appTagline,
+                ),
+                const Spacer(),
+                if (widget.onCancel != null)
+                  IconButton(
+                    tooltip: 'Close',
+                    onPressed: _submitting ? null : widget.onCancel,
+                    icon: const Icon(Icons.close_rounded, color: Ez.ink),
+                  ),
+              ],
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 10),
             const Text('Post a Shift', style: EzText.display),
-            const SizedBox(height: 8),
+            const SizedBox(height: 10),
 
             // 3-Step Wizard Header (preserves all entered data across steps)
             Row(
@@ -525,76 +756,513 @@ class _PostShiftScreenState extends State<PostShiftScreen> {
             ),
             const SizedBox(height: 16),
 
-            // STEP 1: ROLE (Category, Title, People Needed)
+            // STEP 1: ROLE & TIME (Category tiles, optional title, date, start/end, computed duration)
             if (_stepIndex == 0) ...[
-              const _FieldLabel('Category & Role'),
-              InkWell(
-                onTap: _pickRole,
-                borderRadius: BorderRadius.circular(Ez.rControl),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 14,
-                  ),
-                  decoration: BoxDecoration(
-                    color: Ez.surface,
-                    borderRadius: BorderRadius.circular(Ez.rControl),
-                    border: Border.all(color: Ez.controlBorder),
-                  ),
-                  child: Row(
-                    children: [
-                      const Icon(
-                        Icons.work_outline_rounded,
-                        color: Ez.ink,
-                        size: 20,
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          '$_selectedRole ($_selectedCategory)',
-                          style: const TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w600,
+              const _FieldLabel('Category'),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final r in _roles)
+                    Builder(
+                      builder: (_) {
+                        final selected = _selectedRole == r.$1;
+                        final style = EzCategoryStyle.of(
+                          r.$2,
+                          workMode: r.$2 == 'Online' ? 'online' : 'physical',
+                        );
+                        return InkWell(
+                          onTap: () {
+                            HapticFeedback.selectionClick();
+                            setState(() {
+                              _selectedRole = r.$1;
+                              _selectedCategory = r.$2;
+                              _workMode =
+                                  r.$2 == 'Online' ? 'online' : 'physical';
+                            });
+                          },
+                          borderRadius: BorderRadius.circular(Ez.rControl),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 8,
+                            ),
+                            decoration: BoxDecoration(
+                              color: selected ? Ez.tint : Ez.surface,
+                              borderRadius: BorderRadius.circular(Ez.rControl),
+                              border: Border.all(
+                                color: selected ? Ez.primary : Ez.divider,
+                                width: selected ? 1.8 : 1,
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Container(
+                                  width: 34,
+                                  height: 34,
+                                  decoration: BoxDecoration(
+                                    color: style.bg,
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  child: Icon(
+                                    style.icon,
+                                    size: 18,
+                                    color: style.fg,
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Text(
+                                  r.$1,
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w700,
+                                    color: selected ? Ez.primaryDeep : Ez.ink,
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
-                        ),
-                      ),
-                      const Icon(
-                        Icons.keyboard_arrow_down_rounded,
-                        color: Ez.inkSecondary,
-                      ),
-                    ],
-                  ),
-                ),
+                        );
+                      },
+                    ),
+                ],
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 14),
               TextField(
                 controller: _customTitleCtrl,
+                onChanged: (_) => setState(() {}),
                 decoration: InputDecoration(
                   labelText: 'Shift Title (Optional)',
                   hintText: 'e.g. $_selectedRole - Weekend Shift',
                 ),
               ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: _slotsCtrl,
-                keyboardType: TextInputType.number,
-                onChanged: (_) => setState(() {}),
-                decoration: const InputDecoration(
-                  labelText: 'People Needed',
-                  hintText: 'e.g. 3',
-                  prefixIcon: Icon(Icons.groups_outlined),
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  const Expanded(child: _FieldLabel('Date & Time')),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 9,
+                      vertical: 3,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Ez.tint,
+                      borderRadius: BorderRadius.circular(Ez.rChip),
+                    ),
+                    child: Text(
+                      durationLabel,
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w800,
+                        fontFeatures: EzText.tabular,
+                        color: Ez.primaryDeep,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              Row(
+                children: [
+                  Expanded(
+                    child: InkWell(
+                      onTap: _pickDate,
+                      borderRadius: BorderRadius.circular(12),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 13,
+                        ),
+                        decoration: BoxDecoration(
+                          color: AppColors.surface,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: AppColors.border),
+                        ),
+                        child: Row(
+                          children: [
+                            const Icon(Icons.calendar_today_outlined, size: 18),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                Formatters.shortDate(_shiftDate),
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w600,
+                                  fontSize: 13.5,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  InkWell(
+                    onTap: () => _pickTime(true),
+                    child: _TimePill(_startTime),
+                  ),
+                  const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 4),
+                    child: Text('–'),
+                  ),
+                  InkWell(
+                    onTap: () => _pickTime(false),
+                    child: _TimePill(_endTime),
+                  ),
+                ],
+              ),
+              if (_startInPast) ...[
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: Ez.warningSoft,
+                    borderRadius: BorderRadius.circular(Ez.rControl),
+                  ),
+                  child: const Row(
+                    children: [
+                      Icon(Icons.schedule_rounded, size: 17, color: Ez.warningFg),
+                      SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'This start time has already passed. Choose a later date or time.',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: Ez.warningFg,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
+              ],
+            ],
+
+            // STEP 2: PLACE & PAY (Venue, map pin, landmark, pay type, amount, slots)
+            if (_stepIndex == 1) ...[
+              if (_workMode == 'online')
+                Container(
+                  margin: const EdgeInsets.only(bottom: 14),
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: Ez.tint,
+                    borderRadius: BorderRadius.circular(Ez.rCard),
+                  ),
+                  child: const Row(
+                    children: [
+                      Icon(Icons.laptop_mac_rounded, color: Ez.primaryDeep),
+                      SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          'Remote shift — no workplace pin needed.',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            color: Ez.primaryDeep,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+
+              // EXACT WORKPLACE LOCATION PICKER (Required for Physical Shifts)
+              if (_workMode == 'physical') ...[
+                const _FieldLabel('Workplace Location'),
+                TextField(
+                  controller: _venueCtrl,
+                  onChanged: (_) => setState(() {}),
+                  decoration: const InputDecoration(
+                    prefixIcon: Icon(Icons.storefront_outlined),
+                    labelText: 'Venue / Business Name',
+                    hintText: 'e.g. Coffee Bean Nugegoda',
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: ElevatedButton.icon(
+                        onPressed:
+                            _fetchingGps ? null : _useCurrentGpsForWorkplace,
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppColors.primary,
+                          padding: const EdgeInsets.symmetric(vertical: 11),
+                        ),
+                        icon: _fetchingGps
+                            ? const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Colors.white,
+                                ),
+                              )
+                            : const Icon(Icons.my_location_rounded, size: 18),
+                        label: const Text(
+                          'Use Current Location',
+                          style: TextStyle(fontSize: 12.5),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: _pickTownToQuickZoom,
+                        style: OutlinedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(vertical: 11),
+                          foregroundColor: AppColors.primaryDark,
+                          side: const BorderSide(color: AppColors.primaryBorder),
+                        ),
+                        icon: const Icon(Icons.search_rounded, size: 18),
+                        label: Text(
+                          'Zoom: ${_zoomTown.nameEn}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 12.5),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Container(
+                  decoration: BoxDecoration(
+                    color: AppColors.surface,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: _hasExactWorkplacePin ? Ez.money : Ez.warning,
+                      width: 1.5,
+                    ),
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 8,
+                        ),
+                        color: _hasExactWorkplacePin
+                            ? Ez.moneySoft
+                            : Ez.warningSoft,
+                        child: Row(
+                          children: [
+                            Icon(
+                              _hasExactWorkplacePin
+                                  ? Icons.check_circle_rounded
+                                  : Icons.pin_drop_outlined,
+                              size: 17,
+                              color: _hasExactWorkplacePin
+                                  ? Ez.money
+                                  : Ez.warningFg,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                _hasExactWorkplacePin &&
+                                        _exactWorkplacePin != null
+                                    ? 'Pin set (${_exactWorkplacePin!.latitude.toStringAsFixed(5)}, ${_exactWorkplacePin!.longitude.toStringAsFixed(5)})'
+                                    : 'Tap the map (or Full-screen map) to set the exact workplace pin.',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: _hasExactWorkplacePin
+                                      ? Ez.money
+                                      : Ez.warningFg,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      SizedBox(
+                        height: 205,
+                        child: Stack(
+                          children: [
+                            FlutterMap(
+                              mapController: _mapCtrl,
+                              options: MapOptions(
+                                initialCenter: mapCenter,
+                                initialZoom: _hasExactWorkplacePin ? 16.2 : 14.2,
+                                onTap: (_, latLng) {
+                                  setState(() {
+                                    _exactWorkplacePin = latLng;
+                                    _hasExactWorkplacePin = true;
+                                  });
+                                },
+                              ),
+                              children: [
+                                TileLayer(
+                                  urlTemplate:
+                                      'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                                  userAgentPackageName: 'com.earnzi.earnzi',
+                                ),
+                                if (_exactWorkplacePin != null)
+                                  MarkerLayer(
+                                    markers: [
+                                      Marker(
+                                        point: _exactWorkplacePin!,
+                                        width: 44,
+                                        height: 44,
+                                        alignment: Alignment.topCenter,
+                                        child: const Icon(
+                                          Icons.location_pin,
+                                          size: 42,
+                                          color: AppColors.primary,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                              ],
+                            ),
+                            const Positioned(
+                              left: 8,
+                              bottom: 8,
+                              child: OsmAttributionBadge(),
+                            ),
+                            Positioned(
+                              right: 10,
+                              bottom: 10,
+                              child: ElevatedButton.icon(
+                                onPressed: _openFullScreenPinPicker,
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: AppColors.surface,
+                                  foregroundColor: AppColors.primaryDark,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 7,
+                                  ),
+                                  elevation: 2,
+                                ),
+                                icon: const Icon(
+                                  Icons.open_in_full_rounded,
+                                  size: 15,
+                                ),
+                                label: const Text(
+                                  'Full-screen map',
+                                  style: TextStyle(fontSize: 12),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: _landmarkCtrl,
+                  decoration: const InputDecoration(
+                    prefixIcon: Icon(Icons.signpost_outlined),
+                    labelText: 'Street Address / Landmark (Optional)',
+                    hintText: 'e.g. No. 45, High Level Rd, near Bo Tree',
+                  ),
+                ),
+                const SizedBox(height: 16),
+              ],
+
+              const _FieldLabel('Pay & Crew Slots'),
+              Row(
+                children: [
+                  Expanded(
+                    child: ChoiceChip(
+                      label: const Center(child: Text('Daily Shift Pay')),
+                      selected: _payRateType == 'daily',
+                      selectedColor: Ez.primary,
+                      showCheckmark: false,
+                      labelStyle: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        color: _payRateType == 'daily' ? Colors.white : Ez.ink,
+                      ),
+                      onSelected: (_) {
+                        HapticFeedback.selectionClick();
+                        setState(() {
+                          _payRateType = 'daily';
+                          if (_payCtrl.text == '500') _payCtrl.text = '3200';
+                        });
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: ChoiceChip(
+                      label: const Center(child: Text('Hourly Rate')),
+                      selected: _payRateType == 'hourly',
+                      selectedColor: Ez.primary,
+                      showCheckmark: false,
+                      labelStyle: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        color: _payRateType == 'hourly' ? Colors.white : Ez.ink,
+                      ),
+                      onSelected: (_) {
+                        HapticFeedback.selectionClick();
+                        setState(() {
+                          _payRateType = 'hourly';
+                          if (_payCtrl.text == '3200') _payCtrl.text = '500';
+                        });
+                      },
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Text(
+                _payRateType == 'hourly'
+                    ? 'Hourly: pay is calculated from hours worked. Employer-edited hours require worker confirmation.'
+                    : 'Daily: a flat fee per worker. Never pro-rated by minutes.',
+                style: const TextStyle(
+                  fontSize: 11.5,
+                  color: Ez.inkSecondary,
+                  height: 1.35,
+                ),
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    flex: 3,
+                    child: TextField(
+                      controller: _payCtrl,
+                      keyboardType: TextInputType.number,
+                      onChanged: (_) => setState(() {}),
+                      decoration: InputDecoration(
+                        labelText: _payRateType == 'hourly'
+                            ? 'Hourly Rate (LKR / hr)'
+                            : 'Shift Pay (LKR / day)',
+                        prefixText: 'Rs.\u00A0',
+                        hintText: _payRateType == 'hourly' ? '500' : '3200',
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    flex: 2,
+                    child: TextField(
+                      controller: _slotsCtrl,
+                      keyboardType: TextInputType.number,
+                      onChanged: (_) => setState(() {}),
+                      decoration: const InputDecoration(
+                        labelText: 'Workers',
+                        hintText: '3',
+                        prefixIcon: Icon(Icons.groups_outlined, size: 19),
+                      ),
+                    ),
+                  ),
+                ],
               ),
               const SizedBox(height: 12),
               TextField(
                 controller: _descCtrl,
                 maxLines: 3,
                 decoration: const InputDecoration(
-                  labelText: 'Shift Duties',
+                  labelText: 'Shift Duties (Optional)',
                   hintText: 'Brief duties for the shift...',
                 ),
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 10),
               TextField(
                 controller: _reqCtrl,
                 maxLines: 2,
@@ -603,757 +1271,310 @@ class _PostShiftScreenState extends State<PostShiftScreen> {
                   hintText: 'e.g. Smart casual attire, uni students welcome',
                 ),
               ),
-              const SizedBox(height: 20),
-              FilledButton(
-                onPressed: () => setState(() => _stepIndex = 1),
-                style: FilledButton.styleFrom(
-                  minimumSize: const Size(double.infinity, 52),
-                ),
-                child: const Text('Next: When & Where'),
-              ),
             ],
 
-            // STEP 2: WHEN & WHERE (Date, Times, Exact Map Pin)
-            if (_stepIndex == 1) ...[
-
-            // Date & Time
-            const _FieldLabel('Date & Time'),
-            Row(
-              children: [
-                Expanded(
-                  child: InkWell(
-                    onTap: _pickDate,
-                    borderRadius: BorderRadius.circular(12),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 12, vertical: 13),
-                      decoration: BoxDecoration(
-                        color: AppColors.surface,
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: AppColors.border),
-                      ),
-                      child: Row(
-                        children: [
-                          const Icon(Icons.calendar_today_outlined, size: 18),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              Formatters.shortDate(_shiftDate),
-                              style: const TextStyle(
-                                  fontWeight: FontWeight.w600, fontSize: 13.5),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                InkWell(
-                  onTap: () => _pickTime(true),
-                  child: _TimePill(_startTime),
-                ),
-                const Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 4),
-                  child: Text('-'),
-                ),
-                InkWell(
-                  onTap: () => _pickTime(false),
-                  child: _TimePill(_endTime),
-                ),
-              ],
-            ),
-            const SizedBox(height: 14),
-
-            // Pay Type Selector moved into Step 3 (Pay & Review)
-            const SizedBox(height: 14),
-
-            // EXACT WORKPLACE LOCATION PICKER (Required for Physical Shifts)
-            if (_workMode == 'physical') ...[
-              const _FieldLabel('Exact Workplace Destination (Required)'),
-              TextField(
-                controller: _venueCtrl,
-                decoration: const InputDecoration(
-                  prefixIcon: Icon(Icons.storefront_outlined),
-                  labelText: 'Venue / Business Name',
-                  hintText: 'e.g. Coffee Bean Nugegoda',
-                ),
-              ),
-              const SizedBox(height: 10),
-
-              // Two ways to locate exact destination:
-              // 1) One-tap Use Current Location (GPS)
-              // 2) Town Quick-Zoom -> tap/drag exact pin on OpenStreetMap
-              Row(
-                children: [
-                  Expanded(
-                    child: ElevatedButton.icon(
-                      onPressed:
-                          _fetchingGps ? null : _useCurrentGpsForWorkplace,
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: AppColors.primary,
-                        padding: const EdgeInsets.symmetric(vertical: 11),
-                      ),
-                      icon: _fetchingGps
-                          ? const SizedBox(
-                              width: 16,
-                              height: 16,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                                color: Colors.white,
-                              ),
-                            )
-                          : const Icon(Icons.my_location_rounded, size: 18),
-                      label: const Text(
-                        'Use Current Location',
-                        style: TextStyle(fontSize: 12.5),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      onPressed: _pickTownToQuickZoom,
-                      style: OutlinedButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(vertical: 11),
-                        foregroundColor: AppColors.primaryDark,
-                        side: const BorderSide(color: AppColors.primaryBorder),
-                      ),
-                      icon: const Icon(Icons.search_rounded, size: 18),
-                      label: Text(
-                        'Zoom: ${_zoomTown.nameEn}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 12.5),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-
-              // Interactive OpenStreetMap Pin Container
+            // STEP 3: WORKERS & PERKS (Visibility, booking mode, perks, safeguards, card preview)
+            if (_stepIndex == 2) ...[
+              const _FieldLabel('Shift Visibility'),
               Container(
+                padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
                   color: AppColors.surface,
                   borderRadius: BorderRadius.circular(14),
-                  border: Border.all(
-                    color: _hasExactWorkplacePin
-                        ? AppColors.emerald
-                        : AppColors.amber,
-                    width: 1.5,
-                  ),
+                  border: Border.all(color: AppColors.border),
                 ),
-                clipBehavior: Clip.antiAlias,
                 child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    // Pin status banner
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 12, vertical: 8),
-                      color: _hasExactWorkplacePin
-                          ? AppColors.emeraldSoft
-                          : AppColors.amberSoft,
-                      child: Row(
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        ChoiceChip(
+                          label: const Text('Public'),
+                          selected: _visibilityMode == 'public',
+                          selectedColor: Ez.primary,
+                          checkmarkColor: Colors.white,
+                          labelStyle: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            color: _visibilityMode == 'public'
+                                ? Colors.white
+                                : Ez.ink,
+                          ),
+                          onSelected: (_) {
+                            HapticFeedback.selectionClick();
+                            setState(() => _visibilityMode = 'public');
+                          },
+                        ),
+                        ChoiceChip(
+                          label: Text(
+                            'Favorites First (${_favoritesPriorityHours}h)',
+                          ),
+                          selected: _visibilityMode == 'favorites_first',
+                          selectedColor: Ez.primary,
+                          checkmarkColor: Colors.white,
+                          labelStyle: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            color: _visibilityMode == 'favorites_first'
+                                ? Colors.white
+                                : (_favoriteCrewCount == 0
+                                    ? Ez.inkMuted
+                                    : Ez.ink),
+                          ),
+                          onSelected: _favoriteCrewCount == 0
+                              ? null
+                              : (_) {
+                                  HapticFeedback.selectionClick();
+                                  setState(
+                                    () => _visibilityMode = 'favorites_first',
+                                  );
+                                },
+                        ),
+                        ChoiceChip(
+                          label: const Text('Private Only'),
+                          selected: _visibilityMode == 'private_favorites',
+                          selectedColor: Ez.primary,
+                          checkmarkColor: Colors.white,
+                          labelStyle: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            color: _visibilityMode == 'private_favorites'
+                                ? Colors.white
+                                : (_favoriteCrewCount == 0
+                                    ? Ez.inkMuted
+                                    : Ez.ink),
+                          ),
+                          onSelected: _favoriteCrewCount == 0
+                              ? null
+                              : (_) {
+                                  HapticFeedback.selectionClick();
+                                  setState(
+                                    () => _visibilityMode = 'private_favorites',
+                                  );
+                                },
+                        ),
+                      ],
+                    ),
+                    if (_favoriteCrewCount == 0) ...[
+                      const SizedBox(height: 8),
+                      const Text(
+                        'Add a favorite first to unlock Favorites First and Private Only.',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: Ez.inkSecondary,
+                        ),
+                      ),
+                    ],
+                    if (_visibilityMode == 'favorites_first') ...[
+                      const SizedBox(height: 10),
+                      Row(
                         children: [
-                          Icon(
-                            _hasExactWorkplacePin
-                                ? Icons.check_circle_rounded
-                                : Icons.pin_drop_outlined,
-                            size: 17,
-                            color: _hasExactWorkplacePin
-                                ? const Color(0xFF047857)
-                                : AppColors.urgentText,
+                          const Text(
+                            'Priority window:',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                              color: Ez.inkSecondary,
+                            ),
                           ),
                           const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              _hasExactWorkplacePin && _exactWorkplacePin != null
-                                  ? '${_pinFromGps ? 'GPS workplace pin set' : 'Exact workplace pin set'} (${_exactWorkplacePin!.latitude.toStringAsFixed(5)}, ${_exactWorkplacePin!.longitude.toStringAsFixed(5)})'
-                                  : 'Tap the map (or Full-Screen Pin) to place the pin on your exact workplace — town center alone is not allowed.',
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w700,
-                                color: _hasExactWorkplacePin
-                                    ? const Color(0xFF047857)
-                                    : AppColors.urgentText,
+                          for (final hrs in [1, 2]) ...[
+                            ChoiceChip(
+                              label: Text('${hrs}h'),
+                              selected: _favoritesPriorityHours == hrs,
+                              selectedColor: Ez.tint,
+                              onSelected: (_) => setState(
+                                () => _favoritesPriorityHours = hrs,
                               ),
                             ),
-                          ),
+                            const SizedBox(width: 6),
+                          ],
                         ],
                       ),
-                    ),
-                    SizedBox(
-                      height: 205,
-                      child: Stack(
-                        children: [
-                          FlutterMap(
-                            mapController: _mapCtrl,
-                            options: MapOptions(
-                              initialCenter: mapCenter,
-                              initialZoom: _hasExactWorkplacePin ? 16.2 : 14.2,
-                              onTap: (_, latLng) {
-                                setState(() {
-                                  _exactWorkplacePin = latLng;
-                                  _hasExactWorkplacePin = true;
-                                  _pinFromGps = false;
-                                });
-                              },
-                            ),
-                            children: [
-                              TileLayer(
-                                urlTemplate:
-                                    'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                                userAgentPackageName: 'com.earnzi.earnzi',
-                              ),
-                              if (_exactWorkplacePin != null)
-                                MarkerLayer(
-                                  markers: [
-                                    Marker(
-                                      point: _exactWorkplacePin!,
-                                      width: 44,
-                                      height: 44,
-                                      alignment: Alignment.topCenter,
-                                      child: const Icon(
-                                        Icons.location_pin,
-                                        size: 42,
-                                        color: AppColors.primary,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                            ],
-                          ),
-                          Positioned(
-                            right: 10,
-                            bottom: 10,
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                if (_exactWorkplacePin != null) ...[
-                                  ElevatedButton.icon(
-                                    onPressed: () =>
-                                        MapLauncherService.openExternalMaps(
-                                      context,
-                                      lat: _exactWorkplacePin!.latitude,
-                                      lng: _exactWorkplacePin!.longitude,
-                                      label: _venueCtrl.text.trim().isNotEmpty
-                                          ? _venueCtrl.text.trim()
-                                          : 'Workplace Pin',
-                                      city: _zoomTown.nameEn,
-                                    ),
-                                    style: ElevatedButton.styleFrom(
-                                      backgroundColor: AppColors.surface,
-                                      foregroundColor: AppColors.emerald,
-                                      padding: const EdgeInsets.symmetric(
-                                          horizontal: 10, vertical: 7),
-                                      elevation: 2,
-                                    ),
-                                    icon: const Icon(Icons.directions_rounded,
-                                        size: 15),
-                                    label: const Text(
-                                      'Maps',
-                                      style: TextStyle(fontSize: 12),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 6),
-                                ],
-                                ElevatedButton.icon(
-                                  onPressed: _openFullScreenPinPicker,
-                                  style: ElevatedButton.styleFrom(
-                                    backgroundColor: AppColors.surface,
-                                    foregroundColor: AppColors.primaryDark,
-                                    padding: const EdgeInsets.symmetric(
-                                        horizontal: 10, vertical: 7),
-                                    elevation: 2,
-                                  ),
-                                  icon: const Icon(Icons.open_in_full_rounded,
-                                      size: 15),
-                                  label: const Text(
-                                    'Expand & Drag Pin',
-                                    style: TextStyle(fontSize: 12),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
+                    ],
                   ],
                 ),
               ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: _landmarkCtrl,
-                decoration: const InputDecoration(
-                  prefixIcon: Icon(Icons.signpost_outlined),
-                  labelText: 'Street Address / Landmark (Optional)',
-                  hintText: 'e.g. No. 45, High Level Rd, near Bo Tree',
-                ),
-              ),
               const SizedBox(height: 14),
-            ],
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton(
-                    onPressed: () => setState(() => _stepIndex = 0),
-                    child: const Text('Back'),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  flex: 2,
-                  child: FilledButton(
-                    onPressed: () => setState(() => _stepIndex = 2),
-                    child: const Text('Next: Pay & Review'),
-                  ),
-                ),
-              ],
-            ),
-            ],
 
-            // STEP 3: PAY & REVIEW (Total Cost, Perks, Visibility, Urgent Toggle)
-            if (_stepIndex == 2) ...[
-              const _FieldLabel('Pay Type (LKR)'),
+              // Booking Mode + Gold/Pro info icon
               Row(
                 children: [
-                  Expanded(
-                    child: ChoiceChip(
-                      label: const Center(child: Text('Daily Shift Pay')),
-                      selected: _payRateType == 'daily',
-                      onSelected: (_) => setState(() {
-                        _payRateType = 'daily';
-                        if (_payCtrl.text == '500') _payCtrl.text = '3200';
-                      }),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: ChoiceChip(
-                      label: const Center(child: Text('Hourly Rate')),
-                      selected: _payRateType == 'hourly',
-                      onSelected: (_) => setState(() {
-                        _payRateType = 'hourly';
-                        if (_payCtrl.text == '3200') _payCtrl.text = '500';
-                      }),
+                  const Expanded(child: _FieldLabel('Booking Mode')),
+                  IconButton(
+                    tooltip: 'About Gold & Pro tiers',
+                    onPressed: _showTierInfoDialog,
+                    icon: const Icon(
+                      Icons.info_outline_rounded,
+                      size: 19,
+                      color: Ez.primaryDeep,
                     ),
                   ),
                 ],
               ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: _payCtrl,
-                keyboardType: TextInputType.number,
-                onChanged: (_) => setState(() {}),
-                decoration: InputDecoration(
-                  labelText: _payRateType == 'hourly'
-                      ? 'Hourly Pay (LKR / hr)'
-                      : 'Shift Pay per Worker (LKR)',
-                  prefixText: 'Rs.\u00A0',
-                  hintText: _payRateType == 'hourly' ? '500' : '3200',
+              Row(
+                children: [
+                  Expanded(
+                    child: _BookingModeCard(
+                      title: 'Manual Approve',
+                      subtitle: 'Review every applicant',
+                      icon: Icons.how_to_reg_rounded,
+                      selected: _bookingMode == 'manual',
+                      accent: Ez.primary,
+                      onTap: () {
+                        HapticFeedback.selectionClick();
+                        setState(() => _bookingMode = 'manual');
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: _BookingModeCard(
+                      title: 'Instant Book',
+                      subtitle: 'Gold & Pro auto-book',
+                      icon: Icons.bolt_rounded,
+                      selected: _bookingMode == 'instant',
+                      accent: Ez.money,
+                      onTap: () {
+                        HapticFeedback.selectionClick();
+                        setState(() => _bookingMode = 'instant');
+                      },
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                'Pro workers list first, then Gold, then by time applied.',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: Ez.inkSecondary,
                 ),
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 16),
 
-              // Live Total Crew Cost Review Card
+              // Grouped: Perks
+              const _FieldLabel('Perks'),
+              _ToggleTile(
+                icon: Icons.restaurant_rounded,
+                label: 'Meals Included',
+                value: _mealsIncluded,
+                onChanged: (v) {
+                  HapticFeedback.selectionClick();
+                  setState(() => _mealsIncluded = v);
+                },
+              ),
+              const SizedBox(height: 8),
+              _ToggleTile(
+                icon: Icons.directions_car_outlined,
+                label: 'Transport Allowance',
+                value: _transportAllowance,
+                onChanged: (v) {
+                  HapticFeedback.selectionClick();
+                  setState(() => _transportAllowance = v);
+                },
+              ),
+              if (_transportAllowance) ...[
+                const SizedBox(height: 8),
+                TextField(
+                  controller: _transportAmountCtrl,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    labelText: 'Transport Allowance Amount (Required)',
+                    prefixText: 'Rs.\u00A0',
+                    hintText: 'e.g. 500',
+                  ),
+                ),
+              ],
+              const SizedBox(height: 8),
+              _ToggleTile(
+                icon: Icons.payments_outlined,
+                label: 'Same-day pay (Cash / Bank)',
+                value: _instantPayout,
+                onChanged: (v) {
+                  HapticFeedback.selectionClick();
+                  setState(() => _instantPayout = v);
+                },
+              ),
+              const SizedBox(height: 16),
+
+              // Grouped: Safeguards
+              const _FieldLabel('Safeguards'),
+              _ToggleTile(
+                icon: Icons.bolt_rounded,
+                label: 'Urgent Surge Badge',
+                value: _isUrgent,
+                onChanged: (v) {
+                  HapticFeedback.selectionClick();
+                  setState(() => _isUrgent = v);
+                },
+              ),
+              const SizedBox(height: 8),
               Container(
-                padding: const EdgeInsets.all(14),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 10,
+                ),
                 decoration: BoxDecoration(
-                  color: Ez.moneySoft,
-                  borderRadius: BorderRadius.circular(Ez.rCard),
-                  border: Border.all(color: const Color(0xFFA7F3D0)),
+                  color: Ez.surface,
+                  borderRadius: BorderRadius.circular(Ez.rControl),
+                  border: Border.all(color: Ez.divider),
                 ),
                 child: Row(
                   children: [
                     const Icon(
-                      Icons.payments_outlined,
-                      color: Ez.money,
-                      size: 22,
+                      Icons.event_repeat_rounded,
+                      size: 20,
+                      color: Ez.ink,
                     ),
                     const SizedBox(width: 10),
-                    Expanded(
+                    const Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          const Text(
-                            'Estimated Total Crew Cost',
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w700,
-                              color: Ez.money,
-                            ),
-                          ),
                           Text(
-                            '${slots < 1 ? 1 : slots} worker${slots == 1 ? '' : 's'} × ${Formatters.lkr(perWorkerPay)} (${_durationHours.toStringAsFixed(_durationHours % 1 == 0 ? 0 : 1)}h)',
-                            style: const TextStyle(
-                              fontSize: 12,
+                            'Auto-release unconfirmed',
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          SizedBox(height: 2),
+                          Text(
+                            'Unconfirmed workers lose their spot 2 hours before start.',
+                            style: TextStyle(
+                              fontSize: 11.5,
                               color: Ez.inkSecondary,
-                              fontWeight: FontWeight.w500,
+                              height: 1.35,
                             ),
                           ),
                         ],
                       ),
                     ),
-                    Text(
-                      Formatters.lkr(totalShiftCost),
-                      softWrap: false,
-                      style: EzText.moneyInline.copyWith(fontSize: 19),
+                    Switch(
+                      value: _autoReleaseUnconfirmed,
+                      activeTrackColor: Ez.primary,
+                      thumbColor: const WidgetStatePropertyAll(Colors.white),
+                      onChanged: (v) {
+                        HapticFeedback.selectionClick();
+                        setState(() => _autoReleaseUnconfirmed = v);
+                      },
                     ),
                   ],
                 ),
               ),
-              const SizedBox(height: 14),
+              const SizedBox(height: 18),
 
-            // Shift Visibility Selector (Public / Favorites First / Private Only)
-            const _FieldLabel('Shift Visibility'),
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: AppColors.surface,
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: AppColors.border),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 9,
-                          vertical: 4,
-                        ),
-                        decoration: BoxDecoration(
-                          color: AppColors.primarySoft,
-                          borderRadius: BorderRadius.circular(20),
-                        ),
-                        child: const Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              Icons.favorite_rounded,
-                              size: 13,
-                              color: AppColors.primary,
-                            ),
-                            SizedBox(width: 5),
-                            Text(
-                              'Invited Favorites get 1-tap Accept',
-                              style: TextStyle(
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w700,
-                                color: AppColors.primaryDark,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      ChoiceChip(
-                        label: const Text('Public'),
-                        selected: _visibilityMode == 'public',
-                        selectedColor: AppColors.primary,
-                        labelStyle: TextStyle(
-                          fontWeight: FontWeight.w700,
-                          color: _visibilityMode == 'public'
-                              ? Colors.white
-                              : AppColors.textPrimary,
-                        ),
-                        onSelected: (_) =>
-                            setState(() => _visibilityMode = 'public'),
-                      ),
-                      ChoiceChip(
-                        label: Text(
-                          'Favorites First (${_favoritesPriorityHours}h)',
-                        ),
-                        selected: _visibilityMode == 'favorites_first',
-                        selectedColor: AppColors.primary,
-                        labelStyle: TextStyle(
-                          fontWeight: FontWeight.w700,
-                          color: _visibilityMode == 'favorites_first'
-                              ? Colors.white
-                              : AppColors.textPrimary,
-                        ),
-                        onSelected: (_) =>
-                            setState(() => _visibilityMode = 'favorites_first'),
-                      ),
-                      ChoiceChip(
-                        label: const Text('Private Only'),
-                        selected: _visibilityMode == 'private_favorites',
-                        selectedColor: AppColors.primary,
-                        labelStyle: TextStyle(
-                          fontWeight: FontWeight.w700,
-                          color: _visibilityMode == 'private_favorites'
-                              ? Colors.white
-                              : AppColors.textPrimary,
-                        ),
-                        onSelected: (_) => setState(
-                          () => _visibilityMode = 'private_favorites',
-                        ),
-                      ),
-                    ],
-                  ),
-                  if (_visibilityMode == 'favorites_first') ...[
-                    const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        const Text(
-                          'Priority Window:',
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w700,
-                            color: AppColors.textSecondary,
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        for (final hrs in [1, 2]) ...[
-                          ChoiceChip(
-                            label: Text('${hrs}h'),
-                            selected: _favoritesPriorityHours == hrs,
-                            selectedColor: AppColors.primarySoft,
-                            onSelected: (_) => setState(
-                              () => _favoritesPriorityHours = hrs,
-                            ),
-                          ),
-                          const SizedBox(width: 6),
-                        ],
-                      ],
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      'Visible ONLY to your Favorite Crew for $_favoritesPriorityHours hour${_favoritesPriorityHours == 1 ? '' : 's'}, then automatically published to everyone (you can also tap "Publish to Public Now" anytime).',
-                      style: const TextStyle(
-                        fontSize: 11.5,
-                        color: AppColors.textSecondary,
-                        height: 1.35,
-                      ),
-                    ),
-                  ] else if (_visibilityMode == 'private_favorites') ...[
-                    const SizedBox(height: 8),
-                    const Text(
-                      'Never appears on the public feed. Only invited Favorite Crew members can view and accept it (you can switch it to Public later if slots remain open).',
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        color: AppColors.textSecondary,
-                        height: 1.35,
-                      ),
-                    ),
-                  ],
-                  // Safeguard #4: Clear inline warning when employer has 0 Favorite Crew members
-                  if (_visibilityMode != 'public' && _favoriteCrewCount == 0) ...[
-                    const SizedBox(height: 10),
-                    Container(
-                      padding: const EdgeInsets.all(10),
-                      decoration: BoxDecoration(
-                        color: AppColors.amberSoft,
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(color: const Color(0xFFFCD34D)),
-                      ),
-                      child: const Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Icon(
-                            Icons.info_outline_rounded,
-                            size: 17,
-                            color: AppColors.urgentText,
-                          ),
-                          SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              'Your Favorite Crew is currently empty (0 saved workers). Posting in this mode will hide the shift from public workers until you add favorites or publish it publicly.',
-                              style: TextStyle(
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w700,
-                                color: AppColors.urgentText,
-                                height: 1.35,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-            const SizedBox(height: 14),
-
-            // Booking Mode Toggle: Manual Approve (default) vs Instant Book (Gold & Pro)
-            const _FieldLabel('Booking Mode'),
-            Row(
-              children: [
-                Expanded(
-                  child: _BookingModeCard(
-                    title: 'Manual Approve',
-                    subtitle: 'Review & accept every applicant',
-                    icon: Icons.how_to_reg_rounded,
-                    selected: _bookingMode == 'manual',
-                    accent: AppColors.primary,
-                    onTap: () => setState(() => _bookingMode = 'manual'),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: _BookingModeCard(
-                    title: 'Instant Book',
-                    subtitle: 'Gold & Pro auto-book instantly',
-                    icon: Icons.bolt_rounded,
-                    selected: _bookingMode == 'instant',
-                    accent: AppColors.emerald,
-                    onTap: () => setState(() => _bookingMode = 'instant'),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-              decoration: BoxDecoration(
-                color: _bookingMode == 'instant'
-                    ? AppColors.emeraldSoft
-                    : AppColors.primarySoft,
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(
-                  color: _bookingMode == 'instant'
-                      ? const Color(0xFFA7F3D0)
-                      : AppColors.primaryBorder,
+              // Live preview of the worker's shift card
+              const _FieldLabel('Preview of Worker’s Card'),
+              IgnorePointer(
+                child: ShiftCard(
+                  shift: previewShift,
+                  onTap: () {},
+                  onApply: () {},
                 ),
               ),
-              child: Text(
-                _bookingMode == 'instant'
-                    ? 'Gold & Pro workers auto-book immediately (you get an instant alert & can remove wrong-fit workers before start). Silver, Bronze & New workers still enter your Pending list.'
-                    : 'All applicants enter your Pending Review list sorted with Pro first, Gold second, then First-Come First-Served.',
-                style: TextStyle(
-                  fontSize: 11.5,
-                  height: 1.35,
-                  fontWeight: FontWeight.w600,
-                  color: _bookingMode == 'instant'
-                      ? const Color(0xFF047857)
-                      : AppColors.primaryDark,
-                ),
-              ),
-            ),
-            const SizedBox(height: 14),
-
-            // Perks & Allowances
-            _ToggleTile(
-              icon: Icons.restaurant_rounded,
-              label: 'Meals Included',
-              value: _mealsIncluded,
-              onChanged: (v) => setState(() => _mealsIncluded = v),
-            ),
-            const SizedBox(height: 8),
-            _ToggleTile(
-              icon: Icons.directions_car_outlined,
-              label: 'Transport Allowance',
-              value: _transportAllowance,
-              onChanged: (v) => setState(() => _transportAllowance = v),
-            ),
-            const SizedBox(height: 8),
-            _ToggleTile(
-              icon: Icons.payments_outlined,
-              label: 'Same-Day Direct Pay (Cash / Bank)',
-              value: _instantPayout,
-              onChanged: (v) => setState(() => _instantPayout = v),
-            ),
-            const SizedBox(height: 8),
-            _ToggleTile(
-              icon: Icons.bolt_rounded,
-              label: 'Urgent Shift Surge Badge',
-              value: _isUrgent,
-              onChanged: (v) => setState(() => _isUrgent = v),
-            ),
-            const SizedBox(height: 8),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-              decoration: BoxDecoration(
-                color: Ez.surface,
-                borderRadius: BorderRadius.circular(Ez.rControl),
-                border: Border.all(color: Ez.divider),
-              ),
-              child: Row(
-                children: [
-                  const Icon(
-                    Icons.event_repeat_rounded,
-                    size: 20,
-                    color: Ez.ink,
-                  ),
-                  const SizedBox(width: 10),
-                  const Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Auto-Release Unconfirmed at T-2h',
-                          style: TextStyle(
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        SizedBox(height: 2),
-                        Text(
-                          'Off by default — when enabled, unconfirmed workers are auto-released 2h before start and Standby alerts trigger automatically.',
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            color: Ez.inkSecondary,
-                            height: 1.35,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Switch(
-                    value: _autoReleaseUnconfirmed,
-                    activeTrackColor: Ez.primary,
-                    thumbColor: const WidgetStatePropertyAll(Colors.white),
-                    onChanged: (v) =>
-                        setState(() => _autoReleaseUnconfirmed = v),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 20),
-
-            Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton(
-                    onPressed:
-                        _submitting ? null : () => setState(() => _stepIndex = 1),
-                    child: const Text('Back'),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  flex: 2,
-                  child: FilledButton(
-                    onPressed: _submitting ? null : _submit,
-                    style: FilledButton.styleFrom(
-                      minimumSize: const Size(double.infinity, 52),
-                    ),
-                    child: _submitting
-                        ? const SizedBox(
-                            width: 22,
-                            height: 22,
-                            child: CircularProgressIndicator(
-                              color: Colors.white,
-                              strokeWidth: 2.5,
-                            ),
-                          )
-                        : const Text('Post Shift Now'),
-                  ),
-                ),
-              ],
-            ),
             ],
           ],
         ),
@@ -1425,6 +1646,11 @@ class _WorkplacePinPickerScreenState extends State<_WorkplacePinPickerScreen> {
                 userAgentPackageName: 'com.earnzi.earnzi',
               ),
             ],
+          ),
+          const Positioned(
+            left: 12,
+            bottom: 86,
+            child: OsmAttributionBadge(),
           ),
           // Fixed center crosshair pin (drag map smoothly beneath it)
           const IgnorePointer(

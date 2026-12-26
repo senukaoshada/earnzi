@@ -79,6 +79,10 @@ abstract final class Ez {
     BoxShadow(color: Color(0x331E3A8A), blurRadius: 32, offset: Offset(0, 12)),
   ];
 
+  static const Color coral = Color(0xFFC2410C);
+  static const Color cyanOnBlue = Color(0xFF67E8F9);
+  static const Color glassEdge = Color(0x33FFFFFF);
+
   // Glass tile background on hero gradient (12%–16% white, no BackdropFilter in lists)
   static Color glassTile({double alpha = 0.14}) =>
       Colors.white.withValues(alpha: alpha);
@@ -89,6 +93,9 @@ Duration ezMotion(BuildContext context, int ms) =>
     MediaQuery.disableAnimationsOf(context)
         ? Duration.zero
         : Duration(milliseconds: ms);
+
+/// Blueprint alias for [ezMotion].
+Duration ezDuration(BuildContext context, int ms) => ezMotion(context, ms);
 
 /// Category styling (background tint, foreground ink, Material rounded icon).
 class EzCategoryStyle {

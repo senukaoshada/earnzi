@@ -1,4 +1,5 @@
 import 'shift_model.dart';
+import '../theme/app_theme.dart';
 
 /// Represents a worker's calculated earning and direct payout state for a completed shift booking.
 /// Strictly 1-to-1 with an application (`application_id` UNIQUE in DB).
@@ -116,6 +117,17 @@ class EarningModel {
     if (isPaid) return 'Paid';
     if (isIssueReported) return 'Issue Reported';
     return 'Pending';
+  }
+
+  /// Plain-language pay rule: flat fee (daily/fixed) vs. hours × rate (hourly).
+  /// Daily/fixed pay is never pro-rated by minutes.
+  String get payRuleLabel {
+    if (payRateType.toLowerCase() == 'hourly' && workedMinutes > 0) {
+      final rate = baseAmount * 60 / workedMinutes;
+      return 'Hourly pay: $workedDurationLabel \u00d7 ${Formatters.lkr(rate)}/hr '
+          '= ${Formatters.lkr(baseAmount)}';
+    }
+    return 'Flat shift pay: not pro-rated by minutes';
   }
 
   String get workedDurationLabel {

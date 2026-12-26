@@ -201,6 +201,27 @@ ShiftActionState resolveShiftAction({
     );
   }
 
+  // Ended shifts offer no live actions: if the shift is over and this booking
+  // never started (no check-in, no earning), nothing is actionable anymore.
+  // (Server-side guards + `expire_ended_shifts` enforce the same rule.)
+  if (endDt != null &&
+      now.isAfter(endDt) &&
+      app.earning == null &&
+      app.checkInAt == null &&
+      (app.isNotStarted || app.isPending)) {
+    final endedStep = app.isPending
+        ? 0
+        : (app.isAttendanceConfirmed || app.isEnRoute ? 2 : 1);
+    return ShiftActionState(
+      stepIndex: endedStep,
+      isRemote: isRemote,
+      employerPriority: 6,
+      subtleActions: const [ShiftSubtleActionType.summary],
+      hint: 'This shift has ended.',
+      semanticLabel: 'This shift has ended. No actions are available.',
+    );
+  }
+
   // ---------------------------------------------------------------------------
   // EMPLOYER ACTION MATRIX (Priority Order 1 -> 6)
   // ---------------------------------------------------------------------------
@@ -298,7 +319,9 @@ ShiftActionState resolveShiftAction({
       );
     }
 
-    // Priority 6: Completed (unpaid vs paid)
+    // Completed: paid & confirmed = Priority 6 (History);
+    // marked paid awaiting worker confirmation = Priority 4;
+    // unpaid = Priority 3 (never collapse money still owed).
     if (app.isCompleted) {
       if (isPaidConfirmed) {
         return ShiftActionState(
@@ -311,21 +334,33 @@ ShiftActionState resolveShiftAction({
             ShiftSubtleActionType.receipt,
             ShiftSubtleActionType.bookAgain,
           ],
-          hint: 'Payment confirmed by worker',
+          hint: 'Worker confirmed payment',
           semanticLabel: buildSemantics(5, null),
+        );
+      }
+      if (isEmployerMarkedPaidAwaitingConfirm) {
+        return ShiftActionState(
+          stepIndex: 4,
+          isPaid: false,
+          isRemote: isRemote,
+          employerPriority: 4,
+          primaryAction: null,
+          subtleActions: const [ShiftSubtleActionType.summary],
+          hint: 'Marked paid · waiting for worker confirmation',
+          semanticLabel: buildSemantics(4, null),
         );
       }
       return ShiftActionState(
         stepIndex: 4,
         isRemote: isRemote,
-        employerPriority: 6,
-        primaryAction: const ShiftPrimaryAction(
+        employerPriority: 3,
+        primaryAction: ShiftPrimaryAction(
           type: ShiftPrimaryActionType.markAsPaid,
-          label: 'Mark as Paid',
+          label: 'Mark Paid · $payText',
         ),
         subtleActions: const [ShiftSubtleActionType.summary],
-        hint: 'Pay the worker, then mark it',
-        semanticLabel: buildSemantics(4, 'Mark as Paid'),
+        hint: 'Pay the worker, then mark it here',
+        semanticLabel: buildSemantics(4, 'Mark Paid'),
       );
     }
 
