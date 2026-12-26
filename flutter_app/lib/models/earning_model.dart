@@ -29,6 +29,8 @@ class EarningModel {
   final DateTime? issueReportedAt;
   final DateTime? issueResolvedAt;
   final String? issueResolutionNote;
+  final bool needsReview;
+  final String? reviewReason;
   final DateTime createdAt;
 
   // Optional joined shift / employer display info
@@ -60,6 +62,8 @@ class EarningModel {
     this.issueReportedAt,
     this.issueResolvedAt,
     this.issueResolutionNote,
+    this.needsReview = false,
+    this.reviewReason,
     required this.createdAt,
     this.shiftTitle,
     this.shiftVenue,
@@ -186,6 +190,8 @@ class EarningModel {
       issueReportedAt: issueReportedAt ?? this.issueReportedAt,
       issueResolvedAt: issueResolvedAt ?? this.issueResolvedAt,
       issueResolutionNote: issueResolutionNote ?? this.issueResolutionNote,
+      needsReview: needsReview,
+      reviewReason: reviewReason,
       createdAt: createdAt,
       shiftTitle: shiftTitle,
       shiftVenue: shiftVenue,
@@ -225,6 +231,8 @@ class EarningModel {
       issueReportedAt: _parseDate(map['issue_reported_at']),
       issueResolvedAt: _parseDate(map['issue_resolved_at']),
       issueResolutionNote: map['issue_resolution_note']?.toString(),
+      needsReview: map['needs_review'] == true,
+      reviewReason: map['review_reason']?.toString(),
       createdAt: _parseDate(map['created_at']) ?? DateTime.now(),
       shiftTitle: map['shift_title']?.toString(),
       shiftVenue: map['shift_venue']?.toString(),

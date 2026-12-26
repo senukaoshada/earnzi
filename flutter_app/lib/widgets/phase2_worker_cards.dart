@@ -6,6 +6,7 @@ import '../theme/app_theme.dart';
 import 'shift_card.dart';
 
 /// Worker Urgent Standby Opt-In Switch Card (Explore & Profile).
+/// Amber bolt tile by default; tinted coral when ON (Blueprint Section 4).
 class StandbyOptInCard extends StatelessWidget {
   final bool enabled;
   final bool busy;
@@ -21,65 +22,55 @@ class StandbyOptInCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       decoration: BoxDecoration(
-        color: AppColors.surface,
-        borderRadius: BorderRadius.circular(14),
+        color: enabled ? const Color(0xFFFFF7ED) : Ez.surface,
+        borderRadius: BorderRadius.circular(Ez.rCard),
         border: Border.all(
-          color: enabled ? const Color(0xFFA7F3D0) : AppColors.border,
+          color: enabled ? Ez.coral.withValues(alpha: 0.45) : Ez.border,
           width: enabled ? 1.3 : 1,
         ),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withAlpha(6),
-            blurRadius: 8,
-            offset: const Offset(0, 2),
-          ),
-        ],
+        boxShadow: Ez.e1,
       ),
       child: Row(
         children: [
           Container(
-            width: 36,
-            height: 36,
+            width: 40,
+            height: 40,
             decoration: BoxDecoration(
-              color: enabled ? AppColors.amberSoft : AppColors.background,
-              borderRadius: BorderRadius.circular(10),
+              color: enabled ? const Color(0xFFFFEDD5) : Ez.warnTint,
+              borderRadius: BorderRadius.circular(Ez.rTile),
             ),
             child: Icon(
               Icons.bolt_rounded,
-              color: enabled ? AppColors.amber : AppColors.textMuted,
+              color: enabled ? Ez.coral : Ez.warn,
               size: 22,
             ),
           ),
-          const SizedBox(width: 11),
-          const Expanded(
+          const SizedBox(width: 12),
+          Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
                   'Urgent Standby Alerts',
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w800,
-                    color: AppColors.textPrimary,
+                  style: EzText.body.copyWith(
+                    fontWeight: FontWeight.w700,
+                    color: Ez.ink,
                   ),
                 ),
-                SizedBox(height: 1),
+                const SizedBox(height: 2),
                 Text(
                   'Instant alerts for last-minute surge-pay shifts nearby',
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    color: AppColors.textSecondary,
-                  ),
+                  style: EzText.meta,
                 ),
               ],
             ),
           ),
-          const SizedBox(width: 6),
+          const SizedBox(width: 8),
           Switch(
             value: enabled,
-            activeTrackColor: AppColors.emerald,
+            activeTrackColor: Ez.blue,
             thumbColor: const WidgetStatePropertyAll(Colors.white),
             onChanged: busy ? null : onChanged,
           ),

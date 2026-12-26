@@ -6,16 +6,17 @@ import 'ez_components.dart';
 import 'trust_badges.dart';
 import 'verified_badge.dart';
 
-/// Worker Shift Card following the EarnZI Design System:
-/// - 48 dp category icon tile (with category tint & rounded Material icon)
-/// - Pay in Ez.money (#047857) on one non-wrapping line with tabular figures
-/// - Urgent is an amber overlay chip keeping the category tile intact
-/// - Maximum 3 perk/modifier chips for visual calm
-/// - 48 dp minimum button height (wraps cleanly for Sinhala/Tamil & large text)
+/// Worker Shift Card following the EarnZI Design Upgrade Blueprint:
+/// - 44 dp category icon tile (with category tint & rounded Material icon)
+/// - Title, venue & distance, date & time
+/// - Emerald pay (#047857) with explicit "fixed" or "per hour" pay rule
+/// - Urgent/Surge shifts get a coral-rose surge gradient header strip + 2-pulse entrance
+/// - Perks clearly labeled ("Meals included", "Transport included")
 class ShiftCard extends StatelessWidget {
   final ShiftModel shift;
   final VoidCallback onTap;
   final VoidCallback onApply;
+  final VoidCallback? onChat;
   final bool alreadyApplied;
 
   const ShiftCard({
@@ -23,6 +24,7 @@ class ShiftCard extends StatelessWidget {
     required this.shift,
     required this.onTap,
     required this.onApply,
+    this.onChat,
     this.alreadyApplied = false,
   });
 
@@ -34,21 +36,21 @@ class ShiftCard extends StatelessWidget {
   static ({Color bg, Color fg, Color border}) distanceStyle(double km) {
     if (km < 5.0) {
       return (
-        bg: Ez.moneySoft,
+        bg: Ez.moneyTint,
         fg: Ez.money,
         border: const Color(0xFFA7F3D0),
       );
     }
     if (km <= 15.0) {
       return (
-        bg: Ez.tint,
-        fg: Ez.primaryDeep,
+        bg: Ez.blueTint,
+        fg: Ez.blue,
         border: const Color(0xFFBFDBFE),
       );
     }
     return (
-      bg: Ez.warningSoft,
-      fg: Ez.warningFg,
+      bg: Ez.warnTint,
+      fg: Ez.warn,
       border: const Color(0xFFFDE68A),
     );
   }
@@ -59,22 +61,22 @@ class ShiftCard extends StatelessWidget {
     final isLow = shift.isLowSlots;
     final remaining = shift.slotsRemaining;
     final dist = shift.distanceKm;
+    final isSurge = shift.isUrgent || shift.standbyActive;
 
-    // Limit cards to at most 3 tags so cards stay scannable and calm
+    // Limit cards to at most 3 calm modifier tags
     final List<Widget> tags = [];
-    if (shift.isUrgent) {
-      tags.add(const EzUrgentChip());
-    }
     if (shift.isInstantBook && tags.length < 3) {
       tags.add(const InstantBookBadge(compact: true));
     }
     if (shift.mealsIncluded && tags.length < 3) {
-      tags.add(const SoftPill(text: 'Meals', icon: Icons.restaurant_rounded));
+      tags.add(
+        const SoftPill(text: 'Meals included', icon: Icons.restaurant_rounded),
+      );
     }
     if (shift.transportAllowance && tags.length < 3) {
       tags.add(
         const SoftPill(
-          text: 'Transport',
+          text: 'Transport included',
           icon: Icons.directions_car_rounded,
         ),
       );
@@ -83,195 +85,255 @@ class ShiftCard extends StatelessWidget {
       tags.add(
         const SoftPill(
           text: 'Remote',
-          bgColor: Color(0xFFCFFAFE),
-          textColor: Color(0xFF155E75),
-          icon: Icons.laptop_mac_rounded,
+          bgColor: Color(0xFFF0F9FF),
+          textColor: Color(0xFF0369A1),
+          icon: Icons.laptop_rounded,
         ),
       );
     }
-    if (shift.employerVerified && tags.length < 3) {
-      tags.add(
-        const SoftPill(
-          text: 'Verified Partner',
-          bgColor: Ez.moneySoft,
-          textColor: Ez.money,
-          icon: Icons.check_rounded,
-        ),
-      );
-    } else if (!shift.employerVerified) {
-      // Backend-sourced (profiles.is_verified): always visible, never crowded out
+    if (!shift.employerVerified) {
       tags.insert(
         0,
         const SoftPill(
           text: 'Unverified employer',
-          bgColor: Ez.warningSoft,
-          textColor: Ez.warningFg,
+          bgColor: Ez.warnTint,
+          textColor: Ez.warn,
           icon: Icons.info_outline_rounded,
         ),
       );
     }
+    if (tags.length > 3) {
+      tags.removeRange(3, tags.length);
+    }
 
-    return InkWell(
+    final payLabel = Formatters.payWithRule(
+      shift.payAmount,
+      shift.payRateType,
+      hourlyRate: shift.hourlyRate,
+    );
+
+    final cardContent = InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(Ez.rCard),
       child: Container(
-        padding: const EdgeInsets.all(Ez.s16),
         decoration: BoxDecoration(
           color: Ez.surface,
           borderRadius: BorderRadius.circular(Ez.rCard),
-          border: Border.all(color: Ez.divider),
+          border: Border.all(
+            color: isSurge ? Ez.rose.withValues(alpha: 0.35) : Ez.border,
+          ),
           boxShadow: Ez.e1,
         ),
+        clipBehavior: Clip.antiAlias,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // Top Row: 48dp Category Tile + Title/Venue + Emerald Pay (nowrap)
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                EzCategoryTile(
-                  category: shift.category,
-                  workMode: shift.workMode,
-                  size: 48,
+            // Surge Gradient Top Strip for Urgent Surge shifts
+            if (isSurge)
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: Ez.s16,
+                  vertical: 9,
                 ),
-                const SizedBox(width: Ez.s12),
-                Expanded(
-                  child: Column(
+                decoration: const BoxDecoration(gradient: Ez.surge),
+                child: Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Ez.glass,
+                        borderRadius: BorderRadius.circular(Ez.rPill),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(
+                            Icons.bolt_rounded,
+                            size: 13,
+                            color: Colors.white,
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            'Urgent Surge',
+                            style: EzText.chip.copyWith(
+                              color: Colors.white,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const Spacer(),
+                    if (shift.standbySurgeBonus > 0)
+                      Text(
+                        '+${Formatters.lkr(shift.standbySurgeBonus)} bonus',
+                        style: EzText.chip.copyWith(
+                          color: Colors.white,
+                          fontWeight: FontWeight.w700,
+                          fontFeatures: EzText.tabular,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+
+            Padding(
+              padding: const EdgeInsets.all(Ez.s16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        shift.title,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: EzText.cardTitle,
+                      EzCategoryTile(
+                        category: shift.category,
+                        workMode: shift.workMode,
+                        isUrgent: isSurge,
+                        size: 44,
                       ),
-                      const SizedBox(height: 2),
-                      Text(
-                        dist != null
-                            ? '${shift.venueName} • ${formatDistance(dist)}'
-                            : '${shift.venueName} • ${shift.city}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 13,
-                          color: Ez.inkSecondary,
-                          fontWeight: FontWeight.w500,
+                      const SizedBox(width: Ez.s12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              shift.title,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: EzText.cardTitle,
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              dist != null
+                                  ? '${shift.venueName} · ${formatDistance(dist)}'
+                                  : '${shift.venueName} · ${shift.city}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: EzText.meta,
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              '${Formatters.shortDate(shift.shiftDate)} · ${Formatters.cleanTimeText(shift.startTime)} – ${Formatters.cleanTimeText(shift.endTime)}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: EzText.meta,
+                            ),
+                          ],
                         ),
                       ),
                     ],
                   ),
-                ),
-                const SizedBox(width: Ez.s8),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    Text(
-                      Formatters.lkr(shift.payAmount),
-                      softWrap: false,
-                      style: EzText.moneyInline,
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      '${Formatters.lkr(shift.hourlyRate)}/hr',
-                      softWrap: false,
-                      style: const TextStyle(
-                        fontSize: 11.5,
-                        color: Ez.inkMuted,
-                        fontWeight: FontWeight.w600,
-                        fontFeatures: EzText.tabular,
+                  const SizedBox(height: Ez.s12),
+
+                  // Emerald Pay (fixed / per hour) + Open Slots Badge
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          payLabel,
+                          softWrap: false,
+                          overflow: TextOverflow.ellipsis,
+                          style: EzText.moneyInline,
+                        ),
                       ),
+                      const SizedBox(width: Ez.s8),
+                      _SlotsBadge(
+                        isFull: isFull,
+                        isLow: isLow,
+                        remaining: remaining,
+                        total: shift.slotsTotal,
+                      ),
+                    ],
+                  ),
+
+                  if (tags.isNotEmpty) ...[
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: tags,
                     ),
                   ],
-                ),
-              ],
-            ),
-            const SizedBox(height: Ez.s12),
 
-            // Time + Remaining Slots Row
-            Row(
-              children: [
-                const Icon(
-                  Icons.access_time_rounded,
-                  size: 15,
-                  color: Ez.inkSecondary,
-                ),
-                const SizedBox(width: 5),
-                Expanded(
-                  child: Text(
-                    '${Formatters.shortDate(shift.shiftDate)} • ${Formatters.cleanTimeText(shift.startTime)} – ${Formatters.cleanTimeText(shift.endTime)}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 12.5,
-                      color: Ez.inkSecondary,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                _SlotsBadge(
-                  isFull: isFull,
-                  isLow: isLow,
-                  remaining: remaining,
-                  total: shift.slotsTotal,
-                ),
-              ],
-            ),
-            const SizedBox(height: Ez.s12),
+                  const SizedBox(height: Ez.s12),
 
-            // Bottom Row: Max 3 Tags + Apply / FULL Button
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                Expanded(
-                  child: Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    children: tags,
+                  // Action Row: Optional Chat left + Blue (or Surge Coral-Rose) Apply right
+                  Row(
+                    children: [
+                      if (onChat != null) ...[
+                        Expanded(
+                          flex: 2,
+                          child: OutlinedButton.icon(
+                            onPressed: () {
+                              HapticFeedback.selectionClick();
+                              onChat!();
+                            },
+                            icon: const Icon(
+                              Icons.chat_bubble_outline_rounded,
+                              size: 16,
+                              color: Ez.blue,
+                            ),
+                            label: const Text('Chat'),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                      ],
+                      Expanded(
+                        flex: 3,
+                        child: FilledButton(
+                          onPressed: (alreadyApplied || isFull)
+                              ? null
+                              : () {
+                                  HapticFeedback.selectionClick();
+                                  onApply();
+                                },
+                          style: FilledButton.styleFrom(
+                            backgroundColor: isFull
+                                ? Ez.dangerTint
+                                : (alreadyApplied
+                                    ? Ez.blueTint
+                                    : (isSurge ? Ez.rose : Ez.blue)),
+                            foregroundColor: isFull
+                                ? Ez.danger
+                                : (alreadyApplied ? Ez.blue : Colors.white),
+                            disabledBackgroundColor:
+                                isFull ? Ez.dangerTint : Ez.blueTint,
+                            disabledForegroundColor:
+                                isFull ? Ez.danger : Ez.ink2,
+                            minimumSize: const Size(double.infinity, 48),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(Ez.rButton),
+                            ),
+                          ),
+                          child: Text(
+                            alreadyApplied
+                                ? 'Applied'
+                                : (isFull
+                                    ? 'Full'
+                                    : (isSurge ? 'Accept Surge Shift' : 'Apply')),
+                            maxLines: 2,
+                            textAlign: TextAlign.center,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                ),
-                const SizedBox(width: Ez.s8),
-                FilledButton(
-                  onPressed: (alreadyApplied || isFull)
-                      ? null
-                      : () {
-                          HapticFeedback.selectionClick();
-                          onApply();
-                        },
-                  style: FilledButton.styleFrom(
-                    backgroundColor: isFull
-                        ? Ez.dangerSoft
-                        : (alreadyApplied ? Ez.tint : Ez.primary),
-                    foregroundColor: isFull
-                        ? Ez.danger
-                        : (alreadyApplied ? Ez.primaryDeep : Colors.white),
-                    disabledBackgroundColor:
-                        isFull ? Ez.dangerSoft : Ez.tint,
-                    disabledForegroundColor:
-                        isFull ? Ez.danger : Ez.inkSecondary,
-                    minimumSize: const Size(84, 42),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 10,
-                    ),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(Ez.rControl),
-                    ),
-                  ),
-                  child: Text(
-                    alreadyApplied ? 'Applied' : (isFull ? 'Full' : 'Apply'),
-                    style: const TextStyle(
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-              ],
+                ],
+              ),
             ),
           ],
         ),
       ),
     );
+
+    if (isSurge) {
+      return EzSurgePulse(child: cardContent);
+    }
+    return cardContent;
   }
 }
 
@@ -295,33 +357,29 @@ class _SlotsBadge extends StatelessWidget {
     final String label;
 
     if (isFull) {
-      bg = Ez.dangerSoft;
+      bg = Ez.dangerTint;
       fg = Ez.danger;
       label = 'Full';
     } else if (isLow) {
-      bg = remaining == 1 ? Ez.dangerSoft : Ez.warningSoft;
-      fg = remaining == 1 ? Ez.danger : Ez.warningFg;
+      bg = remaining == 1 ? Ez.dangerTint : Ez.warnTint;
+      fg = remaining == 1 ? Ez.danger : Ez.warn;
       label = remaining == 1 ? '1 left' : '$remaining left';
     } else {
-      bg = Ez.canvas;
-      fg = Ez.inkSecondary;
+      bg = Ez.bg;
+      fg = Ez.ink2;
       label = '$remaining/$total open';
     }
 
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
       decoration: BoxDecoration(
         color: bg,
-        borderRadius: BorderRadius.circular(Ez.rChip),
+        borderRadius: BorderRadius.circular(Ez.rPill),
       ),
       child: Text(
         label,
         softWrap: false,
-        style: TextStyle(
-          fontSize: 11,
-          fontWeight: FontWeight.w700,
-          color: fg,
-        ),
+        style: EzText.chip.copyWith(color: fg, fontWeight: FontWeight.w700),
       ),
     );
   }

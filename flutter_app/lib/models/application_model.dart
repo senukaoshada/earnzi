@@ -34,6 +34,8 @@ class ApplicationModel {
   final DateTime? checkOutConfirmedAt;
   final int? workedMinutes;
   final DateTime? absentMarkedAt;
+  final String? absenceDisputeNote;
+  final DateTime? absenceDisputedAt;
 
   final String note;
   final DateTime appliedAt;
@@ -69,6 +71,8 @@ class ApplicationModel {
     this.checkOutConfirmedAt,
     this.workedMinutes,
     this.absentMarkedAt,
+    this.absenceDisputeNote,
+    this.absenceDisputedAt,
     this.note = '',
     required this.appliedAt,
     this.shift,
@@ -81,6 +85,7 @@ class ApplicationModel {
   bool get isCompleted => status == 'completed' || attendanceStatus == 'completed';
   bool get isAbsent =>
       status == 'absent' || status == 'no_show' || attendanceStatus == 'absent';
+  bool get hasAbsenceDispute => absenceDisputedAt != null;
   bool get isCancelled => status == 'cancelled';
   bool get isWithdrawn => status == 'withdrawn';
   bool get isLateArrival => arrivalStatus == 'late';
@@ -241,6 +246,8 @@ class ApplicationModel {
       workedMinutes:
           clearWorkedMinutes ? null : (workedMinutes ?? this.workedMinutes),
       absentMarkedAt: absentMarkedAt ?? this.absentMarkedAt,
+      absenceDisputeNote: absenceDisputeNote,
+      absenceDisputedAt: absenceDisputedAt,
       note: note,
       appliedAt: appliedAt,
       shift: shift ?? this.shift,
@@ -297,6 +304,8 @@ class ApplicationModel {
       checkOutConfirmedAt: _parseNullableDate(map['check_out_confirmed_at']),
       workedMinutes: (map['worked_minutes'] as num?)?.toInt(),
       absentMarkedAt: _parseNullableDate(map['absent_marked_at']),
+      absenceDisputeNote: map['absence_dispute_note']?.toString(),
+      absenceDisputedAt: _parseNullableDate(map['absence_disputed_at']),
       note: (map['note'] ?? '').toString(),
       appliedAt: DateTime.tryParse((map['applied_at'] ?? '').toString())
               ?.toLocal() ??

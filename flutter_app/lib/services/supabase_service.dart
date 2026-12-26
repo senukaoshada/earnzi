@@ -1474,6 +1474,17 @@ class EarnziService {
     );
   }
 
+  Future<void> workerDisputeAbsence(
+    String applicationId,
+    String note,
+  ) async {
+    if (!isLive) return;
+    await _db.rpc(
+      'worker_dispute_absence',
+      params: {'p_application_id': applicationId, 'p_note': note},
+    );
+  }
+
   Future<void> workerConfirmPaymentReceived(String applicationId) async {
     if (!isLive) return;
     await _db.rpc(
@@ -2307,6 +2318,24 @@ class EarnziService {
   // --------------------------------------------------------------------------
   // REVIEWS, REPORTS & APP VERSION CHECK
   // --------------------------------------------------------------------------
+  Future<Set<String>> fetchMyReviewedShiftIds() async {
+    if (!isLive) return const {};
+    final uid = _db.auth.currentUser?.id;
+    if (uid == null) return const {};
+    try {
+      final rows = await _db
+          .from('reviews')
+          .select('shift_id')
+          .eq('reviewer_id', uid);
+      return (rows as List)
+          .map((r) => (r is Map ? r['shift_id']?.toString() : null) ?? '')
+          .where((id) => id.isNotEmpty)
+          .toSet();
+    } catch (_) {
+      return const {};
+    }
+  }
+
   Future<void> submitReview({
     required String shiftId,
     required String revieweeId,

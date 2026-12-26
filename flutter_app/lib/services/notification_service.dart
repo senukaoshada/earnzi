@@ -17,6 +17,33 @@ class NotificationService {
   Stream<({String title, String body})> get foregroundMessages =>
       _foregroundController.stream;
 
+  /// Requests notification permission on demand (e.g., when worker toggles Urgent Standby Alerts ON).
+  /// Returns `'granted'`, `'denied'`, or `'unsupported'` (web / Firebase unconfigured).
+  Future<String> requestNotificationPermission() async {
+    if (kIsWeb) return 'unsupported';
+    try {
+      if (!_initialized) {
+        await Firebase.initializeApp();
+      }
+      final settings = await FirebaseMessaging.instance.requestPermission(
+        alert: true,
+        badge: true,
+        sound: true,
+      );
+      if (settings.authorizationStatus == AuthorizationStatus.authorized ||
+          settings.authorizationStatus == AuthorizationStatus.provisional) {
+        final token = await FirebaseMessaging.instance.getToken();
+        if (token != null && token.isNotEmpty) {
+          await EarnziService.instance.saveFcmToken(token);
+        }
+        return 'granted';
+      }
+      return 'denied';
+    } catch (_) {
+      return 'unsupported';
+    }
+  }
+
   Future<void> initialize() async {
     if (_initialized || kIsWeb) return;
     try {

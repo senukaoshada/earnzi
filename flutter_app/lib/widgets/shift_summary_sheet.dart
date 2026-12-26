@@ -134,13 +134,13 @@ class _ShiftSummarySheet extends StatelessWidget {
                 _SummaryRow(
                   label: 'Check-in',
                   value: checkInStr,
-                  badge: application.isManualCheckIn ? 'Employer-entered' : null,
+                  badge: application.isManualCheckIn ? 'Times added by employer' : null,
                 ),
                 const SizedBox(height: 10),
                 _SummaryRow(
                   label: 'Check-out',
                   value: checkOutStr,
-                  badge: application.isManualCheckOut ? 'Employer-entered' : null,
+                  badge: application.isManualCheckOut ? 'Times added by employer' : null,
                 ),
                 const Padding(
                   padding: EdgeInsets.symmetric(vertical: 12),

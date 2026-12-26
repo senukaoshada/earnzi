@@ -5,21 +5,29 @@ enum ShiftActorRole { worker, employer }
 
 enum ShiftPrimaryActionType {
   // Worker actions
+  applied,
   confirmAttendance,
   headingToWorkplace,
   checkIn,
   startWork,
   checkOut,
   submitWork,
+  awaitingPayment,
   confirmPayment,
+  rateEmployer,
+  dispute,
+  findSimilarShifts,
 
   // Employer actions
   acceptStandby,
+  sendReminder,
   requestStandby,
   approveCheckIn,
   approveHours,
+  waitingConfirm,
   acceptApplicant,
   markAsPaid,
+  rateWorker,
 }
 
 enum ShiftSubtleActionType {
@@ -92,25 +100,58 @@ class ShiftActionState {
     required this.semanticLabel,
     this.employerPriority = 4,
   });
+
+  /// True only when the user actually has an enabled action to take right now
+  /// (used for the My Shifts tab badge so passive/completed items never inflate it).
+  bool get needsImmediateAction {
+    final a = primaryAction;
+    if (a == null || !a.enabled) return false;
+    return a.type == ShiftPrimaryActionType.confirmAttendance ||
+        a.type == ShiftPrimaryActionType.headingToWorkplace ||
+        a.type == ShiftPrimaryActionType.checkIn ||
+        a.type == ShiftPrimaryActionType.startWork ||
+        a.type == ShiftPrimaryActionType.checkOut ||
+        a.type == ShiftPrimaryActionType.submitWork ||
+        a.type == ShiftPrimaryActionType.confirmPayment;
+  }
+
+  String get stepTitle {
+    if (isException && exceptionLabel != null) return exceptionLabel!;
+    switch (stepIndex) {
+      case 1:
+        return 'Booked';
+      case 2:
+        return 'Confirmed';
+      case 3:
+        return 'Checked In';
+      case 4:
+        return 'Completed';
+      case 5:
+        return 'Paid';
+      default:
+        return 'Applied';
+    }
+  }
 }
 
-/// Single pure function deriving stepper state, primary action, subtle actions,
+/// Single pure function deriving stepper state, primary action, quiet actions,
 /// hint text, semantics, and employer priority from status, role, and server time.
 ShiftActionState resolveShiftAction({
   required ApplicationModel app,
   required ShiftActorRole role,
   DateTime? serverTime,
+  bool isRated = false,
 }) {
   final now = (serverTime ?? DateTime.now()).toLocal();
   final shift = app.shift;
   final isRemote = shift?.workMode.toLowerCase() == 'online';
   final startDt = shift?.startDateTime;
-  final endDt = startDt?.add(
-    Duration(minutes: ((shift?.durationHours ?? 5.0) * 60).round()),
-  );
+  final endDt = shift?.endDateTime ??
+      startDt?.add(
+        Duration(minutes: ((shift?.durationHours ?? 5.0) * 60).round()),
+      );
 
   final confirmOpenAt = startDt?.subtract(const Duration(hours: 3));
-  final confirmDeadlineAt = startDt?.subtract(const Duration(hours: 2));
   final headingOpenAt = startDt?.subtract(const Duration(hours: 1));
   final checkInOpenAt = startDt?.subtract(const Duration(minutes: 15));
 
@@ -151,30 +192,55 @@ ShiftActionState resolveShiftAction({
     return 'Step $step of 5, ${stepName(step)}.$nextPart';
   }
 
-  // Exceptions freeze the stepper and highlight the current step in rose.
-  if (app.isAbsent || app.isCancelled || app.isWithdrawn || app.status == 'rejected') {
+  // Exceptions freeze the stepper at that node in red with a clear text label.
+  if (app.isAbsent) {
     final frozenStep = app.checkInAt != null
         ? 3
         : (app.isAttendanceConfirmed || app.isEnRoute ? 2 : 1);
-    final label = app.isAbsent
-        ? 'No-show'
-        : (app.status == 'rejected' ? 'Declined' : 'Cancelled');
-    final hint = app.isAbsent
-        ? 'Marked as no-show. Your slot was reopened for a standby worker.'
-        : (app.isReleasedUnconfirmed
-            ? 'Released because attendance was not confirmed in time.'
-            : (app.cancelledBy == 'employer'
-                ? 'Cancelled by the employer. No impact on your reliability.'
-                : 'This booking is closed.'));
+    return ShiftActionState(
+      stepIndex: frozenStep,
+      isException: true,
+      exceptionLabel: 'Absent',
+      isRemote: isRemote,
+      primaryAction: role == ShiftActorRole.worker
+          ? ShiftPrimaryAction(
+              type: ShiftPrimaryActionType.dispute,
+              label: app.hasAbsenceDispute ? 'Disputed' : 'Dispute',
+              enabled: !app.hasAbsenceDispute,
+            )
+          : null,
+      subtleActions: const [ShiftSubtleActionType.summary],
+      hint: app.hasAbsenceDispute
+          ? 'Dispute submitted. Employer and EarnZI support notified.'
+          : 'Marked absent. Dispute if this is wrong',
+      semanticLabel: 'Absent at Step $frozenStep of 5. Marked absent.',
+      employerPriority: 6,
+    );
+  }
+
+  if (app.isCancelled || app.isWithdrawn || app.status == 'rejected') {
+    final frozenStep = app.checkInAt != null
+        ? 3
+        : (app.isAttendanceConfirmed || app.isEnRoute ? 2 : 1);
+    final label = app.status == 'rejected' ? 'Declined' : 'Cancelled';
     return ShiftActionState(
       stepIndex: frozenStep,
       isException: true,
       exceptionLabel: label,
       isRemote: isRemote,
-      hint: hint,
-      semanticLabel: '$label at Step $frozenStep of 5. $hint',
-      employerPriority: 6,
+      primaryAction: role == ShiftActorRole.worker
+          ? const ShiftPrimaryAction(
+              type: ShiftPrimaryActionType.findSimilarShifts,
+              label: 'Find Similar Shifts',
+              enabled: true,
+            )
+          : null,
       subtleActions: const [ShiftSubtleActionType.summary],
+      hint: app.isReleasedUnconfirmed
+          ? 'Released because attendance was not confirmed in time.'
+          : 'This shift was cancelled',
+      semanticLabel: '$label at Step $frozenStep of 5. This shift was cancelled.',
+      employerPriority: 6,
     );
   }
 
@@ -201,9 +267,7 @@ ShiftActionState resolveShiftAction({
     );
   }
 
-  // Ended shifts offer no live actions: if the shift is over and this booking
-  // never started (no check-in, no earning), nothing is actionable anymore.
-  // (Server-side guards + `expire_ended_shifts` enforce the same rule.)
+  // Ended shifts offer no live actions if never started.
   if (endDt != null &&
       now.isAfter(endDt) &&
       app.earning == null &&
@@ -226,44 +290,54 @@ ShiftActionState resolveShiftAction({
   // EMPLOYER ACTION MATRIX (Priority Order 1 -> 6)
   // ---------------------------------------------------------------------------
   if (role == ShiftActorRole.employer) {
-    // Priority 1: Standby responded
+    // 1. Urgent standby response
     if (app.isStandbyPendingResponse) {
-      final startLabel =
-          shift != null ? Formatters.cleanTimeText(shift.startTime) : 'shift start';
-      return ShiftActionState(
+      return const ShiftActionState(
         stepIndex: 0,
-        isRemote: isRemote,
         employerPriority: 1,
-        primaryAction: const ShiftPrimaryAction(
+        primaryAction: ShiftPrimaryAction(
           type: ShiftPrimaryActionType.acceptStandby,
-          label: 'Accept Standby',
+          label: 'Accept',
         ),
-        subtleActions: const [ShiftSubtleActionType.decline],
-        hint: 'Can start at $startLabel',
-        semanticLabel: 'Priority 1, Standby responded. Next: Accept Standby.',
+        subtleActions: [ShiftSubtleActionType.decline],
+        hint: 'Available now. Accept to book',
+        semanticLabel: 'Priority 1, Urgent standby response. Next: Accept.',
       );
     }
 
-    // Priority 2: Unconfirmed, no-show risk
+    // 2. No-show risk (before T-1h -> Send Reminder; T-1h or later -> Find Standby)
     if (app.isNotStarted && app.isUnconfirmedRisk) {
-      final dl = confirmDeadlineAt != null
-          ? Formatters.clockTime(confirmDeadlineAt)
-          : 'start deadline';
+      final isWithin1h = headingOpenAt != null && !now.isBefore(headingOpenAt);
+      if (isWithin1h) {
+        return ShiftActionState(
+          stepIndex: 1,
+          isRemote: isRemote,
+          employerPriority: 2,
+          primaryAction: const ShiftPrimaryAction(
+            type: ShiftPrimaryActionType.requestStandby,
+            label: 'Find Standby',
+          ),
+          subtleActions: const [ShiftSubtleActionType.callWorker],
+          hint: 'Shift starts soon with no confirmation',
+          semanticLabel:
+              'Priority 2, No-show risk within 1 hour. Next: Find Standby.',
+        );
+      }
       return ShiftActionState(
         stepIndex: 1,
         isRemote: isRemote,
         employerPriority: 2,
         primaryAction: const ShiftPrimaryAction(
-          type: ShiftPrimaryActionType.requestStandby,
-          label: 'Request Standby',
+          type: ShiftPrimaryActionType.sendReminder,
+          label: 'Send Reminder',
         ),
         subtleActions: const [ShiftSubtleActionType.callWorker],
-        hint: 'No confirmation yet. Deadline $dl',
-        semanticLabel: 'Priority 2, Unconfirmed no-show risk. Next: Request Standby.',
+        hint: 'No confirmation yet',
+        semanticLabel: 'Priority 2, No-show risk. Next: Send Reminder.',
       );
     }
 
-    // Priority 3: Worker at site (check-in pending)
+    // 3. Pending check-in
     if (app.isCheckInPending) {
       return ShiftActionState(
         stepIndex: 2,
@@ -271,17 +345,17 @@ ShiftActionState resolveShiftAction({
         employerPriority: 3,
         primaryAction: ShiftPrimaryAction(
           type: ShiftPrimaryActionType.approveCheckIn,
-          label: isRemote ? 'Approve Start' : 'Approve Check In',
+          label: isRemote ? 'Confirm Start' : 'Confirm Check-in',
         ),
         subtleActions: const [ShiftSubtleActionType.reportProblem],
         hint: isRemote
-            ? 'Confirm worker started remote tasks, then approve'
-            : 'Check the person, then approve',
-        semanticLabel: buildSemantics(2, 'Approve Check In'),
+            ? 'Worker says they started remote tasks'
+            : 'Worker says they’ve arrived',
+        semanticLabel: buildSemantics(2, 'Confirm Check-in'),
       );
     }
 
-    // Priority 3: Worker checked out (check-out pending)
+    // 3. Pending check-out
     if (app.isCheckOutPending) {
       return ShiftActionState(
         stepIndex: 3,
@@ -289,18 +363,18 @@ ShiftActionState resolveShiftAction({
         employerPriority: 3,
         primaryAction: const ShiftPrimaryAction(
           type: ShiftPrimaryActionType.approveHours,
-          label: 'Approve Hours',
+          label: 'Confirm Check-out',
         ),
         subtleActions: const [
           ShiftSubtleActionType.editHours,
           ShiftSubtleActionType.reportProblem,
         ],
-        hint: 'Review times before approving',
-        semanticLabel: buildSemantics(3, 'Approve Hours'),
+        hint: 'Check the hours before confirming',
+        semanticLabel: buildSemantics(3, 'Confirm Check-out'),
       );
     }
 
-    // Priority 5: Pending applicant
+    // 5. Applicant
     if (app.isPending) {
       return ShiftActionState(
         stepIndex: 0,
@@ -311,17 +385,15 @@ ShiftActionState resolveShiftAction({
           label: 'Accept',
         ),
         subtleActions: const [
-          ShiftSubtleActionType.decline,
           ShiftSubtleActionType.profile,
+          ShiftSubtleActionType.decline,
         ],
-        hint: 'Accepting books this worker',
+        hint: 'Review and accept to book',
         semanticLabel: 'Pending applicant. Next: Accept.',
       );
     }
 
-    // Completed: paid & confirmed = Priority 6 (History);
-    // marked paid awaiting worker confirmation = Priority 4;
-    // unpaid = Priority 3 (never collapse money still owed).
+    // 6. Completed (unpaid stays expanded & counted in Needs Attention; only fully paid collapses)
     if (app.isCompleted) {
       if (isPaidConfirmed) {
         return ShiftActionState(
@@ -329,13 +401,18 @@ ShiftActionState resolveShiftAction({
           isPaid: true,
           isRemote: isRemote,
           employerPriority: 6,
-          primaryAction: null,
+          primaryAction: isRated
+              ? null
+              : const ShiftPrimaryAction(
+                  type: ShiftPrimaryActionType.rateWorker,
+                  label: 'Rate Worker',
+                ),
           subtleActions: const [
-            ShiftSubtleActionType.receipt,
+            ShiftSubtleActionType.summary,
             ShiftSubtleActionType.bookAgain,
           ],
           hint: 'Worker confirmed payment',
-          semanticLabel: buildSemantics(5, null),
+          semanticLabel: buildSemantics(5, isRated ? null : 'Rate Worker'),
         );
       }
       if (isEmployerMarkedPaidAwaitingConfirm) {
@@ -353,36 +430,44 @@ ShiftActionState resolveShiftAction({
       return ShiftActionState(
         stepIndex: 4,
         isRemote: isRemote,
-        employerPriority: 3,
-        primaryAction: ShiftPrimaryAction(
+        employerPriority: 3, // kept expanded & counted in Needs Attention
+        primaryAction: const ShiftPrimaryAction(
           type: ShiftPrimaryActionType.markAsPaid,
-          label: 'Mark Paid · $payText',
+          label: 'Mark Paid',
         ),
         subtleActions: const [ShiftSubtleActionType.summary],
-        hint: 'Pay the worker, then mark it here',
+        hint: 'Pay the worker, then mark it paid',
         semanticLabel: buildSemantics(4, 'Mark Paid'),
       );
     }
 
-    // Priority 4: Booked / Confirmed / Working
+    // 4. Booked, by date
     final step = app.isCheckedIn
         ? 3
         : ((app.isAttendanceConfirmed || app.isEnRoute) ? 2 : 1);
     final openTime = confirmOpenAt != null
         ? Formatters.clockTime(confirmOpenAt)
-        : '3 hours before start';
+        : 'T-3h';
     final hint = app.isCheckedIn
         ? 'Worker is checked in and working'
         : (app.isEnRoute
             ? 'Worker is heading to the workplace'
             : (app.isAttendanceConfirmed
                 ? 'Worker confirmed attendance'
-                : 'Worker confirms from $openTime'));
+                : 'Worker confirms 3 hours before start'));
     return ShiftActionState(
       stepIndex: step,
       isRemote: isRemote,
       employerPriority: 4,
-      primaryAction: null,
+      primaryAction: (!app.isCheckedIn &&
+              !app.isAttendanceConfirmed &&
+              !app.isEnRoute)
+          ? ShiftPrimaryAction(
+              type: ShiftPrimaryActionType.waitingConfirm,
+              label: 'Confirms at $openTime',
+              enabled: false,
+            )
+          : null,
       subtleActions: const [
         ShiftSubtleActionType.cancel,
         ShiftSubtleActionType.summary,
@@ -401,7 +486,11 @@ ShiftActionState resolveShiftAction({
     return ShiftActionState(
       stepIndex: 0,
       isRemote: isRemote,
-      primaryAction: null,
+      primaryAction: const ShiftPrimaryAction(
+        type: ShiftPrimaryActionType.applied,
+        label: 'Applied',
+        enabled: false,
+      ),
       subtleActions: const [ShiftSubtleActionType.withdraw],
       hint: 'Waiting for employer confirmation',
       semanticLabel: buildSemantics(0, null),
@@ -415,41 +504,48 @@ ShiftActionState resolveShiftAction({
         stepIndex: 5,
         isPaid: true,
         isRemote: isRemote,
-        primaryAction: null,
+        primaryAction: isRated
+            ? null
+            : const ShiftPrimaryAction(
+                type: ShiftPrimaryActionType.rateEmployer,
+                label: 'Rate Employer',
+              ),
         subtleActions: const [
+          ShiftSubtleActionType.summary,
           ShiftSubtleActionType.receipt,
-          ShiftSubtleActionType.rate,
         ],
-        hint: '$payText received',
-        semanticLabel: buildSemantics(5, null),
+        hint: isRated ? 'All done' : 'Payment received. How was the shift?',
+        semanticLabel: buildSemantics(5, isRated ? null : 'Rate Employer'),
       );
     }
     if (isEmployerMarkedPaidAwaitingConfirm) {
+      final method = app.earning?.isBankTransfer == true ? 'bank transfer' : 'cash';
       return ShiftActionState(
         stepIndex: 4,
         isRemote: isRemote,
         primaryAction: const ShiftPrimaryAction(
           type: ShiftPrimaryActionType.confirmPayment,
-          label: 'Confirm Payment',
+          label: 'I Got the Money',
         ),
         subtleActions: const [ShiftSubtleActionType.notReceived],
-        hint: 'Confirm once the money reaches you',
-        semanticLabel: buildSemantics(4, 'Confirm Payment'),
+        hint: 'Employer says they paid by $method. Did you get it?',
+        semanticLabel: buildSemantics(4, 'I Got the Money'),
       );
     }
-    final dueDateLabel = shift != null
-        ? Formatters.shortDate(shift.shiftDate.add(const Duration(days: 2)))
-        : 'settlement date';
     return ShiftActionState(
       stepIndex: 4,
       isRemote: isRemote,
-      primaryAction: null,
+      primaryAction: const ShiftPrimaryAction(
+        type: ShiftPrimaryActionType.awaitingPayment,
+        label: 'Awaiting payment',
+        enabled: false,
+      ),
       subtleActions: const [
         ShiftSubtleActionType.summary,
         ShiftSubtleActionType.reportProblem,
       ],
-      hint: 'Your employer owes $payText by $dueDateLabel',
-      semanticLabel: buildSemantics(4, 'Await payment'),
+      hint: 'Waiting for employer to pay $payText',
+      semanticLabel: buildSemantics(4, 'Awaiting payment'),
     );
   }
 
@@ -458,10 +554,14 @@ ShiftActionState resolveShiftAction({
     return ShiftActionState(
       stepIndex: 3,
       isRemote: isRemote,
-      primaryAction: null,
+      primaryAction: const ShiftPrimaryAction(
+        type: ShiftPrimaryActionType.awaitingPayment,
+        label: 'Awaiting approval',
+        enabled: false,
+      ),
       subtleActions: const [ShiftSubtleActionType.summary],
-      hint: 'Waiting for employer to approve your hours',
-      semanticLabel: buildSemantics(3, 'Await hours approval'),
+      hint: 'Waiting for employer to confirm your check-out',
+      semanticLabel: buildSemantics(3, 'Awaiting check-out approval'),
     );
   }
 
@@ -481,12 +581,9 @@ ShiftActionState resolveShiftAction({
           label: label,
           requiresConfirmation: true,
         ),
-        subtleActions: const [
-          ShiftSubtleActionType.summary,
-          ShiftSubtleActionType.reportProblem,
-        ],
+        subtleActions: const [ShiftSubtleActionType.summary],
         hint: isRemote
-            ? 'Submit your completed work for employer approval'
+            ? 'Submit your completed work before finishing'
             : 'Check out before you leave',
         semanticLabel: buildSemantics(3, label),
       );
@@ -495,15 +592,15 @@ ShiftActionState resolveShiftAction({
     return ShiftActionState(
       stepIndex: 3,
       isRemote: isRemote,
-      primaryAction: null,
-      subtleActions: const [
-        ShiftSubtleActionType.summary,
-        ShiftSubtleActionType.checkOutEarly,
-        ShiftSubtleActionType.reportProblem,
-      ],
-      hint: isRemote
-          ? 'Submit Work opens at $endLabel'
-          : 'Check out opens at $endLabel',
+      primaryAction: ShiftPrimaryAction(
+        type: isRemote
+            ? ShiftPrimaryActionType.submitWork
+            : ShiftPrimaryActionType.checkOut,
+        label: isRemote ? 'Submit at $endLabel' : 'Check out at $endLabel',
+        enabled: false,
+      ),
+      subtleActions: const [ShiftSubtleActionType.checkOutEarly],
+      hint: 'You’re on shift',
       semanticLabel: buildSemantics(3, isRemote ? 'Submit Work' : 'Check Out'),
     );
   }
@@ -513,23 +610,28 @@ ShiftActionState resolveShiftAction({
     return ShiftActionState(
       stepIndex: 2,
       isRemote: isRemote,
-      primaryAction: null,
+      primaryAction: const ShiftPrimaryAction(
+        type: ShiftPrimaryActionType.checkIn,
+        label: 'Waiting confirmation',
+        enabled: false,
+      ),
       subtleActions: [
         if (!isRemote) ShiftSubtleActionType.maps,
         ShiftSubtleActionType.reportProblem,
       ],
       hint: 'Waiting for employer to confirm your arrival',
-      semanticLabel: buildSemantics(2, 'Employer check-in approval'),
+      semanticLabel: buildSemantics(2, 'Employer check-in confirmation'),
     );
   }
 
-  // Confirmed (Step 2): Before T-1h, Heading window (T-1h..T-15m), On the way, Check-in window (from T-15m)
+  // Confirmed (Step 2)
   final isConfirmed = app.isAttendanceConfirmed || app.isEnRoute;
   if (isConfirmed) {
+    final isLate = startDt != null && now.isAfter(startDt);
     final inCheckInWindow = checkInOpenAt == null || !now.isBefore(checkInOpenAt);
     final inHeadingWindow = headingOpenAt == null || !now.isBefore(headingOpenAt);
 
-    if (inCheckInWindow) {
+    if (isLate || inCheckInWindow) {
       final label = isRemote ? 'Start Work' : 'Check In';
       return ShiftActionState(
         stepIndex: 2,
@@ -543,11 +645,12 @@ ShiftActionState resolveShiftAction({
         ),
         subtleActions: [
           if (!isRemote) ShiftSubtleActionType.maps,
-          ShiftSubtleActionType.reportProblem,
         ],
-        hint: isRemote
-            ? 'Start your remote shift tasks now'
-            : 'Scan the site QR code or tap Check In at the workplace',
+        hint: isLate
+            ? 'You’re late. Check in or message the employer'
+            : (isRemote
+                ? 'Start your remote shift tasks now'
+                : 'Check in when you reach the workplace'),
         semanticLabel: buildSemantics(2, label),
       );
     }
@@ -561,19 +664,19 @@ ShiftActionState resolveShiftAction({
               ? ShiftPrimaryActionType.startWork
               : ShiftPrimaryActionType.checkIn,
           label: isRemote ? 'Start Work' : 'Check In',
-          enabled: false,
+          enabled: true,
         ),
         subtleActions: [
           if (!isRemote) ShiftSubtleActionType.maps,
-          ShiftSubtleActionType.runningLate,
         ],
         hint: isRemote
-            ? 'Start Work unlocks 15 minutes before shift start'
+            ? 'Start your remote shift when ready'
             : 'Check in when you reach the workplace',
         semanticLabel: buildSemantics(2, isRemote ? 'Start Work' : 'Check In'),
       );
     }
 
+    // Remote shifts skip "Heading to Workplace"
     if (inHeadingWindow && !isRemote) {
       return ShiftActionState(
         stepIndex: 2,
@@ -582,27 +685,30 @@ ShiftActionState resolveShiftAction({
           type: ShiftPrimaryActionType.headingToWorkplace,
           label: 'Heading to Workplace',
         ),
-        subtleActions: const [
-          ShiftSubtleActionType.maps,
-          ShiftSubtleActionType.runningLate,
-        ],
-        hint: 'Tell your employer you’re on the way',
+        subtleActions: const [ShiftSubtleActionType.maps],
+        hint: 'Tap when you leave so the employer knows',
         semanticLabel: buildSemantics(2, 'Heading to Workplace'),
       );
     }
 
-    final remindAt = headingOpenAt != null
+    final leaveAt = headingOpenAt != null
         ? Formatters.clockTime(headingOpenAt)
         : '1 hour before start';
     return ShiftActionState(
       stepIndex: 2,
       isRemote: isRemote,
-      primaryAction: null,
+      primaryAction: ShiftPrimaryAction(
+        type: isRemote
+            ? ShiftPrimaryActionType.startWork
+            : ShiftPrimaryActionType.headingToWorkplace,
+        label: isRemote ? 'Start from $leaveAt' : 'Leave from $leaveAt',
+        enabled: false,
+      ),
       subtleActions: [
         if (!isRemote) ShiftSubtleActionType.maps,
         ShiftSubtleActionType.cancel,
       ],
-      hint: 'You’re set. We’ll remind you at $remindAt',
+      hint: 'All set. We’ll remind you when to leave',
       semanticLabel: buildSemantics(
         2,
         isRemote ? 'Start Work' : 'Heading to Workplace',
@@ -610,14 +716,11 @@ ShiftActionState resolveShiftAction({
     );
   }
 
-  // Booked (Step 1): Before T-3h vs From T-3h (Confirm Attendance)
+  // Booked (Step 1): Before T-3h vs T-3h
   final inConfirmWindow = app.isPendingConfirm ||
       app.isUnconfirmedRisk ||
       (confirmOpenAt != null && !now.isBefore(confirmOpenAt));
   if (inConfirmWindow) {
-    final dl = confirmDeadlineAt != null
-        ? Formatters.clockTime(confirmDeadlineAt)
-        : 'shift deadline';
     return ShiftActionState(
       stepIndex: 1,
       isRemote: isRemote,
@@ -625,27 +728,28 @@ ShiftActionState resolveShiftAction({
         type: ShiftPrimaryActionType.confirmAttendance,
         label: 'Confirm Attendance',
       ),
-      subtleActions: [
-        if (!isRemote) ShiftSubtleActionType.maps,
-        ShiftSubtleActionType.cancel,
-      ],
-      hint: 'Confirm by $dl to keep your spot',
+      subtleActions: const [ShiftSubtleActionType.cancel],
+      hint: 'Confirm now to keep your spot',
       semanticLabel: buildSemantics(1, 'Confirm Attendance'),
     );
   }
 
-  final askAt = confirmOpenAt != null
+  final confirmAt = confirmOpenAt != null
       ? Formatters.clockTime(confirmOpenAt)
       : '3 hours before start';
   return ShiftActionState(
     stepIndex: 1,
     isRemote: isRemote,
-    primaryAction: null,
+    primaryAction: ShiftPrimaryAction(
+      type: ShiftPrimaryActionType.confirmAttendance,
+      label: 'Confirm from $confirmAt',
+      enabled: false,
+    ),
     subtleActions: [
       if (!isRemote) ShiftSubtleActionType.maps,
       ShiftSubtleActionType.cancel,
     ],
-    hint: 'We’ll ask you to confirm at $askAt',
+    hint: 'You’re booked. Confirm 3 hours before',
     semanticLabel: buildSemantics(1, 'Confirm Attendance'),
   );
 }
