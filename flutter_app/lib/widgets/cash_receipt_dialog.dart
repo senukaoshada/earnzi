@@ -206,6 +206,11 @@ class _CashPaymentReceiptDialogState extends State<_CashPaymentReceiptDialog> {
                       label: 'Worked',
                       value: e.workedDurationLabel,
                     ),
+                    const SizedBox(height: 6),
+                    _ReceiptRow(
+                      label: 'Pay rule',
+                      value: e.payRuleLabel,
+                    ),
                     if (e.paidAt != null) ...[
                       const SizedBox(height: 6),
                       _ReceiptRow(

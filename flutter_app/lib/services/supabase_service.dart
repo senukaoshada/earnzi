@@ -5,6 +5,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../config/app_config.dart';
 import '../models/application_model.dart';
 import '../models/earning_model.dart';
+import '../models/earning_trust_info.dart';
 import '../models/notification_model.dart';
 import '../models/reliability_event_model.dart';
 import '../models/shift_invite_model.dart';
@@ -1425,6 +1426,60 @@ class EarnziService {
     );
     if (res is Map<String, dynamic>) return res;
     return {'paid_count': earningIds.length};
+  }
+
+  /// Design Upgrade P0: confirmation state + time-edit trail, keyed by application id.
+  /// Returns an empty map offline/demo or if the migration is not applied yet.
+  Future<Map<String, EarningTrustInfo>> fetchEarningTrustInfo(
+    List<String> applicationIds,
+  ) async {
+    final ids = applicationIds.where((id) => id.trim().isNotEmpty).toList();
+    if (!isLive || ids.isEmpty) return {};
+    try {
+      final raw = await _db.rpc(
+        'get_earning_trust_info',
+        params: {'p_application_ids': ids},
+      );
+      final out = <String, EarningTrustInfo>{};
+      if (raw is Map) {
+        raw.forEach((key, value) {
+          if (value is Map) {
+            out[key.toString()] =
+                EarningTrustInfo.fromMap(Map<String, dynamic>.from(value));
+          }
+        });
+      }
+      return out;
+    } catch (_) {
+      return {};
+    }
+  }
+
+  Future<void> workerConfirmShiftTimes(String applicationId) async {
+    if (!isLive) return;
+    await _db.rpc(
+      'worker_confirm_shift_times',
+      params: {'p_application_id': applicationId},
+    );
+  }
+
+  Future<void> workerDisputeShiftTimes(
+    String applicationId,
+    String note,
+  ) async {
+    if (!isLive) return;
+    await _db.rpc(
+      'worker_dispute_shift_times',
+      params: {'p_application_id': applicationId, 'p_note': note},
+    );
+  }
+
+  Future<void> workerConfirmPaymentReceived(String applicationId) async {
+    if (!isLive) return;
+    await _db.rpc(
+      'worker_confirm_payment_received',
+      params: {'p_application_id': applicationId},
+    );
   }
 
   Future<void> workerDismissCashReceipt(String earningId) async {

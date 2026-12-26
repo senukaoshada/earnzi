@@ -3,6 +3,7 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import '../models/town_model.dart';
 import '../theme/app_theme.dart';
+import 'ez_components.dart';
 
 /// Result returned when the worker picks a location in [LocationPickerSheet].
 class LocationPickerResult {
@@ -384,6 +385,11 @@ class _OsmPinDropScreenState extends State<_OsmPinDropScreen> {
                 ),
               ),
             ),
+          ),
+          const Positioned(
+            left: 12,
+            bottom: 84,
+            child: OsmAttributionBadge(),
           ),
           Positioned(
             bottom: 24,

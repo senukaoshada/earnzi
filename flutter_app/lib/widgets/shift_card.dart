@@ -98,6 +98,17 @@ class ShiftCard extends StatelessWidget {
           icon: Icons.check_rounded,
         ),
       );
+    } else if (!shift.employerVerified) {
+      // Backend-sourced (profiles.is_verified): always visible, never crowded out
+      tags.insert(
+        0,
+        const SoftPill(
+          text: 'Unverified employer',
+          bgColor: Ez.warningSoft,
+          textColor: Ez.warningFg,
+          icon: Icons.info_outline_rounded,
+        ),
+      );
     }
 
     return InkWell(

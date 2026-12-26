@@ -96,6 +96,215 @@ class EzCategoryTile extends StatelessWidget {
 }
 
 /// Urgent Surge overlay chip (amber fill with bolt icon + dark text).
+/// Small "© OpenStreetMap contributors" credit (required by the OSM tile usage policy).
+/// Place inside a Stack above the map, e.g. `Positioned(left: 8, bottom: 8, ...)`.
+class OsmAttributionBadge extends StatelessWidget {
+  const OsmAttributionBadge({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return IgnorePointer(
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+        decoration: BoxDecoration(
+          color: Colors.white.withAlpha(220),
+          borderRadius: BorderRadius.circular(6),
+        ),
+        child: const Text(
+          '© OpenStreetMap contributors',
+          style: TextStyle(fontSize: 10, color: Ez.inkSecondary),
+        ),
+      ),
+    );
+  }
+}
+
+/// Single consistent status chip used across all EarnZI screens.
+/// Always pairs colour with a clear icon and word (never colour alone).
+class EzStatusChip extends StatelessWidget {
+  final String status;
+  final bool hasEnded;
+
+  const EzStatusChip({
+    super.key,
+    required this.status,
+    this.hasEnded = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final String label;
+    final Color bg;
+    final Color fg;
+    final IconData icon;
+
+    switch (status.toLowerCase()) {
+      case 'pending_approval':
+        label = 'Pending Admin';
+        bg = Ez.warningSoft;
+        fg = Ez.warningFg;
+        icon = Icons.hourglass_top_rounded;
+        break;
+      case 'cancelled':
+        label = 'Cancelled';
+        bg = Ez.dangerSoft;
+        fg = Ez.danger;
+        icon = Icons.cancel_outlined;
+        break;
+      case 'hidden':
+        label = 'Hidden';
+        bg = Ez.divider;
+        fg = Ez.inkSecondary;
+        icon = Icons.visibility_off_outlined;
+        break;
+      case 'completed':
+        label = 'Completed';
+        bg = Ez.moneySoft;
+        fg = Ez.money;
+        icon = Icons.check_circle_outline_rounded;
+        break;
+      case 'filled':
+        if (hasEnded) {
+          label = 'Ended';
+          bg = Ez.divider;
+          fg = Ez.inkSecondary;
+          icon = Icons.event_busy_rounded;
+        } else {
+          label = 'Filled';
+          bg = Ez.moneySoft;
+          fg = Ez.money;
+          icon = Icons.groups_rounded;
+        }
+        break;
+      case 'open':
+      default:
+        if (hasEnded) {
+          label = 'Ended';
+          bg = Ez.divider;
+          fg = Ez.inkSecondary;
+          icon = Icons.event_busy_rounded;
+        } else {
+          label = 'Open';
+          bg = Ez.tint;
+          fg = Ez.primaryDeep;
+          icon = Icons.radio_button_checked_rounded;
+        }
+        break;
+    }
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(Ez.rChip),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 12.5, color: fg),
+          const SizedBox(width: 4),
+          Text(
+            label,
+            style: TextStyle(
+              color: fg,
+              fontSize: 11.5,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Segmented slot fill indicator: one segment per slot
+/// (emerald = confirmed/filled, amber = pending/unconfirmed, grey = open).
+class EzSegmentedSlotBar extends StatelessWidget {
+  final int totalSlots;
+  final int confirmedSlots;
+  final int unconfirmedSlots;
+
+  const EzSegmentedSlotBar({
+    super.key,
+    required this.totalSlots,
+    required this.confirmedSlots,
+    this.unconfirmedSlots = 0,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final count = totalSlots.clamp(1, 20);
+    final confirmed = confirmedSlots.clamp(0, count);
+    final unconfirmed = unconfirmedSlots.clamp(0, count - confirmed);
+    return Semantics(
+      label:
+          '$confirmed of $totalSlots slots filled${unconfirmed > 0 ? ', $unconfirmed pending' : ''}',
+      child: Row(
+        children: List.generate(count, (i) {
+          final Color color;
+          if (i < confirmed) {
+            color = Ez.money;
+          } else if (i < confirmed + unconfirmed) {
+            color = Ez.warning;
+          } else {
+            color = Ez.divider;
+          }
+          return Expanded(
+            child: Container(
+              height: 7,
+              margin: EdgeInsets.only(right: i < count - 1 ? 4 : 0),
+              decoration: BoxDecoration(
+                color: color,
+                borderRadius: BorderRadius.circular(999),
+              ),
+            ),
+          );
+        }),
+      ),
+    );
+  }
+}
+
+/// Compact "Live" dot badge (no looping pulse animation).
+class EzLiveDot extends StatelessWidget {
+  final String label;
+  final bool onDark;
+
+  const EzLiveDot({super.key, this.label = 'Live', this.onDark = false});
+
+  @override
+  Widget build(BuildContext context) {
+    final fg = onDark ? Ez.mintOnBlue : Ez.money;
+    final bg = onDark ? Ez.glassTile(alpha: 0.14) : Ez.moneySoft;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(Ez.rChip),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 7,
+            height: 7,
+            decoration: BoxDecoration(color: fg, shape: BoxShape.circle),
+          ),
+          const SizedBox(width: 5),
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              color: onDark ? Colors.white : Ez.money,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class EzUrgentChip extends StatelessWidget {
   final String label;
 

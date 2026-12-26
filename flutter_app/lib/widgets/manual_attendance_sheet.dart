@@ -307,9 +307,11 @@ class _ManualAttendanceSheetState extends State<_ManualAttendanceSheet> {
                         color: AppColors.textPrimary,
                       ),
                     ),
-                    const Text(
-                      'Tagged as Employer-entered • updates workers live',
-                      style: TextStyle(
+                    Text(
+                      widget.shift?.payRateType.toLowerCase() == 'hourly'
+                          ? 'Employer-entered • hourly pay: the worker will be asked to confirm these hours'
+                          : 'Employer-entered • flat pay is not changed by these times',
+                      style: const TextStyle(
                         fontSize: 12,
                         color: AppColors.textSecondary,
                       ),

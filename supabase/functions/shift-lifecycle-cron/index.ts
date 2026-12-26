@@ -43,8 +43,17 @@ Deno.serve(async (req) => {
       );
     }
 
+    // Retire shifts that have already ended (Design Upgrade P0). Non-fatal if the
+    // migration 20261228_design_upgrade_p0.sql has not been applied yet.
+    const { data: expired, error: expireError } = await supabase.rpc('expire_ended_shifts');
+
     return new Response(
-      JSON.stringify({ ok: true, result: data }),
+      JSON.stringify({
+        ok: true,
+        result: data,
+        expired_shifts: expireError ? null : expired,
+        expire_error: expireError ? expireError.message : null,
+      }),
       { headers: { 'Content-Type': 'application/json' } },
     );
   } catch (err) {

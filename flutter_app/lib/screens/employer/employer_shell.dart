@@ -8,6 +8,8 @@ import '../../services/supabase_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/notifications_sheet.dart';
 import 'applicants_screen.dart';
+import 'crew_screen.dart';
+import 'employer_profile_screen.dart';
 import 'employer_shifts_screen.dart';
 import 'post_shift_screen.dart';
 
@@ -33,8 +35,10 @@ class EmployerShell extends StatefulWidget {
 
 class _EmployerShellState extends State<EmployerShell> {
   int _index = 1; // Opens directly to Attendance & Applicants Dashboard
+  int _previousIndex = 0;
   int _refreshTick = 0;
   String? _selectedShiftId;
+  bool _applicantsBadgeCleared = false;
 
   List<AppNotification> _notifications = [];
   RealtimeChannel? _notifChannel;
@@ -63,6 +67,7 @@ class _EmployerShellState extends State<EmployerShell> {
         if (!mounted) return;
         setState(() {
           _notifications = [notif, ..._notifications];
+          if (_index != 1) _applicantsBadgeCleared = false;
         });
         _showLiveBanner(notif.title, notif.body, shiftId: notif.shiftId);
       },
@@ -136,12 +141,22 @@ class _EmployerShellState extends State<EmployerShell> {
     );
   }
 
+  void _selectTab(int i) {
+    setState(() {
+      if (_index != 2) _previousIndex = _index;
+      _index = i;
+      if (i == 1) _applicantsBadgeCleared = true;
+    });
+  }
+
   void _triggerRefresh() {
     setState(() => _refreshTick++);
   }
 
   @override
   Widget build(BuildContext context) {
+    final applicantsBadgeCount =
+        (_index == 1 || _applicantsBadgeCleared) ? 0 : _unreadCount;
     final pages = [
       EmployerShiftsScreen(
         key: ValueKey('shifts-$_refreshTick'),
@@ -151,6 +166,7 @@ class _EmployerShellState extends State<EmployerShell> {
         onOpenShift: (shiftId) => setState(() {
           _selectedShiftId = shiftId;
           _index = 1;
+          _applicantsBadgeCleared = true;
         }),
       ),
       ApplicantsScreen(
@@ -162,79 +178,102 @@ class _EmployerShellState extends State<EmployerShell> {
       ),
       PostShiftScreen(
         profile: widget.profile,
+        onCancel: () => setState(() => _index = _previousIndex == 2 ? 0 : _previousIndex),
         onShiftPosted: () {
           _triggerRefresh();
           setState(() => _index = 0);
         },
       ),
-      ApplicantsScreen(
+      CrewScreen(
         key: ValueKey('crew-$_refreshTick'),
-        initialTab: 1,
         unreadNotifications: _unreadCount,
         onOpenNotifications: _openNotificationsSheet,
+        onViewCompletedShifts: () => _selectTab(0),
+        onPostShift: () => _selectTab(2),
       ),
       EmployerProfileScreen(
         profile: widget.profile,
         onProfileChanged: widget.onProfileChanged,
         onSignOut: widget.onSignOut,
         onSwitchDemoRole: widget.onSwitchDemoRole,
+        onOpenNotifications: _openNotificationsSheet,
+        onViewShifts: () => _selectTab(0),
       ),
     ];
 
     return Scaffold(
       body: IndexedStack(index: _index, children: pages),
-      bottomNavigationBar: Container(
-        decoration: const BoxDecoration(
-          color: AppColors.surface,
-          border: Border(top: BorderSide(color: AppColors.border)),
-        ),
-        child: BottomNavigationBar(
-          currentIndex: _index,
-          onTap: (i) => setState(() => _index = i),
-          type: BottomNavigationBarType.fixed,
-          backgroundColor: AppColors.surface,
-          selectedItemColor: AppColors.primary,
-          unselectedItemColor: AppColors.textSecondary,
-          selectedLabelStyle:
-              const TextStyle(fontWeight: FontWeight.w700, fontSize: 11),
-          unselectedLabelStyle:
-              const TextStyle(fontWeight: FontWeight.w500, fontSize: 11),
-          elevation: 0,
-          items: [
-            const BottomNavigationBarItem(
-              icon: Icon(Icons.calendar_today_outlined),
-              activeIcon: Icon(Icons.calendar_today_rounded),
-              label: 'Shifts',
+      // Hide bottom navigation during the 3-step Post a Shift flow
+      bottomNavigationBar: _index == 2
+          ? null
+          : NavigationBar(
+              selectedIndex: _index,
+              onDestinationSelected: _selectTab,
+              backgroundColor: Ez.surface,
+              indicatorColor: Ez.tint,
+              surfaceTintColor: Colors.transparent,
+              height: 68,
+              destinations: [
+                const NavigationDestination(
+                  icon: Icon(Icons.calendar_today_outlined),
+                  selectedIcon: Icon(
+                    Icons.calendar_today_rounded,
+                    color: Ez.primaryDeep,
+                  ),
+                  label: 'Shifts',
+                ),
+                NavigationDestination(
+                  icon: _EmployerBadgedIcon(
+                    icon: Icons.people_outline_rounded,
+                    count: applicantsBadgeCount,
+                  ),
+                  selectedIcon: _EmployerBadgedIcon(
+                    icon: Icons.people_rounded,
+                    count: applicantsBadgeCount,
+                    color: Ez.primaryDeep,
+                  ),
+                  label: 'Applicants',
+                ),
+                const NavigationDestination(
+                  icon: _PostCircleIcon(),
+                  selectedIcon: _PostCircleIcon(),
+                  label: 'Post',
+                ),
+                const NavigationDestination(
+                  icon: Icon(Icons.groups_outlined),
+                  selectedIcon: Icon(
+                    Icons.groups_rounded,
+                    color: Ez.primaryDeep,
+                  ),
+                  label: 'Crew',
+                ),
+                const NavigationDestination(
+                  icon: Icon(Icons.person_outline_rounded),
+                  selectedIcon: Icon(
+                    Icons.person_rounded,
+                    color: Ez.primaryDeep,
+                  ),
+                  label: 'Profile',
+                ),
+              ],
             ),
-            BottomNavigationBarItem(
-              icon: _EmployerBadgedIcon(
-                icon: Icons.people_outline_rounded,
-                count: _unreadCount,
-              ),
-              activeIcon: _EmployerBadgedIcon(
-                icon: Icons.people_rounded,
-                count: _unreadCount,
-              ),
-              label: 'Applicants',
-            ),
-            const BottomNavigationBarItem(
-              icon: Icon(Icons.add_circle_outline_rounded),
-              activeIcon: Icon(Icons.add_circle_rounded),
-              label: 'Post',
-            ),
-            const BottomNavigationBarItem(
-              icon: Icon(Icons.groups_outlined),
-              activeIcon: Icon(Icons.groups_rounded),
-              label: 'Crew',
-            ),
-            const BottomNavigationBarItem(
-              icon: Icon(Icons.person_outline_rounded),
-              activeIcon: Icon(Icons.person_rounded),
-              label: 'Profile',
-            ),
-          ],
-        ),
+    );
+  }
+}
+
+class _PostCircleIcon extends StatelessWidget {
+  const _PostCircleIcon();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 32,
+      height: 32,
+      decoration: const BoxDecoration(
+        color: Ez.primary,
+        shape: BoxShape.circle,
       ),
+      child: const Icon(Icons.add_rounded, color: Colors.white, size: 22),
     );
   }
 }
@@ -242,36 +281,23 @@ class _EmployerShellState extends State<EmployerShell> {
 class _EmployerBadgedIcon extends StatelessWidget {
   final IconData icon;
   final int count;
+  final Color? color;
 
-  const _EmployerBadgedIcon({required this.icon, required this.count});
+  const _EmployerBadgedIcon({
+    required this.icon,
+    required this.count,
+    this.color,
+  });
 
   @override
   Widget build(BuildContext context) {
-    if (count <= 0) return Icon(icon);
-    return Stack(
-      clipBehavior: Clip.none,
-      children: [
-        Icon(icon),
-        Positioned(
-          right: -6,
-          top: -4,
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-            decoration: BoxDecoration(
-              color: AppColors.danger,
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Text(
-              count > 9 ? '9+' : '$count',
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 9,
-                fontWeight: FontWeight.w800,
-              ),
-            ),
-          ),
-        ),
-      ],
+    return Badge(
+      isLabelVisible: count > 0,
+      backgroundColor: Ez.danger,
+      textColor: Colors.white,
+      label: Text(count > 9 ? '9+' : '$count'),
+      offset: const Offset(6, -4),
+      child: Icon(icon, color: color),
     );
   }
 }

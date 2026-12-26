@@ -287,6 +287,13 @@ class _ShiftDetailScreenState extends State<ShiftDetailScreen> {
           children: [
             if (s.isUrgent) const EzUrgentChip(),
             if (s.isInstantBook) const InstantBookBadge(compact: false),
+            if (!s.employerVerified)
+              const SoftPill(
+                text: 'Unverified employer',
+                bgColor: Ez.warningSoft,
+                textColor: Ez.warningFg,
+                icon: Icons.info_outline_rounded,
+              ),
             if (s.employerVerified)
               VerifiedPartnerLabel(label: 'Verified • ${s.employerName}'),
             SoftPill(
@@ -471,13 +478,19 @@ class _ShiftDetailScreenState extends State<ShiftDetailScreen> {
                   ),
                 ),
 
-                // DraggableScrollableSheet at 0.3, 0.6, 0.9
+                const Positioned(
+                  right: 12,
+                  top: 12,
+                  child: OsmAttributionBadge(),
+                ),
+
+                // DraggableScrollableSheet at 0.25, 0.55, 0.92
                 DraggableScrollableSheet(
-                  initialChildSize: 0.6,
-                  minChildSize: 0.3,
-                  maxChildSize: 0.9,
+                  initialChildSize: 0.55,
+                  minChildSize: 0.25,
+                  maxChildSize: 0.92,
                   snap: true,
-                  snapSizes: const [0.3, 0.6, 0.9],
+                  snapSizes: const [0.25, 0.55, 0.92],
                   builder: (ctx, scrollCtrl) => Container(
                     decoration: const BoxDecoration(
                       color: Ez.surface,

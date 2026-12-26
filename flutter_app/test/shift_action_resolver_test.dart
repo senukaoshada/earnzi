@@ -266,6 +266,7 @@ void main() {
       final cancelled = resolveShiftAction(
         app: makeApp(status: 'cancelled'),
         role: ShiftActorRole.worker,
+        serverTime: DateTime(2026, 12, 26, 12, 0),
       );
       expect(cancelled.isException, isTrue);
       expect(cancelled.exceptionLabel, 'Cancelled');
@@ -273,6 +274,7 @@ void main() {
       final noShow = resolveShiftAction(
         app: makeApp(status: 'absent', attendanceStatus: 'absent'),
         role: ShiftActorRole.worker,
+        serverTime: DateTime(2026, 12, 26, 12, 0),
       );
       expect(noShow.isException, isTrue);
       expect(noShow.exceptionLabel, 'No-show');
@@ -284,6 +286,7 @@ void main() {
           earning: makeEarning(status: 'issue_reported'),
         ),
         role: ShiftActorRole.worker,
+        serverTime: DateTime(2026, 12, 26, 12, 0),
       );
       expect(disputed.isException, isTrue);
       expect(disputed.exceptionLabel, 'Disputed');
@@ -295,6 +298,7 @@ void main() {
       final s = resolveShiftAction(
         app: makeApp(status: 'pending', bookingSource: 'standby_pending'),
         role: ShiftActorRole.employer,
+        serverTime: DateTime(2026, 12, 26, 12, 0),
       );
       expect(s.employerPriority, 1);
       expect(s.primaryAction?.type, ShiftPrimaryActionType.acceptStandby);
@@ -304,6 +308,7 @@ void main() {
       final s = resolveShiftAction(
         app: makeApp(status: 'accepted', confirmationStatus: 'unconfirmed_risk'),
         role: ShiftActorRole.employer,
+        serverTime: DateTime(2026, 12, 26, 12, 0),
       );
       expect(s.employerPriority, 2);
       expect(s.primaryAction?.type, ShiftPrimaryActionType.requestStandby);
@@ -314,6 +319,7 @@ void main() {
       final s = resolveShiftAction(
         app: makeApp(status: 'accepted', attendanceStatus: 'check_in_pending'),
         role: ShiftActorRole.employer,
+        serverTime: DateTime(2026, 12, 26, 12, 0),
       );
       expect(s.employerPriority, 3);
       expect(s.primaryAction?.type, ShiftPrimaryActionType.approveCheckIn);
@@ -323,6 +329,7 @@ void main() {
       final s = resolveShiftAction(
         app: makeApp(status: 'accepted', attendanceStatus: 'check_out_pending'),
         role: ShiftActorRole.employer,
+        serverTime: DateTime(2026, 12, 26, 12, 0),
       );
       expect(s.employerPriority, 3);
       expect(s.primaryAction?.type, ShiftPrimaryActionType.approveHours);
@@ -333,6 +340,7 @@ void main() {
       final s = resolveShiftAction(
         app: makeApp(status: 'accepted', attendanceStatus: 'not_started'),
         role: ShiftActorRole.employer,
+        serverTime: DateTime(2026, 12, 26, 12, 0),
       );
       expect(s.employerPriority, 4);
       expect(s.primaryAction, isNull);
@@ -342,12 +350,13 @@ void main() {
       final s = resolveShiftAction(
         app: makeApp(status: 'pending'),
         role: ShiftActorRole.employer,
+        serverTime: DateTime(2026, 12, 26, 12, 0),
       );
       expect(s.employerPriority, 5);
       expect(s.primaryAction?.type, ShiftPrimaryActionType.acceptApplicant);
     });
 
-    test('Priority 6: Completed unpaid -> Mark as Paid', () {
+    test('Priority 3: Completed unpaid stays in group 3 -> Mark Paid · Rs. X', () {
       final s = resolveShiftAction(
         app: makeApp(
           status: 'completed',
@@ -355,9 +364,31 @@ void main() {
           earning: makeEarning(status: 'pending'),
         ),
         role: ShiftActorRole.employer,
+        serverTime: DateTime(2026, 12, 26, 12, 0),
       );
-      expect(s.employerPriority, 6);
+      expect(s.employerPriority, 3);
       expect(s.primaryAction?.type, ShiftPrimaryActionType.markAsPaid);
+      expect(s.primaryAction?.label, contains('Mark Paid'));
+    });
+
+    test('Employer marked paid awaiting worker confirmation shows Marked paid hint', () {
+      final s = resolveShiftAction(
+        app: makeApp(
+          status: 'completed',
+          attendanceStatus: 'completed',
+          earning: makeEarning(
+            status: 'paid',
+            paymentMethod: 'cash',
+            workerConfirmedAt: null,
+          ),
+        ),
+        role: ShiftActorRole.employer,
+        serverTime: DateTime(2026, 12, 26, 22, 30),
+      );
+      expect(s.stepIndex, 4);
+      expect(s.isPaid, isFalse);
+      expect(s.primaryAction, isNull);
+      expect(s.hint, contains('Marked paid'));
     });
 
     test('Priority 6: Paid -> None, Receipt & Book again', () {
@@ -372,11 +403,60 @@ void main() {
           ),
         ),
         role: ShiftActorRole.employer,
+        serverTime: DateTime(2026, 12, 26, 12, 0),
       );
       expect(s.employerPriority, 6);
       expect(s.isPaid, isTrue);
       expect(s.primaryAction, isNull);
       expect(s.subtleActions, containsAll([ShiftSubtleActionType.receipt, ShiftSubtleActionType.bookAgain]));
+    });
+  });
+
+  group('Ended shifts offer no live actions (Design Upgrade P0)', () {
+    // Reference shift ends 10:00 PM on 2026-12-26; "now" is the next day.
+    final afterEnd = DateTime(2026, 12, 27, 9, 0);
+
+    test('Worker: accepted but never started -> no primary action', () {
+      final s = resolveShiftAction(
+        app: makeApp(status: 'accepted', attendanceStatus: 'not_started'),
+        role: ShiftActorRole.worker,
+        serverTime: afterEnd,
+      );
+      expect(s.primaryAction, isNull);
+      expect(s.hint, 'This shift has ended.');
+    });
+
+    test('Employer: unconfirmed worker on ended shift -> no standby call', () {
+      final s = resolveShiftAction(
+        app: makeApp(status: 'accepted', confirmationStatus: 'unconfirmed_risk'),
+        role: ShiftActorRole.employer,
+        serverTime: afterEnd,
+      );
+      expect(s.primaryAction, isNull);
+      expect(s.employerPriority, 6);
+    });
+
+    test('Employer: pending applicant on ended shift -> cannot accept', () {
+      final s = resolveShiftAction(
+        app: makeApp(status: 'pending'),
+        role: ShiftActorRole.employer,
+        serverTime: afterEnd,
+      );
+      expect(s.primaryAction, isNull);
+      expect(s.hint, 'This shift has ended.');
+    });
+
+    test('Completed unpaid after end still allows Mark as Paid', () {
+      final s = resolveShiftAction(
+        app: makeApp(
+          status: 'completed',
+          attendanceStatus: 'completed',
+          earning: makeEarning(status: 'pending'),
+        ),
+        role: ShiftActorRole.employer,
+        serverTime: afterEnd,
+      );
+      expect(s.primaryAction?.type, ShiftPrimaryActionType.markAsPaid);
     });
   });
 }

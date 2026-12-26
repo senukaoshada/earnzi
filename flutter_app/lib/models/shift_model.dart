@@ -138,6 +138,43 @@ class ShiftModel {
     );
   }
 
+  /// Wall-clock time (on the shift date) for a text like '05:00 PM'.
+  DateTime? _clockOnShiftDate(String raw) {
+    final cleaned = raw.trim().toUpperCase();
+    final match = RegExp(r'^(\d{1,2}):(\d{2})(?:\s*(AM|PM))?$').firstMatch(cleaned);
+    if (match == null) return null;
+    int hour = int.tryParse(match.group(1)!) ?? 0;
+    final minute = int.tryParse(match.group(2)!) ?? 0;
+    final period = match.group(3);
+    if (period == 'PM' && hour < 12) hour += 12;
+    if (period == 'AM' && hour == 12) hour = 0;
+    return DateTime(shiftDate.year, shiftDate.month, shiftDate.day, hour, minute);
+  }
+
+  /// Best-effort local shift end (handles overnight shifts). Display hint only:
+  /// the backend (`expire_ended_shifts` + guards) is the source of truth.
+  DateTime? get endDateTime {
+    final end = _clockOnShiftDate(endTime);
+    if (end == null) return null;
+    final start = startDateTime;
+    if (start != null && !end.isAfter(start)) {
+      return end.add(const Duration(days: 1));
+    }
+    return end;
+  }
+
+  bool get hasEnded {
+    final end = endDateTime;
+    return end != null && DateTime.now().isAfter(end);
+  }
+
+  /// Past = retired by the server, or already over by the clock.
+  bool get isPastShift =>
+      status == 'completed' ||
+      status == 'cancelled' ||
+      status == 'hidden' ||
+      hasEnded;
+
   int? get minutesUntilStart {
     final start = startDateTime;
     if (start == null) return null;

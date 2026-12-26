@@ -17,43 +17,24 @@ class NotificationBellButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Stack(
-      clipBehavior: Clip.none,
-      children: [
-        IconButton(
-          tooltip: 'Notifications',
-          onPressed: onTap,
-          icon: const Icon(
-            Icons.notifications_none_rounded,
-            color: AppColors.textPrimary,
-          ),
+    return IconButton(
+      tooltip: 'Notifications',
+      constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+      onPressed: onTap,
+      icon: Badge(
+        isLabelVisible: unreadCount > 0,
+        backgroundColor: Ez.danger,
+        textColor: Colors.white,
+        offset: const Offset(6, -6),
+        label: Text(
+          unreadCount > 9 ? '9+' : '$unreadCount',
+          style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w800),
         ),
-        if (unreadCount > 0)
-          Positioned(
-            right: 6,
-            top: 6,
-            child: IgnorePointer(
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
-                decoration: BoxDecoration(
-                  color: AppColors.danger,
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: Colors.white, width: 1.5),
-                ),
-                constraints: const BoxConstraints(minWidth: 18),
-                child: Text(
-                  unreadCount > 9 ? '9+' : '$unreadCount',
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 10,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-              ),
-            ),
-          ),
-      ],
+        child: const Icon(
+          Icons.notifications_none_rounded,
+          color: AppColors.textPrimary,
+        ),
+      ),
     );
   }
 }

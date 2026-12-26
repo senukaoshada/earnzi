@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../models/shift_model.dart';
 import '../../models/user_profile.dart';
@@ -8,7 +9,6 @@ import '../../widgets/ez_components.dart';
 import '../../widgets/notifications_sheet.dart';
 import '../../widgets/trust_badges.dart';
 import '../../widgets/verified_badge.dart';
-import '../worker/verification_screen.dart';
 
 class EmployerShiftsScreen extends StatefulWidget {
   final UserProfile profile;
@@ -31,6 +31,7 @@ class EmployerShiftsScreen extends StatefulWidget {
 class _EmployerShiftsScreenState extends State<EmployerShiftsScreen> {
   List<ShiftModel> _shifts = [];
   bool _loading = true;
+  int _tabIndex = 1; // 0 = Needs you, 1 = Upcoming, 2 = Past
   RealtimeChannel? _appsChannel;
 
   @override
@@ -92,44 +93,143 @@ class _EmployerShiftsScreenState extends State<EmployerShiftsScreen> {
   }
 
   Future<void> _promptCancelShift(ShiftModel shift) async {
-    final ok = await showDialog<bool>(
+    const reasons = [
+      'Event or shift postponed',
+      'Covered internally',
+      'Wrong date, time, or pay',
+      'Other reason',
+    ];
+    String selectedReason = reasons.first;
+
+    final confirmed = await showModalBottomSheet<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-        title: const Text(
-          'Cancel This Shift?',
-          style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
-        ),
-        content: Text(
-          'Cancel "${shift.title}"?\n\nAll booked workers will be notified immediately. Workers will NOT receive any Reliability Score or Streak penalty.',
-          style: const TextStyle(fontSize: 13.5, height: 1.4),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Keep Shift'),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: AppColors.danger),
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Cancel Shift'),
-          ),
-        ],
+      isScrollControlled: true,
+      backgroundColor: Ez.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(Ez.rSheet)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) {
+          final booked = shift.slotsFilled;
+          final pending = shift.pendingApplicantCount;
+          final notifySummary = (booked == 0 && pending == 0)
+              ? 'No workers have booked or applied yet.'
+              : '${booked > 0 ? '$booked booked worker${booked == 1 ? '' : 's'}' : ''}'
+                  '${booked > 0 && pending > 0 ? ' and ' : ''}'
+                  '${pending > 0 ? '$pending pending applicant${pending == 1 ? '' : 's'}' : ''}'
+                  ' will be notified right away. Workers receive zero reliability penalty.';
+          return SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 36,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: Ez.divider,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  const Text(
+                    'Cancel this shift?',
+                    style: TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w800,
+                      color: Ez.ink,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    '“${shift.title}” · $notifySummary',
+                    style: const TextStyle(
+                      fontSize: 13,
+                      color: Ez.inkSecondary,
+                      height: 1.4,
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  const Text(
+                    'Why are you cancelling?',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: Ez.ink,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final r in reasons)
+                        ChoiceChip(
+                          label: Text(r),
+                          selected: selectedReason == r,
+                          selectedColor: Ez.tint,
+                          checkmarkColor: Ez.primaryDeep,
+                          labelStyle: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                            color: selectedReason == r ? Ez.primaryDeep : Ez.ink,
+                          ),
+                          onSelected: (_) {
+                            HapticFeedback.selectionClick();
+                            setSheetState(() => selectedReason = r);
+                          },
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 18),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton(
+                          onPressed: () => Navigator.pop(ctx, false),
+                          child: const Text('Keep Shift'),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: FilledButton(
+                          style: FilledButton.styleFrom(
+                            backgroundColor: Ez.danger,
+                          ),
+                          onPressed: () => Navigator.pop(ctx, true),
+                          child: const Text('Cancel Shift'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
       ),
     );
-    if (ok != true || !mounted) return;
+    if (confirmed != true || !mounted) return;
     try {
       await EarnziService.instance.employerCancelShift(shift.id);
+      HapticFeedback.mediumImpact();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Shift cancelled & workers notified (zero worker penalty).'),
+        SnackBar(
+          content: Text(
+            'Shift cancelled ($selectedReason). Workers notified with zero penalty.',
+          ),
           backgroundColor: AppColors.primaryDark,
           behavior: SnackBarBehavior.floating,
         ),
       );
       await _loadSilent();
     } catch (e) {
+      HapticFeedback.heavyImpact();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -141,10 +241,55 @@ class _EmployerShiftsScreenState extends State<EmployerShiftsScreen> {
     }
   }
 
+  bool _needsYou(ShiftModel s) =>
+      !s.isPastShift &&
+      (s.pendingApplicantCount > 0 ||
+          s.status == 'pending_approval' ||
+          s.standbyActive);
+
+  String _payWithUnit(ShiftModel s) {
+    if (s.payRateType.toLowerCase() == 'hourly') {
+      return '${Formatters.lkr(s.hourlyRate)} / hr';
+    }
+    return '${Formatters.lkr(s.payAmount)} / day';
+  }
+
+  String _contextualCtaLabel(ShiftModel s) {
+    if (s.isPastShift) return 'View Details';
+    if (s.pendingApplicantCount > 0) {
+      final n = s.pendingApplicantCount;
+      return 'Review $n Applicant${n == 1 ? '' : 's'}';
+    }
+    if (s.standbyActive) return 'Check Standby';
+    return 'Manage Attendance';
+  }
+
   @override
   Widget build(BuildContext context) {
+    final needsYouList = _shifts.where(_needsYou).toList();
+    final upcomingList = _shifts.where((s) => !s.isPastShift).toList();
+    final pastList = _shifts.where((s) => s.isPastShift).toList();
+
+    final visibleShifts = _tabIndex == 0
+        ? needsYouList
+        : (_tabIndex == 1 ? upcomingList : pastList);
+
+    final totalPendingApps = upcomingList.fold<int>(
+      0,
+      (sum, s) => sum + s.pendingApplicantCount,
+    );
+    final pendingAdmin =
+        upcomingList.where((s) => s.status == 'pending_approval').length;
+    final needsAttentionCount = totalPendingApps + pendingAdmin;
+    final ShiftModel? mostUrgentShift = needsYouList.isNotEmpty
+        ? needsYouList.firstWhere(
+            (s) => s.pendingApplicantCount > 0,
+            orElse: () => needsYouList.first,
+          )
+        : null;
+
     return Scaffold(
-      backgroundColor: AppColors.background,
+      backgroundColor: Ez.canvas,
       appBar: AppBar(
         title: const Text('Posted Shifts'),
         actions: [
@@ -173,427 +318,435 @@ class _EmployerShiftsScreenState extends State<EmployerShiftsScreen> {
                       ),
                     ],
                   )
-                : ListView.separated(
+                : ListView(
                     padding: const EdgeInsets.all(Ez.s16),
-                    itemCount: _shifts.length + 1,
-                    separatorBuilder: (_, __) => const SizedBox(height: Ez.s12),
-                    itemBuilder: (_, i) {
-                      if (i == 0) {
-                        final totalPendingApps = _shifts.fold<int>(
-                          0,
-                          (sum, s) => sum + s.pendingApplicantCount,
-                        );
-                        final pendingAdmin = _shifts
-                            .where((s) => s.status == 'pending_approval')
-                            .length;
-                        final needsAttention = totalPendingApps + pendingAdmin;
-                        if (needsAttention > 0) {
-                          final firstPendingShift = _shifts.firstWhere(
-                            (s) => s.pendingApplicantCount > 0,
-                            orElse: () => _shifts.first,
-                          );
-                          return InkWell(
-                            onTap: () =>
-                                widget.onOpenShift(firstPendingShift.id),
-                            borderRadius: BorderRadius.circular(Ez.rCard),
-                            child: Container(
-                              padding: const EdgeInsets.all(Ez.s16),
-                              decoration: BoxDecoration(
-                                gradient: Ez.attention,
-                                borderRadius: BorderRadius.circular(Ez.rCard),
-                                boxShadow: Ez.e2,
-                              ),
-                              child: Row(
-                                children: [
-                                  Container(
-                                    width: 40,
-                                    height: 40,
-                                    decoration: BoxDecoration(
-                                      color: Ez.glassTile(alpha: 0.18),
-                                      borderRadius: BorderRadius.circular(12),
-                                    ),
-                                    child: const Icon(
-                                      Icons.priority_high_rounded,
-                                      color: Colors.white,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 12),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        const Text(
-                                          'Needs Attention',
-                                          style: TextStyle(
-                                            fontSize: 15,
-                                            fontWeight: FontWeight.w800,
-                                            color: Colors.white,
-                                          ),
-                                        ),
-                                        const SizedBox(height: 2),
-                                        Text(
-                                          totalPendingApps > 0
-                                              ? '$totalPendingApps applicant${totalPendingApps == 1 ? '' : 's'} waiting for review'
-                                              : '$pendingAdmin shift${pendingAdmin == 1 ? '' : 's'} awaiting admin review',
-                                          style: TextStyle(
-                                            fontSize: 13,
-                                            color: Colors.white
-                                                .withValues(alpha: 0.92),
-                                            fontWeight: FontWeight.w600,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                  const Icon(
-                                    Icons.chevron_right_rounded,
-                                    color: Colors.white,
-                                  ),
-                                ],
-                              ),
-                            ),
-                          );
-                        }
-                        return Container(
-                          padding: const EdgeInsets.all(14),
+                    children: [
+                      // Coral Needs Attention banner (strictly hidden when empty)
+                      if (needsAttentionCount > 0 && mostUrgentShift != null) ...[
+                        Container(
+                          padding: const EdgeInsets.all(Ez.s16),
                           decoration: BoxDecoration(
-                            color: Ez.tint,
+                            gradient: Ez.attention,
                             borderRadius: BorderRadius.circular(Ez.rCard),
+                            boxShadow: Ez.e2,
                           ),
-                          child: const Row(
+                          child: Row(
                             children: [
-                              Icon(
-                                Icons.check_circle_outline_rounded,
-                                color: Ez.primaryDeep,
+                              Container(
+                                width: 40,
+                                height: 40,
+                                decoration: BoxDecoration(
+                                  color: Ez.glassTile(alpha: 0.18),
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                                child: const Icon(
+                                  Icons.priority_high_rounded,
+                                  color: Colors.white,
+                                ),
                               ),
-                              SizedBox(width: 10),
+                              const SizedBox(width: 12),
                               Expanded(
-                                child: Text(
-                                  'All shifts on track',
-                                  style: TextStyle(
-                                    fontSize: 14,
-                                    fontWeight: FontWeight.w700,
-                                    color: Ez.primaryDeep,
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      'Needs Attention ($needsAttentionCount)',
+                                      style: const TextStyle(
+                                        fontSize: 15,
+                                        fontWeight: FontWeight.w800,
+                                        color: Colors.white,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      totalPendingApps > 0
+                                          ? '$totalPendingApps applicant${totalPendingApps == 1 ? '' : 's'} waiting for review'
+                                          : '$pendingAdmin shift${pendingAdmin == 1 ? '' : 's'} awaiting admin review',
+                                      style: TextStyle(
+                                        fontSize: 12.5,
+                                        color: Colors.white
+                                            .withValues(alpha: 0.92),
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              FilledButton(
+                                onPressed: () =>
+                                    widget.onOpenShift(mostUrgentShift.id),
+                                style: FilledButton.styleFrom(
+                                  backgroundColor: Colors.white,
+                                  foregroundColor: Ez.coral,
+                                  minimumSize: const Size(0, 40),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 14,
+                                    vertical: 8,
                                   ),
                                 ),
+                                child: const Text('Review'),
                               ),
                             ],
                           ),
-                        );
-                      }
-                      final s = _shifts[i - 1];
-                      return InkWell(
-                        onTap: () => widget.onOpenShift(s.id),
-                        borderRadius: BorderRadius.circular(Ez.rCard),
-                        child: Container(
-                          padding: const EdgeInsets.all(Ez.s16),
+                        ),
+                        const SizedBox(height: Ez.s12),
+                      ],
+
+                      // 3 Tabs: Needs you | Upcoming | Past
+                      Row(
+                        children: [
+                          _ShiftFilterTab(
+                            label: 'Needs you',
+                            count: needsYouList.length,
+                            selected: _tabIndex == 0,
+                            highlight: needsYouList.isNotEmpty,
+                            onTap: () {
+                              HapticFeedback.selectionClick();
+                              setState(() => _tabIndex = 0);
+                            },
+                          ),
+                          const SizedBox(width: 8),
+                          _ShiftFilterTab(
+                            label: 'Upcoming',
+                            count: upcomingList.length,
+                            selected: _tabIndex == 1,
+                            onTap: () {
+                              HapticFeedback.selectionClick();
+                              setState(() => _tabIndex = 1);
+                            },
+                          ),
+                          const SizedBox(width: 8),
+                          _ShiftFilterTab(
+                            label: 'Past',
+                            count: pastList.length,
+                            selected: _tabIndex == 2,
+                            onTap: () {
+                              HapticFeedback.selectionClick();
+                              setState(() => _tabIndex = 2);
+                            },
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: Ez.s12),
+
+                      if (visibleShifts.isEmpty)
+                        Container(
                           decoration: BoxDecoration(
                             color: Ez.surface,
                             borderRadius: BorderRadius.circular(Ez.rCard),
                             border: Border.all(color: Ez.divider),
                             boxShadow: Ez.e1,
                           ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  EzCategoryTile(
-                                    category: s.category,
-                                    workMode: s.workMode,
-                                    size: 44,
-                                  ),
-                                  const SizedBox(width: 12),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          s.title,
-                                          style: EzText.cardTitle,
-                                        ),
-                                        const SizedBox(height: 2),
-                                        Text(
-                                          '${Formatters.shortDate(s.shiftDate)} • ${Formatters.cleanTimeText(s.startTime)} – ${Formatters.cleanTimeText(s.endTime)}',
-                                          style: const TextStyle(
-                                            fontSize: 12.5,
-                                            color: Ez.inkSecondary,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Column(
-                                    crossAxisAlignment: CrossAxisAlignment.end,
-                                    children: [
-                                      Text(
-                                        Formatters.lkr(s.payAmount),
-                                        softWrap: false,
-                                        style: EzText.moneyInline,
-                                      ),
-                                      const SizedBox(height: 4),
-                                      SoftPill(
-                                        text: s.status == 'pending_approval'
-                                            ? 'Pending Admin'
-                                            : s.status.toUpperCase(),
-                                        bgColor: s.status == 'pending_approval'
-                                            ? Ez.warningSoft
-                                            : Ez.tint,
-                                        textColor: s.status == 'pending_approval'
-                                            ? Ez.warningFg
-                                            : Ez.primaryDeep,
-                                      ),
-                                    ],
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 12),
-                              ClipRRect(
-                                borderRadius: BorderRadius.circular(5),
-                                child: LinearProgressIndicator(
-                                  value: s.fillProgress,
-                                  minHeight: 7,
-                                  backgroundColor: Ez.divider,
-                                  color: Ez.primary,
-                                ),
-                              ),
-                              const SizedBox(height: 8),
-                              Row(
-                                crossAxisAlignment: CrossAxisAlignment.center,
-                                children: [
-                                  Expanded(
-                                    child: Wrap(
-                                      spacing: 8,
-                                      runSpacing: 6,
-                                      crossAxisAlignment:
-                                          WrapCrossAlignment.center,
-                                      children: [
-                                        if (s.isInstantBook)
-                                          const InstantBookBadge(compact: true),
-                                        if (s.isPrivateFavorites)
-                                          const SoftPill(
-                                            text: 'Private • Favorites Only',
-                                            bgColor: Ez.tint,
-                                            textColor: Ez.indigo,
-                                          )
-                                        else if (s.isInFavoritesWindow)
-                                          SoftPill.urgent(
-                                            'Favorites First • ${s.favoritesWindowRemainingLabel}',
-                                          ),
-                                        if (s.standbyActive)
-                                          SoftPill(
-                                            text: s.standbySurgeBonus > 0
-                                                ? 'Standby (+${Formatters.lkr(s.standbySurgeBonus)})'
-                                                : 'Standby Active',
-                                            bgColor: Ez.warningSoft,
-                                            textColor: Ez.warningFg,
-                                            icon: Icons.bolt_rounded,
-                                          ),
-                                        Text(
-                                          '${s.slotsFilled}/${s.slotsTotal} Confirmed',
-                                          style: const TextStyle(
-                                            fontSize: 12.5,
-                                            fontWeight: FontWeight.w700,
-                                            color: Ez.primaryDeep,
-                                          ),
-                                        ),
-                                        Text(
-                                          '• ${s.appliedCount} Applied',
-                                          style: const TextStyle(
-                                            fontSize: 12.5,
-                                            fontWeight: FontWeight.w600,
-                                            color: Ez.inkSecondary,
-                                          ),
-                                        ),
-                                        if (s.pendingApplicantCount > 0)
-                                          SoftPill.urgent(
-                                            '${s.pendingApplicantCount} Pending',
-                                          ),
-                                      ],
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              if (s.status == 'open' || s.status == 'filled') ...[
-                                const SizedBox(height: 6),
-                                Row(
-                                  mainAxisAlignment: MainAxisAlignment.end,
-                                  children: [
-                                    if (s.status == 'open' &&
-                                        (s.isPrivateFavorites ||
-                                            s.isInFavoritesWindow)) ...[
-                                      TextButton.icon(
-                                        onPressed: () => _publishPublicNow(s),
-                                        style: TextButton.styleFrom(
-                                          foregroundColor: AppColors.primaryDark,
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 8,
-                                            vertical: 2,
-                                          ),
-                                          minimumSize: Size.zero,
-                                          tapTargetSize:
-                                              MaterialTapTargetSize.shrinkWrap,
-                                        ),
-                                        icon: const Icon(
-                                          Icons.public_rounded,
-                                          size: 14,
-                                        ),
-                                        label: const Text(
-                                          'Publish to Public Now',
-                                          style: TextStyle(
-                                            fontSize: 12,
-                                            fontWeight: FontWeight.w700,
-                                          ),
-                                        ),
-                                      ),
-                                      const SizedBox(width: 8),
-                                    ],
-                                    TextButton.icon(
-                                      onPressed: () => _promptCancelShift(s),
-                                      style: TextButton.styleFrom(
-                                        foregroundColor: AppColors.danger,
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 8,
-                                          vertical: 2,
-                                        ),
-                                        minimumSize: Size.zero,
-                                        tapTargetSize:
-                                            MaterialTapTargetSize.shrinkWrap,
-                                      ),
-                                      icon: const Icon(
-                                        Icons.cancel_outlined,
-                                        size: 14,
-                                      ),
-                                      label: const Text(
-                                        'Cancel Shift',
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.w700,
-                                        ),
-                                      ),
-                                    ),
-                                  ],
+                          child: EzEmptyState(
+                            icon: _tabIndex == 0
+                                ? Icons.check_circle_outline_rounded
+                                : Icons.event_note_outlined,
+                            headline: _tabIndex == 0
+                                ? 'Nothing needs you right now.'
+                                : (_tabIndex == 1
+                                    ? 'No upcoming shifts.'
+                                    : 'No past shifts yet.'),
+                            subtitle: _tabIndex == 0
+                                ? 'All applicants and active shifts are up to date.'
+                                : (_tabIndex == 1
+                                    ? 'Post a shift to start finding workers nearby.'
+                                    : 'Completed and ended shifts appear here for your records.'),
+                          ),
+                        )
+                      else
+                        ...visibleShifts.map(_buildShiftCard),
+                    ],
+                  ),
+      ),
+    );
+  }
+
+  Widget _buildShiftCard(ShiftModel s) {
+    final canManageLive =
+        (s.status == 'open' || s.status == 'filled') && !s.hasEnded;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: Ez.s12),
+      child: InkWell(
+        onTap: () => widget.onOpenShift(s.id),
+        borderRadius: BorderRadius.circular(Ez.rCard),
+        child: Container(
+          padding: const EdgeInsets.all(Ez.s16),
+          decoration: BoxDecoration(
+            color: Ez.surface,
+            borderRadius: BorderRadius.circular(Ez.rCard),
+            border: Border.all(color: Ez.divider),
+            boxShadow: Ez.e1,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  EzCategoryTile(
+                    category: s.category,
+                    workMode: s.workMode,
+                    size: 40,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          s.title,
+                          style: EzText.cardTitle,
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          '${s.venueName} · ${Formatters.shortDate(s.shiftDate)} · ${Formatters.cleanTimeText(s.startTime)} – ${Formatters.cleanTimeText(s.endTime)}',
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            color: Ez.inkSecondary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Text(
+                        _payWithUnit(s),
+                        softWrap: false,
+                        style: EzText.moneyInline.copyWith(fontSize: 15),
+                      ),
+                      const SizedBox(height: 4),
+                      EzStatusChip(
+                        status: s.status,
+                        hasEnded: s.hasEnded,
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              EzSegmentedSlotBar(
+                totalSlots: s.slotsTotal,
+                confirmedSlots: s.slotsFilled,
+                unconfirmedSlots: s.pendingApplicantCount,
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  if (s.isInstantBook) const InstantBookBadge(compact: true),
+                  if (!s.employerVerified)
+                    const SoftPill(
+                      text: 'Unverified employer',
+                      bgColor: Ez.warningSoft,
+                      textColor: Ez.warningFg,
+                      icon: Icons.info_outline_rounded,
+                    ),
+                  if (s.isPrivateFavorites)
+                    const SoftPill(
+                      text: 'Private · Favorites Only',
+                      bgColor: Ez.tint,
+                      textColor: Ez.indigo,
+                    )
+                  else if (s.isInFavoritesWindow)
+                    SoftPill.urgent(
+                      'Favorites First · ${s.favoritesWindowRemainingLabel}',
+                    ),
+                  if (s.standbyActive && !s.hasEnded)
+                    SoftPill(
+                      text: s.standbySurgeBonus > 0
+                          ? 'Standby (+${Formatters.lkr(s.standbySurgeBonus)})'
+                          : 'Standby Active',
+                      bgColor: Ez.warningSoft,
+                      textColor: Ez.warningFg,
+                      icon: Icons.bolt_rounded,
+                    ),
+                  Text(
+                    '${s.slotsFilled}/${s.slotsTotal} Booked',
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                      color: Ez.primaryDeep,
+                    ),
+                  ),
+                  Text(
+                    '· ${s.appliedCount} Applied',
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: Ez.inkSecondary,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: s.pendingApplicantCount > 0 && !s.isPastShift
+                        ? FilledButton(
+                            onPressed: () => widget.onOpenShift(s.id),
+                            style: FilledButton.styleFrom(
+                              minimumSize: const Size(0, 44),
+                            ),
+                            child: Text(_contextualCtaLabel(s)),
+                          )
+                        : OutlinedButton(
+                            onPressed: () => widget.onOpenShift(s.id),
+                            style: OutlinedButton.styleFrom(
+                              minimumSize: const Size(0, 44),
+                            ),
+                            child: Text(_contextualCtaLabel(s)),
+                          ),
+                  ),
+                  if (canManageLive) ...[
+                    const SizedBox(width: 6),
+                    PopupMenuButton<String>(
+                      tooltip: 'More actions',
+                      icon: const Icon(
+                        Icons.more_vert_rounded,
+                        size: 22,
+                        color: Ez.inkSecondary,
+                      ),
+                      onSelected: (value) {
+                        if (value == 'publish') {
+                          _publishPublicNow(s);
+                        } else if (value == 'cancel') {
+                          _promptCancelShift(s);
+                        }
+                      },
+                      itemBuilder: (_) => [
+                        if (s.status == 'open' &&
+                            (s.isPrivateFavorites || s.isInFavoritesWindow))
+                          const PopupMenuItem<String>(
+                            value: 'publish',
+                            child: Row(
+                              children: [
+                                Icon(Icons.public_rounded,
+                                    size: 18, color: Ez.primaryDeep),
+                                SizedBox(width: 8),
+                                Text(
+                                  'Publish to Public Now',
+                                  style: TextStyle(fontWeight: FontWeight.w600),
                                 ),
                               ],
+                            ),
+                          ),
+                        const PopupMenuItem<String>(
+                          value: 'cancel',
+                          child: Row(
+                            children: [
+                              Icon(Icons.cancel_outlined,
+                                  size: 18, color: Ez.danger),
+                              SizedBox(width: 8),
+                              Text(
+                                'Cancel shift',
+                                style: TextStyle(
+                                  color: Ez.danger,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
                             ],
                           ),
                         ),
-                      );
-                    },
-                  ),
+                      ],
+                    ),
+                  ],
+                ],
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
 }
 
-class EmployerProfileScreen extends StatelessWidget {
-  final UserProfile profile;
-  final VoidCallback onProfileChanged;
-  final VoidCallback onSignOut;
-  final VoidCallback? onSwitchDemoRole;
+class _ShiftFilterTab extends StatelessWidget {
+  final String label;
+  final int count;
+  final bool selected;
+  final bool highlight;
+  final VoidCallback onTap;
 
-  const EmployerProfileScreen({
-    super.key,
-    required this.profile,
-    required this.onProfileChanged,
-    required this.onSignOut,
-    this.onSwitchDemoRole,
+  const _ShiftFilterTab({
+    required this.label,
+    required this.count,
+    required this.selected,
+    this.highlight = false,
+    required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: AppColors.background,
-      appBar: AppBar(title: const Text('Employer Profile')),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          Container(
-            padding: const EdgeInsets.all(20),
-            decoration: BoxDecoration(
-              color: AppColors.surface,
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: AppColors.border),
+    final bg = selected
+        ? Ez.primary
+        : (highlight ? Ez.warningSoft : Ez.surface);
+    final fg = selected
+        ? Colors.white
+        : (highlight ? Ez.warningFg : Ez.inkSecondary);
+    return Expanded(
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(Ez.rControl),
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 42),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: BorderRadius.circular(Ez.rControl),
+            border: Border.all(
+              color: selected
+                  ? Ez.primary
+                  : (highlight ? const Color(0xFFFCD34D) : Ez.divider),
             ),
-            child: Column(
-              children: [
-                CircleAvatar(
-                  radius: 38,
-                  backgroundColor: AppColors.primarySoft,
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    color: fg,
+                  ),
+                ),
+              ),
+              if (count > 0) ...[
+                const SizedBox(width: 5),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                  decoration: BoxDecoration(
+                    color: selected
+                        ? Colors.white.withValues(alpha: 0.22)
+                        : (highlight
+                            ? Ez.coral.withValues(alpha: 0.14)
+                            : Ez.tint),
+                    borderRadius: BorderRadius.circular(Ez.rChip),
+                  ),
                   child: Text(
-                    profile.fullName.isNotEmpty
-                        ? profile.fullName[0].toUpperCase()
-                        : 'E',
-                    style: const TextStyle(
-                      fontSize: 28,
+                    '$count',
+                    style: TextStyle(
+                      fontSize: 11,
                       fontWeight: FontWeight.w800,
-                      color: AppColors.primaryDark,
+                      color: selected ? Colors.white : fg,
+                      fontFeatures: EzText.tabular,
                     ),
                   ),
                 ),
-                const SizedBox(height: 10),
-                Text(
-                  profile.businessName?.isNotEmpty == true
-                      ? profile.businessName!
-                      : profile.fullName,
-                  style: const TextStyle(
-                      fontSize: 19, fontWeight: FontWeight.w800),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  '${profile.city} • ${profile.phone}',
-                  style: const TextStyle(color: AppColors.textSecondary),
-                ),
-                const SizedBox(height: 8),
-                if (profile.isVerified)
-                  const VerifiedPartnerLabel(label: 'Verified Employer')
-                else
-                  SoftPill.urgent(
-                    profile.verificationStatus == 'pending'
-                        ? 'Verification Pending'
-                        : 'Not Verified Yet',
-                  ),
               ],
-            ),
+            ],
           ),
-          const SizedBox(height: 14),
-          if (!profile.isVerified)
-            ElevatedButton.icon(
-              onPressed: () async {
-                await Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (_) => VerificationScreen(profile: profile),
-                  ),
-                );
-                onProfileChanged();
-              },
-              icon: const Icon(Icons.verified_user_outlined),
-              label: const Text('Verify NIC / Business to Post Instantly'),
-            ),
-          if (onSwitchDemoRole != null) ...[
-            const SizedBox(height: 10),
-            OutlinedButton.icon(
-              onPressed: onSwitchDemoRole,
-              icon: const Icon(Icons.swap_horiz_rounded),
-              label: const Text('Switch to Worker Preview'),
-            ),
-          ],
-          const SizedBox(height: 10),
-          OutlinedButton.icon(
-            onPressed: () async {
-              await EarnziService.instance.signOut();
-              onSignOut();
-            },
-            icon: const Icon(Icons.logout_rounded, color: AppColors.danger),
-            label: const Text('Sign Out',
-                style: TextStyle(color: AppColors.danger)),
-          ),
-        ],
+        ),
       ),
     );
   }
