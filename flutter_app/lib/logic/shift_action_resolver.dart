@@ -456,9 +456,7 @@ ShiftActionState resolveShiftAction({
         semanticLabel: buildSemantics(3, label),
       );
     }
-    final endLabel = endDt != null
-        ? Formatters.clockTime(endDt)
-        : (shift != null ? Formatters.cleanTimeText(shift.endTime) : 'shift end');
+    final endLabel = Formatters.clockTime(endDt);
     return ShiftActionState(
       stepIndex: 3,
       isRemote: isRemote,
