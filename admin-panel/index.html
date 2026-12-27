@@ -1269,7 +1269,7 @@
 
     function renderConfig(rows) {
       const map = Object.fromEntries(rows.map(r => [r.key, r.value]));
-      document.getElementById('cfgVersion').value = map.latest_android_version || '1.0.13';
+      document.getElementById('cfgVersion').value = map.latest_android_version || '1.0.14';
       document.getElementById('cfgApkUrl').value = map.apk_download_url || '';
       document.getElementById('cfgSha256').value = map.apk_sha256 || '';
       document.getElementById('cfgForce').value = map.force_update || 'false';

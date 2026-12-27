@@ -1,3 +1,4 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:earnzi/logic/shift_action_resolver.dart';
 import 'package:earnzi/main.dart' show compareSemver;
@@ -5,6 +6,7 @@ import 'package:earnzi/models/application_model.dart';
 import 'package:earnzi/models/earning_model.dart';
 import 'package:earnzi/models/shift_model.dart';
 import 'package:earnzi/services/place_search_service.dart';
+import 'package:earnzi/widgets/shift_card.dart';
 
 void main() {
   group('Semver APK Update Comparison', () {
@@ -191,6 +193,61 @@ void main() {
         PlaceSearchService.isInSriLanka(double.nan, 79.86, countryCode: 'LK'),
         isFalse,
       );
+    });
+  });
+
+  group('Map Bottom-Sheet ShiftCard Tap', () {
+    testWidgets('tapping ShiftCard inside DraggableScrollableSheet triggers onTap',
+        (tester) async {
+      bool opened = false;
+      final shift = ShiftModel(
+        id: 'sh-map-1',
+        employerId: 'emp-1',
+        title: 'Cafe Barista - Colombo',
+        category: 'Cafe',
+        workMode: 'physical',
+        venueName: 'Bean Cafe',
+        city: 'Colombo',
+        shiftDate: DateTime(2026, 12, 28),
+        startTime: '08:00 AM',
+        endTime: '04:00 PM',
+        durationHours: 8,
+        payAmount: 3500,
+        hourlyRate: 438,
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Stack(
+              children: [
+                DraggableScrollableSheet(
+                  initialChildSize: 0.5,
+                  minChildSize: 0.2,
+                  maxChildSize: 0.9,
+                  builder: (_, ctrl) => Material(
+                    child: ListView(
+                      controller: ctrl,
+                      children: [
+                        ShiftCard(
+                          shift: shift,
+                          onTap: () => opened = true,
+                          onApply: () {},
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Cafe Barista - Colombo'));
+      await tester.pumpAndSettle();
+      expect(opened, isTrue);
     });
   });
 }

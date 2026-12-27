@@ -396,13 +396,13 @@ class _ShiftMapViewState extends State<ShiftMapView> {
               snap: true,
               snapSizes: const [0.14, 0.45, 0.90],
               builder: (context, scrollController) {
-                return Container(
-                  decoration: const BoxDecoration(
-                    color: Ez.surface,
-                    borderRadius:
-                        BorderRadius.vertical(top: Radius.circular(Ez.rHero)),
-                    boxShadow: Ez.e3,
-                  ),
+                return Material(
+                  color: Ez.surface,
+                  elevation: 8,
+                  shadowColor: Colors.black26,
+                  borderRadius:
+                      const BorderRadius.vertical(top: Radius.circular(Ez.rHero)),
+                  clipBehavior: Clip.antiAlias,
                   child: ListView(
                     controller: scrollController,
                     padding: const EdgeInsets.fromLTRB(16, 10, 16, 24),
