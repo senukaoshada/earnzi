@@ -28,6 +28,7 @@ class ApplicantsScreen extends StatefulWidget {
   final int initialTab; // 0 = Shift Attendance & Applicants, 1 = Favorite Crew
   final bool crewOnly; // true = standalone "My Crew" tab (no shift dashboard)
   final String? initialShiftId;
+  final int shiftSelectionNonce;
   final int unreadNotifications;
   final VoidCallback? onOpenNotifications;
 
@@ -36,6 +37,7 @@ class ApplicantsScreen extends StatefulWidget {
     this.initialTab = 0,
     this.crewOnly = false,
     this.initialShiftId,
+    this.shiftSelectionNonce = 0,
     this.unreadNotifications = 0,
     this.onOpenNotifications,
   });
@@ -48,6 +50,8 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
   late int _tabIndex;
   List<ShiftModel> _shifts = [];
   ShiftModel? _activeShift;
+  String? _pendingShiftId;
+  int _fetchSeq = 0;
   List<ApplicationModel> _applicants = [];
   List<UserProfile> _favoriteCrew = [];
   Map<String, EarningTrustInfo> _trustByAppId = {};
@@ -65,6 +69,7 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
   void initState() {
     super.initState();
     _tabIndex = widget.initialTab;
+    _pendingShiftId = widget.initialShiftId;
     _load();
     _shiftsChannel = EarnziService.instance.subscribeToShiftsRealtime((row) {
       if (!mounted) return;
@@ -80,7 +85,8 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
   void didUpdateWidget(covariant ApplicantsScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.initialShiftId != null &&
-        widget.initialShiftId != oldWidget.initialShiftId) {
+        (widget.initialShiftId != oldWidget.initialShiftId ||
+            widget.shiftSelectionNonce != oldWidget.shiftSelectionNonce)) {
       _selectShiftById(widget.initialShiftId!);
     }
   }
@@ -113,11 +119,12 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
   }
 
   Future<void> _selectShiftById(String shiftId) async {
+    _pendingShiftId = shiftId;
     final match = _shifts.where((s) => s.id == shiftId).toList();
     if (match.isNotEmpty) {
       setState(() => _activeShift = match.first);
-      await _load();
     }
+    await _load();
   }
 
   Future<void> _load() async {
@@ -130,23 +137,21 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
   }
 
   Future<void> _fetchData() async {
+    final seq = ++_fetchSeq;
     try {
       final shifts = await EarnziService.instance.fetchEmployerShifts();
       final favs = await EarnziService.instance.fetchFavoriteCrew();
-      ShiftModel? selected = _activeShift;
-      if (selected == null && widget.initialShiftId != null && shifts.isNotEmpty) {
-        selected = shifts.firstWhere(
-          (s) => s.id == widget.initialShiftId,
-          orElse: () => shifts.first,
-        );
-      } else if (selected == null && shifts.isNotEmpty) {
+      if (!mounted || seq != _fetchSeq) return;
+
+      ShiftModel? selected;
+      final desiredId = _pendingShiftId ?? _activeShift?.id ?? widget.initialShiftId;
+      if (desiredId != null && shifts.isNotEmpty) {
+        final match = shifts.where((s) => s.id == desiredId).toList();
+        selected = match.isNotEmpty ? match.first : shifts.first;
+      } else if (shifts.isNotEmpty) {
         selected = shifts.first;
-      } else if (selected != null && shifts.isNotEmpty) {
-        selected = shifts.firstWhere(
-          (s) => s.id == selected!.id,
-          orElse: () => shifts.first,
-        );
       }
+      _pendingShiftId = null;
 
       _syncAppsSubscription(selected?.id);
 
@@ -161,7 +166,7 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
           ? await EarnziService.instance.fetchEarningTrustInfo(earnedAppIds)
           : <String, EarningTrustInfo>{};
 
-      if (!mounted) return;
+      if (!mounted || seq != _fetchSeq) return;
       setState(() {
         _shifts = shifts;
         _activeShift = selected;
@@ -171,7 +176,7 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
         _loading = false;
       });
     } catch (_) {
-      if (mounted) setState(() => _loading = false);
+      if (mounted && seq == _fetchSeq) setState(() => _loading = false);
     }
   }
 
@@ -1178,7 +1183,9 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
               ? SnackBarAction(
                   label: 'Call Standby',
                   textColor: const Color(0xFFFDE68A),
-                  onPressed: () => _openStandbySheet(shift),
+                  onPressed: () {
+                    if (mounted) _openStandbySheet(shift);
+                  },
                 )
               : null,
         ),
@@ -1256,23 +1263,20 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
     final unconfirmedRiskApps = bookedCrew
         .where((a) => a.isNotStarted && a.isUnconfirmedRisk)
         .toList();
-    final activeBookedCrew = bookedCrew
-        .where(
-          (a) =>
-              (!a.isCompleted && !a.isAbsent) ||
-              (a.isCompleted &&
-                  (a.earning == null ||
-                      a.earning!.isPending ||
-                      a.earning!.isIssueReported)),
-        )
-        .toList();
-    final completedOrPastCrew = bookedCrew
-        .where(
-          (a) =>
-              a.isAbsent ||
-              (a.isCompleted && a.earning?.isPaid == true),
-        )
-        .toList();
+    bool isFullySettled(ApplicationModel a) {
+      if (a.isAbsent) return true;
+      if (!a.isCompleted) return false;
+      final e = a.earning;
+      if (e == null || !e.isPaid) return false;
+      final trust = _trustByAppId[a.id];
+      if (trust?.timesDisputed == true) return false;
+      return e.isPaymentConfirmed || trust?.paymentConfirmed == true;
+    }
+
+    final activeBookedCrew =
+        bookedCrew.where((a) => !isFullySettled(a)).toList();
+    final completedOrPastCrew =
+        bookedCrew.where(isFullySettled).toList();
     final unpaidDueCount = pendingPayoutApps.length + issueReportedApps.length;
     final attentionCount = standbyResponses.length +
         unconfirmedRiskApps.length +
@@ -1815,15 +1819,6 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
                               style: EzText.cardTitle.copyWith(fontSize: 15),
                             ),
                           ),
-                          if (unpaidDueCount > 0) ...[
-                            SoftPill(
-                              text:
-                                  '$unpaidDueCount payment${unpaidDueCount == 1 ? '' : 's'} due',
-                              bgColor: Ez.warningSoft,
-                              textColor: Ez.warningFg,
-                            ),
-                            const SizedBox(width: 6),
-                          ],
                           Icon(
                             _completedExpanded
                                 ? Icons.keyboard_arrow_up_rounded
@@ -2108,7 +2103,7 @@ class _ApplicantsScreenState extends State<ApplicantsScreen> {
           children: [
             ShiftPathStepper.fromState(
               resolveShiftAction(
-                app: app,
+                app: app.shift != null ? app : app.copyWith(shift: _activeShift),
                 role: ShiftActorRole.employer,
               ),
             ),

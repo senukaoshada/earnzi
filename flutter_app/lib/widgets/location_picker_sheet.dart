@@ -547,6 +547,12 @@ class _OsmPinDropScreenState extends State<_OsmPinDropScreen> {
   }
 
   @override
+  void dispose() {
+    _mapCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: Text(widget.title)),

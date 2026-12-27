@@ -16,41 +16,52 @@ class VoiceNotePlaybackCoordinator extends ChangeNotifier {
   bool _isLoading = false;
   bool _isPlaying = false;
   bool _completed = false;
+  bool _disposed = false;
   Duration _position = Duration.zero;
   Duration _duration = Duration.zero;
   String? _errorMessageId;
 
+  void _safeNotify() {
+    if (!_disposed) {
+      notifyListeners();
+    }
+  }
+
   VoiceNotePlaybackCoordinator() {
     _subs.add(
       _player.onPlayerStateChanged.listen((state) {
+        if (_disposed) return;
         _isPlaying = state == PlayerState.playing;
         if (state == PlayerState.playing) {
           _isLoading = false;
           _completed = false;
         }
-        notifyListeners();
+        _safeNotify();
       }),
     );
     _subs.add(
       _player.onPositionChanged.listen((pos) {
+        if (_disposed) return;
         _position = pos;
-        notifyListeners();
+        _safeNotify();
       }),
     );
     _subs.add(
       _player.onDurationChanged.listen((dur) {
+        if (_disposed) return;
         if (dur > Duration.zero) {
           _duration = dur;
-          notifyListeners();
+          _safeNotify();
         }
       }),
     );
     _subs.add(
       _player.onPlayerComplete.listen((_) {
+        if (_disposed) return;
         _isPlaying = false;
         _completed = true;
         _position = Duration.zero;
-        notifyListeners();
+        _safeNotify();
       }),
     );
   }
@@ -63,10 +74,12 @@ class VoiceNotePlaybackCoordinator extends ChangeNotifier {
   String? get errorMessageId => _errorMessageId;
 
   Future<void> togglePlay(ShiftMessage msg) async {
-    if (!msg.hasPlayableAudio) return;
+    if (_disposed || !msg.hasPlayableAudio) return;
+
+    final isRetry = _errorMessageId == msg.id;
 
     // Toggle pause / resume on the currently active voice note
-    if (_activeMessageId == msg.id && !_isLoading && _errorMessageId != msg.id) {
+    if (_activeMessageId == msg.id && !_isLoading && !isRetry) {
       if (_isPlaying) {
         await _player.pause();
         return;
@@ -90,39 +103,52 @@ class VoiceNotePlaybackCoordinator extends ChangeNotifier {
     _errorMessageId = null;
     _position = Duration.zero;
     _duration = Duration(seconds: (msg.audioDurationSec ?? 1).clamp(1, 60));
-    notifyListeners();
+    _safeNotify();
 
     try {
       await _player.stop();
-      final signedUrl =
-          await EarnziService.instance.getVoiceNoteSignedUrl(msg.audioPath!);
-      if (_activeMessageId != targetId) return; // User switched tracks while loading
-      await _player.play(UrlSource(signedUrl));
+      if (_disposed || _activeMessageId != targetId) return;
+      final signedUrl = await EarnziService.instance.getVoiceNoteSignedUrl(
+        msg.audioPath!,
+        forceRefresh: isRetry,
+      );
+      if (_disposed || _activeMessageId != targetId) return;
+      await _player.play(
+        UrlSource(signedUrl, mimeType: msg.audioMime),
+      );
     } catch (_) {
-      if (_activeMessageId == targetId) {
+      EarnziService.instance.evictVoiceNoteSignedUrl(msg.audioPath!);
+      if (!_disposed && _activeMessageId == targetId) {
         _isLoading = false;
         _isPlaying = false;
         _errorMessageId = targetId;
-        notifyListeners();
+        _safeNotify();
       }
     }
   }
 
-  Future<void> seek(ShiftMessage msg, Duration target) async {
-    if (_activeMessageId != msg.id || _isLoading) return;
+  void previewSeek(ShiftMessage msg, Duration target) {
+    if (_disposed || _activeMessageId != msg.id || _isLoading) return;
     _position = target;
-    notifyListeners();
+    _safeNotify();
+  }
+
+  Future<void> seek(ShiftMessage msg, Duration target) async {
+    if (_disposed || _activeMessageId != msg.id || _isLoading) return;
+    _position = target;
+    _safeNotify();
     try {
       await _player.seek(target);
     } catch (_) {}
   }
 
   Future<void> stopAll() async {
+    if (_disposed) return;
     _isLoading = false;
     _isPlaying = false;
     _position = Duration.zero;
     _activeMessageId = null;
-    notifyListeners();
+    _safeNotify();
     try {
       await _player.stop();
     } catch (_) {}
@@ -130,6 +156,8 @@ class VoiceNotePlaybackCoordinator extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
+    _activeMessageId = null;
     for (final s in _subs) {
       s.cancel();
     }
@@ -248,6 +276,12 @@ class VoiceNoteBubble extends StatelessWidget {
                         max: maxMs.toDouble(),
                         value: currentMs.toDouble(),
                         onChanged: isActive
+                            ? (v) => coordinator.previewSeek(
+                                  message,
+                                  Duration(milliseconds: v.round()),
+                                )
+                            : null,
+                        onChangeEnd: isActive
                             ? (v) => coordinator.seek(
                                   message,
                                   Duration(milliseconds: v.round()),

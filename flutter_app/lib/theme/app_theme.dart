@@ -225,11 +225,12 @@ class Formatters {
   static const _weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
   static String shortDate(DateTime date) {
+    final local = date.toLocal();
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
-    final d = DateTime(date.year, date.month, date.day);
+    final d = DateTime(local.year, local.month, local.day);
     final diff = d.difference(today).inDays;
-    final label = '${date.day}\u00A0${_months[date.month - 1]}';
+    final label = '${local.day}\u00A0${_months[local.month - 1]}';
     if (diff == 0) return 'Today, $label';
     if (diff == 1) return 'Tomorrow, $label';
     return label;
@@ -237,17 +238,20 @@ class Formatters {
 
   /// E.g., "Fri 25 Dec"
   static String weekdayShortDate(DateTime date) {
-    final wd = _weekdays[(date.weekday - 1).clamp(0, 6)];
-    return '$wd ${date.day}\u00A0${_months[date.month - 1]}';
+    final local = date.toLocal();
+    final wd = _weekdays[(local.weekday - 1).clamp(0, 6)];
+    return '$wd ${local.day}\u00A0${_months[local.month - 1]}';
   }
 
   static String monthYear(DateTime date) {
-    return '${_months[date.month - 1]} ${date.year}';
+    final local = date.toLocal();
+    return '${_months[local.month - 1]} ${local.year}';
   }
 
   /// E.g., "December 2026"
   static String fullMonthYear(DateTime date) {
-    return '${_fullMonths[date.month - 1]} ${date.year}';
+    final local = date.toLocal();
+    return '${_fullMonths[local.month - 1]} ${local.year}';
   }
 
   static String clockTime(DateTime dt) {

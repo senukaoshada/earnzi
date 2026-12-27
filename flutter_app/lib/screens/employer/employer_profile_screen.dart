@@ -93,7 +93,7 @@ class _EmployerProfileScreenState extends State<EmployerProfileScreen> {
         builder: (_) => VerificationScreen(profile: widget.profile),
       ),
     );
-    widget.onProfileChanged();
+    if (mounted) widget.onProfileChanged();
   }
 
   Future<void> _pickLanguage() async {
@@ -120,7 +120,7 @@ class _EmployerProfileScreenState extends State<EmployerProfileScreen> {
                 ListTile(
                   contentPadding: EdgeInsets.zero,
                   title: Text(
-                    lang,
+                    lang == 'English' ? lang : '$lang (Coming soon)',
                     style: const TextStyle(fontWeight: FontWeight.w600),
                   ),
                   trailing: _language == lang
@@ -393,7 +393,7 @@ class _EmployerProfileScreenState extends State<EmployerProfileScreen> {
                         ),
                         const SizedBox(height: 12),
                         _ChecklistRow(
-                          label: hasPhone ? 'Phone verified' : 'Phone number',
+                          label: hasPhone ? 'Phone added' : 'Phone number',
                           status: hasPhone ? '' : 'Missing',
                           done: hasPhone,
                         ),
@@ -533,8 +533,22 @@ class _EmployerProfileScreenState extends State<EmployerProfileScreen> {
                   Center(
                     child: TextButton.icon(
                       onPressed: () async {
-                        await EarnziService.instance.signOut();
-                        widget.onSignOut();
+                        try {
+                          await EarnziService.instance.signOut();
+                          if (mounted) widget.onSignOut();
+                        } catch (e) {
+                          if (mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  e.toString().replaceFirst('Exception: ', ''),
+                                ),
+                                backgroundColor: Ez.danger,
+                                behavior: SnackBarBehavior.floating,
+                              ),
+                            );
+                          }
+                        }
                       },
                       style: TextButton.styleFrom(
                         foregroundColor: Ez.danger,

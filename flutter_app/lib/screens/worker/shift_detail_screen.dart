@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../models/shift_model.dart';
 import '../../models/user_profile.dart';
 import '../../services/map_launcher_service.dart';
@@ -44,6 +45,7 @@ class _ShiftDetailScreenState extends State<ShiftDetailScreen> {
   late bool _applied;
   bool _saved = false;
   bool _submitting = false;
+  RealtimeChannel? _shiftChannel;
 
   @override
   void initState() {
@@ -51,6 +53,26 @@ class _ShiftDetailScreenState extends State<ShiftDetailScreen> {
     _shift = widget.shift;
     _applied = widget.alreadyApplied;
     _saved = EarnziService.instance.isShiftSaved(_shift.id);
+    _shiftChannel = EarnziService.instance.subscribeToShiftsRealtime((row) {
+      if (!mounted) return;
+      if (row['id']?.toString() != _shift.id) return;
+      final newFilled = (row['slots_filled'] as num?)?.toInt();
+      final newTotal = (row['slots_total'] as num?)?.toInt();
+      final newStatus = row['status']?.toString();
+      setState(() {
+        _shift = _shift.copyWith(
+          slotsFilled: newFilled ?? _shift.slotsFilled,
+          slotsTotal: newTotal ?? _shift.slotsTotal,
+          status: newStatus ?? _shift.status,
+        );
+      });
+    });
+  }
+
+  @override
+  void dispose() {
+    EarnziService.instance.unsubscribeChannel(_shiftChannel);
+    super.dispose();
   }
 
   Future<void> _promptGuestAuth() async {
@@ -69,11 +91,16 @@ class _ShiftDetailScreenState extends State<ShiftDetailScreen> {
         Navigator.of(context).popUntil((route) => route.isFirst);
         widget.onAuthenticated?.call(profile);
       },
+      onGoogleOAuthStarted: () {
+        if (mounted) {
+          Navigator.of(context).popUntil((route) => route.isFirst);
+        }
+      },
     );
   }
 
   Future<void> _apply() async {
-    if (widget.isGuest || !EarnziService.instance.isLoggedIn) {
+    if (!EarnziService.instance.isLoggedIn) {
       await _promptGuestAuth();
       return;
     }
@@ -120,6 +147,13 @@ class _ShiftDetailScreenState extends State<ShiftDetailScreen> {
       Navigator.pop(context, true);
     } catch (e) {
       HapticFeedback.vibrate();
+      // Refresh shift state in case another worker took the last slot
+      try {
+        final refreshed = await EarnziService.instance.fetchShiftById(_shift.id);
+        if (refreshed != null && mounted) {
+          setState(() => _shift = refreshed);
+        }
+      } catch (_) {}
       if (!mounted) return;
       setState(() => _submitting = false);
       ScaffoldMessenger.of(context).showSnackBar(
@@ -170,20 +204,34 @@ class _ShiftDetailScreenState extends State<ShiftDetailScreen> {
           FilledButton(
             style: FilledButton.styleFrom(backgroundColor: Ez.danger),
             onPressed: () async {
-              if (reasonCtrl.text.trim().isEmpty) return;
+              final reason = reasonCtrl.text.trim();
+              if (reason.isEmpty) return;
               Navigator.pop(ctx);
-              await EarnziService.instance
-                  .reportShift(_shift.id, reasonCtrl.text);
-              if (mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text(
-                      'Report submitted. Thank you for keeping EarnZI safe.',
+              try {
+                await EarnziService.instance.reportShift(_shift.id, reason);
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text(
+                        'Report submitted. Thank you for keeping EarnZI safe.',
+                      ),
+                      backgroundColor: Ez.primaryDeep,
+                      behavior: SnackBarBehavior.floating,
                     ),
-                    backgroundColor: Ez.primaryDeep,
-                    behavior: SnackBarBehavior.floating,
-                  ),
-                );
+                  );
+                }
+              } catch (e) {
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text(
+                        e.toString().replaceFirst('Exception: ', ''),
+                      ),
+                      backgroundColor: Ez.danger,
+                      behavior: SnackBarBehavior.floating,
+                    ),
+                  );
+                }
               }
             },
             child: const Text('Submit Report'),
@@ -429,12 +477,28 @@ class _ShiftDetailScreenState extends State<ShiftDetailScreen> {
           IconButton(
             tooltip: 'Save shift',
             onPressed: () async {
-              if (widget.isGuest || !EarnziService.instance.isLoggedIn) {
+              if (!EarnziService.instance.isLoggedIn) {
                 await _promptGuestAuth();
                 return;
               }
-              await EarnziService.instance.toggleSaveShift(s.id);
-              if (mounted) setState(() => _saved = !_saved);
+              try {
+                await EarnziService.instance.toggleSaveShift(s.id);
+                if (mounted) {
+                  setState(() => _saved = EarnziService.instance.isShiftSaved(s.id));
+                }
+              } catch (e) {
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text(
+                        e.toString().replaceFirst('Exception: ', ''),
+                      ),
+                      backgroundColor: Ez.danger,
+                      behavior: SnackBarBehavior.floating,
+                    ),
+                  );
+                }
+              }
             },
             icon: Icon(
               _saved ? Icons.bookmark_rounded : Icons.bookmark_border_rounded,

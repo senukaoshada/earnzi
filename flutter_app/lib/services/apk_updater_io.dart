@@ -11,10 +11,17 @@ Future<void> downloadAndInstallApk({
   required String url,
   required ApkDownloadProgress onProgress,
 }) async {
+  final uri = Uri.tryParse(url.trim());
+  if (uri == null || uri.scheme != 'https') {
+    throw Exception('Invalid APK update URL. Please use Browser Download.');
+  }
+
   final client = http.Client();
+  File? apkFile;
   try {
-    final request = http.Request('GET', Uri.parse(url));
-    final response = await client.send(request);
+    final request = http.Request('GET', uri);
+    final response =
+        await client.send(request).timeout(const Duration(seconds: 25));
 
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw Exception(
@@ -24,7 +31,7 @@ Future<void> downloadAndInstallApk({
 
     final totalBytes = response.contentLength ?? 0;
     final tempDir = await getTemporaryDirectory();
-    final apkFile = File('${tempDir.path}/EarnZI-latest.apk');
+    apkFile = File('${tempDir.path}/EarnZI-latest.apk');
     if (await apkFile.exists()) {
       await apkFile.delete();
     }
@@ -32,7 +39,8 @@ Future<void> downloadAndInstallApk({
     final sink = apkFile.openWrite();
     int received = 0;
     try {
-      await for (final chunk in response.stream) {
+      await for (final chunk
+          in response.stream.timeout(const Duration(seconds: 30))) {
         sink.add(chunk);
         received += chunk.length;
         onProgress(received, totalBytes);
@@ -40,6 +48,12 @@ Future<void> downloadAndInstallApk({
       await sink.flush();
     } finally {
       await sink.close();
+    }
+
+    if (received <= 0 || (totalBytes > 0 && received != totalBytes)) {
+      throw Exception(
+        'Download was interrupted before completing. Please try again.',
+      );
     }
 
     final result = await OpenFilex.open(
@@ -53,6 +67,13 @@ Future<void> downloadAndInstallApk({
             : 'Could not launch Android installer.',
       );
     }
+  } catch (_) {
+    if (apkFile != null && await apkFile.exists()) {
+      try {
+        await apkFile.delete();
+      } catch (_) {}
+    }
+    rethrow;
   } finally {
     client.close();
   }

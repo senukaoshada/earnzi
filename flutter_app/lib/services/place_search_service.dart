@@ -44,9 +44,11 @@ class PlaceSearchService {
   static const double _lkMaxLng = 81.95;
 
   final Map<String, List<PlaceSuggestion>> _cache = {};
+  DateTime? _lastNominatimCallAt;
 
   /// Searches Sri Lankan places, streets, landmarks, and towns.
-  /// Returns an empty list on network errors (never throws into UI).
+  /// Returns an empty list on network errors (never throws into UI) and never
+  /// poisons the cache when all upstream requests failed.
   Future<List<PlaceSuggestion>> searchSriLanka(
     String rawQuery, {
     int limit = 6,
@@ -58,29 +60,45 @@ class PlaceSearchService {
     final cached = _cache[cacheKey];
     if (cached != null) return cached;
 
-    List<PlaceSuggestion> results = await _searchPhoton(query, limit: limit);
-    if (results.isEmpty) {
-      results = await _searchNominatim(query, limit: limit);
+    bool anyUpstreamSucceeded = false;
+    List<PlaceSuggestion> results = const [];
+
+    final photonRes = await _searchPhoton(query, limit: limit);
+    if (photonRes != null) {
+      anyUpstreamSucceeded = true;
+      results = photonRes;
     }
 
-    // Smart multi-word fallback: if e.g. "lycium avissawella" has 0 hits,
-    // try the last token ("avissawella") and then the first token ("lycium").
     if (results.isEmpty) {
+      final nomRes = await _searchNominatim(query, limit: limit);
+      if (nomRes != null) {
+        anyUpstreamSucceeded = true;
+        results = nomRes;
+      }
+    }
+
+    // Smart multi-word fallback (only if network appears reachable)
+    if (results.isEmpty && anyUpstreamSucceeded) {
       final parts = query
           .split(RegExp(r'\s+'))
           .where((p) => p.length >= 3)
           .toList();
       if (parts.length >= 2) {
-        results = await _searchPhoton(parts.last, limit: limit);
-        if (results.isEmpty) {
-          results = await _searchPhoton(parts.first, limit: limit);
+        final tailRes = await _searchPhoton(parts.last, limit: limit);
+        if (tailRes != null && tailRes.isNotEmpty) {
+          results = tailRes;
+        } else {
+          final headRes = await _searchPhoton(parts.first, limit: limit);
+          if (headRes != null) results = headRes;
         }
       }
     }
 
     final deduped = deduplicate(results).take(limit).toList();
-    if (_cache.length > 80) _cache.clear();
-    _cache[cacheKey] = deduped;
+    if (anyUpstreamSucceeded) {
+      if (_cache.length > 80) _cache.clear();
+      _cache[cacheKey] = deduped;
+    }
     return deduped;
   }
 
@@ -91,7 +109,7 @@ class PlaceSearchService {
           'User-Agent': 'EarnZI/1.0 (https://earnzi.pages.dev)',
         };
 
-  Future<List<PlaceSuggestion>> _searchPhoton(
+  Future<List<PlaceSuggestion>?> _searchPhoton(
     String query, {
     required int limit,
   }) async {
@@ -105,20 +123,30 @@ class PlaceSearchService {
       final res = await http
           .get(uri, headers: _headers)
           .timeout(const Duration(seconds: 6));
-      if (res.statusCode != 200) return const [];
-      final decoded = jsonDecode(res.body);
-      if (decoded is! Map<String, dynamic>) return const [];
+      if (res.statusCode != 200) return null;
+      final decoded = jsonDecode(utf8.decode(res.bodyBytes));
+      if (decoded is! Map<String, dynamic>) return null;
       return parsePhotonResponse(decoded);
     } catch (_) {
-      return const [];
+      return null;
     }
   }
 
-  Future<List<PlaceSuggestion>> _searchNominatim(
+  Future<List<PlaceSuggestion>?> _searchNominatim(
     String query, {
     required int limit,
   }) async {
     try {
+      // Respect Nominatim 1 req/sec usage policy
+      final now = DateTime.now();
+      if (_lastNominatimCallAt != null) {
+        final elapsedMs = now.difference(_lastNominatimCallAt!).inMilliseconds;
+        if (elapsedMs < 1100) {
+          await Future<void>.delayed(Duration(milliseconds: 1100 - elapsedMs));
+        }
+      }
+      _lastNominatimCallAt = DateTime.now();
+
       final uri = Uri.https('nominatim.openstreetmap.org', '/search', {
         'q': query,
         'countrycodes': 'lk',
@@ -129,23 +157,26 @@ class PlaceSearchService {
       final res = await http
           .get(uri, headers: _headers)
           .timeout(const Duration(seconds: 6));
-      if (res.statusCode != 200) return const [];
-      final decoded = jsonDecode(res.body);
-      if (decoded is! List) return const [];
+      if (res.statusCode != 200) return null;
+      final decoded = jsonDecode(utf8.decode(res.bodyBytes));
+      if (decoded is! List) return null;
       return parseNominatimResponse(decoded);
     } catch (_) {
-      return const [];
+      return null;
     }
   }
 
   static bool isInSriLanka(double lat, double lng, {String? countryCode}) {
-    if (countryCode != null && countryCode.isNotEmpty) {
-      return countryCode.toUpperCase() == 'LK';
-    }
-    return lat >= _lkMinLat &&
+    if (!lat.isFinite || !lng.isFinite) return false;
+    final inBox = lat >= _lkMinLat &&
         lat <= _lkMaxLat &&
         lng >= _lkMinLng &&
         lng <= _lkMaxLng;
+    if (!inBox) return false;
+    if (countryCode != null && countryCode.isNotEmpty) {
+      return countryCode.toUpperCase() == 'LK';
+    }
+    return true;
   }
 
   /// Parses a Photon GeoJSON response, keeping only Sri Lankan results.

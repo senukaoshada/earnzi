@@ -146,14 +146,31 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
       maxHeight: 800,
       imageQuality: 72,
     );
-    if (picked == null) return;
+    if (picked == null || !mounted) return;
 
     setState(() => _uploadingAvatar = true);
     try {
       final bytes = await picked.readAsBytes();
+      if (!mounted) return;
+      if (bytes.lengthInBytes > 3 * 1024 * 1024) {
+        throw Exception('Please choose an image under 3 MB.');
+      }
+      final mime = (bytes.length >= 4 &&
+              bytes[0] == 0x89 &&
+              bytes[1] == 0x50 &&
+              bytes[2] == 0x4E &&
+              bytes[3] == 0x47)
+          ? 'image/png'
+          : (bytes.length >= 12 &&
+                  bytes[0] == 0x52 &&
+                  bytes[1] == 0x49 &&
+                  bytes[8] == 0x57 &&
+                  bytes[9] == 0x45)
+              ? 'image/webp'
+              : 'image/jpeg';
       final url = await R2StorageService.instance.uploadPublicAvatar(
         bytes: bytes,
-        contentType: 'image/jpeg',
+        contentType: mime,
       );
       await EarnziService.instance.updateProfile({'avatar_url': url});
       HapticFeedback.mediumImpact();
@@ -694,12 +711,14 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
                         child: CircleAvatar(
                           radius: 40,
                           backgroundColor: Ez.blueTint,
-                          backgroundImage: p.avatarUrl != null
+                          backgroundImage: p.hasAvatar
                               ? NetworkImage(p.avatarUrl!)
                               : null,
+                          onBackgroundImageError:
+                              p.hasAvatar ? (_, __) {} : null,
                           child: _uploadingAvatar
                               ? const CircularProgressIndicator(color: Ez.blue)
-                              : p.avatarUrl == null
+                              : !p.hasAvatar
                                   ? Text(
                                       p.fullName.isNotEmpty
                                           ? p.fullName[0].toUpperCase()

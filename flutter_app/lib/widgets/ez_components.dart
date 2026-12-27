@@ -428,6 +428,18 @@ class _EzShiftSkeletonListState extends State<EzShiftSkeletonList>
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_visible) return;
+    final reduced = MediaQuery.disableAnimationsOf(context);
+    if (reduced && _ctrl.isAnimating) {
+      _ctrl.stop();
+    } else if (!reduced && !_ctrl.isAnimating) {
+      _ctrl.repeat();
+    }
+  }
+
+  @override
   void dispose() {
     _delayTimer?.cancel();
     _ctrl.dispose();
@@ -439,11 +451,6 @@ class _EzShiftSkeletonListState extends State<EzShiftSkeletonList>
     if (!_visible) return const SizedBox.shrink();
 
     final reduced = MediaQuery.disableAnimationsOf(context);
-    if (reduced && _ctrl.isAnimating) {
-      _ctrl.stop();
-    } else if (!reduced && !_ctrl.isAnimating) {
-      _ctrl.repeat();
-    }
 
     return AnimatedBuilder(
       animation: _ctrl,

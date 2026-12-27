@@ -1,12 +1,10 @@
 // EarnZI Edge Function: shift-lifecycle-cron
-// Runs scheduled maintenance jobs every 5 minutes:
+// Runs scheduled maintenance jobs every 5 minutes (POST only, requires CRON_SECRET):
 // 1. Publishes expired Favorites-First shifts to Public
 // 2. Fires T-3h "Confirm Attendance" prompts (Asia/Colombo)
 // 3. Flags T-2h unconfirmed workers (or auto-releases + triggers Standby if enabled)
 // 4. Retires ended shifts (expire_ended_shifts)
 // 5. Auto-deletes eligible chat voice notes from private Storage (idempotent)
-//
-// Can be triggered via pg_cron + pg_net, GitHub Actions schedule, or manual invoke.
 
 import { createClient, SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
@@ -16,10 +14,25 @@ interface ExpiredVoiceNote {
   cleanup_reason: string;
 }
 
+function constantTimeEqual(a: string, b: string): boolean {
+  const enc = new TextEncoder();
+  const ab = enc.encode(a);
+  const bb = enc.encode(b);
+  if (ab.length !== bb.length) return false;
+  let diff = 0;
+  for (let i = 0; i < ab.length; i++) {
+    diff |= ab[i] ^ bb[i];
+  }
+  return diff === 0;
+}
+
 function isNotFoundStorageError(err: unknown): boolean {
   const msg = String((err as { message?: string })?.message ?? err ?? '').toLowerCase();
-  const status = Number((err as { statusCode?: number | string; status?: number })?.statusCode ??
-    (err as { status?: number })?.status ?? 0);
+  const status = Number(
+    (err as { statusCode?: number | string; status?: number })?.statusCode ??
+      (err as { status?: number })?.status ??
+      0,
+  );
   return (
     status === 404 ||
     msg.includes('not found') ||
@@ -34,38 +47,56 @@ async function cleanupExpiredVoiceNotes(supabase: SupabaseClient) {
   });
 
   if (fetchError) {
-    return { deleted_count: 0, error: fetchError.message };
+    return { checked_count: 0, deleted_count: 0, failed_count: 0, error: fetchError.message };
   }
 
   const items = (rows ?? []) as ExpiredVoiceNote[];
   if (items.length === 0) {
-    return { deleted_count: 0, checked_count: 0 };
+    return { checked_count: 0, deleted_count: 0, failed_count: 0, error: null };
   }
 
   const bucket = supabase.storage.from('chat-voice-notes');
-  const paths = items.map((r) => r.audio_path).filter((p) => Boolean(p));
+  const paths = items.map((r) => r.audio_path).filter((p): p is string => Boolean(p && p.trim()));
   const deletableIds: string[] = [];
   const failedPaths: string[] = [];
 
-  // Attempt batch delete first (Supabase Storage remove is idempotent for missing keys)
-  const { error: batchErr } = await bucket.remove(paths);
-  if (!batchErr) {
-    for (const item of items) {
+  for (const item of items) {
+    if (!item.audio_path || !item.audio_path.trim()) {
       deletableIds.push(item.message_id);
     }
-  } else {
-    // Fallback to per-file removal so one transient error never blocks other files,
-    // and already-missing files (404/Not Found) are still marked deleted cleanly.
-    for (const item of items) {
-      if (!item.audio_path) {
-        deletableIds.push(item.message_id);
-        continue;
+  }
+
+  if (paths.length > 0) {
+    const { data: removedList, error: batchErr } = await bucket.remove(paths);
+    if (!batchErr && Array.isArray(removedList)) {
+      const removedSet = new Set(
+        removedList
+          .map((o) => (typeof o?.name === 'string' ? o.name : ''))
+          .filter((n) => n.length > 0),
+      );
+      for (const item of items) {
+        if (!item.audio_path) continue;
+        if (removedSet.has(item.audio_path)) {
+          deletableIds.push(item.message_id);
+        } else {
+          // Verify individually in case key was already missing (404) vs transient error
+          const { error: singleErr } = await bucket.remove([item.audio_path]);
+          if (!singleErr || isNotFoundStorageError(singleErr)) {
+            deletableIds.push(item.message_id);
+          } else {
+            failedPaths.push(item.audio_path);
+          }
+        }
       }
-      const { error: singleErr } = await bucket.remove([item.audio_path]);
-      if (!singleErr || isNotFoundStorageError(singleErr)) {
-        deletableIds.push(item.message_id);
-      } else {
-        failedPaths.push(item.audio_path);
+    } else {
+      for (const item of items) {
+        if (!item.audio_path) continue;
+        const { error: singleErr } = await bucket.remove([item.audio_path]);
+        if (!singleErr || isNotFoundStorageError(singleErr)) {
+          deletableIds.push(item.message_id);
+        } else {
+          failedPaths.push(item.audio_path);
+        }
       }
     }
   }
@@ -88,29 +119,39 @@ async function cleanupExpiredVoiceNotes(supabase: SupabaseClient) {
     deleted_count: markedCount,
     failed_count: failedPaths.length,
     mark_error: markError,
+    error: null,
   };
 }
 
 Deno.serve(async (req) => {
-  if (req.method !== 'POST' && req.method !== 'GET') {
+  // Mutating cron endpoint strictly requires POST
+  if (req.method !== 'POST') {
     return new Response(JSON.stringify({ ok: false, error: 'Method not allowed' }), {
       status: 405,
       headers: { 'Content-Type': 'application/json' },
     });
   }
 
-  // Optional shared secret check when CRON_SECRET is configured in Edge Function secrets
-  const expectedSecret = Deno.env.get('CRON_SECRET');
-  if (expectedSecret && expectedSecret.trim().length > 0) {
-    const provided =
-      req.headers.get('x-cron-secret') ??
-      req.headers.get('authorization')?.replace(/^Bearer\s+/i, '');
-    if (provided !== expectedSecret) {
-      return new Response(JSON.stringify({ ok: false, error: 'Unauthorized' }), {
-        status: 401,
-        headers: { 'Content-Type': 'application/json' },
-      });
-    }
+  // Mandatory fail-closed CRON_SECRET verification
+  const expectedSecret = (Deno.env.get('CRON_SECRET') ?? '').trim();
+  if (expectedSecret.length < 16) {
+    console.error('shift-lifecycle-cron: CRON_SECRET is not configured');
+    return new Response(JSON.stringify({ ok: false, error: 'Cron authentication not configured' }), {
+      status: 500,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+
+  const provided = (
+    req.headers.get('x-cron-secret') ??
+    req.headers.get('authorization')?.replace(/^Bearer\s+/i, '') ??
+    ''
+  ).trim();
+  if (!provided || !constantTimeEqual(provided, expectedSecret)) {
+    return new Response(JSON.stringify({ ok: false, error: 'Unauthorized' }), {
+      status: 401,
+      headers: { 'Content-Type': 'application/json' },
+    });
   }
 
   try {
@@ -118,35 +159,39 @@ Deno.serve(async (req) => {
     const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
     const supabase = createClient(supabaseUrl, serviceRoleKey);
 
-    const { data, error } = await supabase.rpc('process_shift_lifecycle_jobs');
-    if (error) {
-      return new Response(
-        JSON.stringify({ ok: false, error: error.message }),
-        { status: 500, headers: { 'Content-Type': 'application/json' } },
-      );
-    }
+    // Run all 3 maintenance jobs independently so one failure never starves the others
+    const [lifecycleRes, expireRes, voiceCleanup] = await Promise.all([
+      supabase.rpc('process_shift_lifecycle_jobs'),
+      supabase.rpc('expire_ended_shifts'),
+      cleanupExpiredVoiceNotes(supabase),
+    ]);
 
-    // Retire shifts that have already ended (Design Upgrade P0). Non-fatal if the
-    // migration 20261228_design_upgrade_p0.sql has not been applied yet.
-    const { data: expired, error: expireError } = await supabase.rpc('expire_ended_shifts');
-
-    // Clean up payment-finalized & expired chat voice notes (non-fatal if migration
-    // 20261230_chat_voice_notes.sql has not been applied yet).
-    const voiceCleanup = await cleanupExpiredVoiceNotes(supabase);
+    const hasError = Boolean(
+      lifecycleRes.error ||
+        expireRes.error ||
+        voiceCleanup.error ||
+        voiceCleanup.mark_error ||
+        (voiceCleanup.failed_count ?? 0) > 0,
+    );
 
     return new Response(
       JSON.stringify({
-        ok: true,
-        result: data,
-        expired_shifts: expireError ? null : expired,
-        expire_error: expireError ? expireError.message : null,
+        ok: !hasError,
+        result: lifecycleRes.error ? null : lifecycleRes.data,
+        lifecycle_error: lifecycleRes.error ? lifecycleRes.error.message : null,
+        expired_shifts: expireRes.error ? null : expireRes.data,
+        expire_error: expireRes.error ? expireRes.error.message : null,
         voice_notes_cleanup: voiceCleanup,
       }),
-      { headers: { 'Content-Type': 'application/json' } },
+      {
+        status: hasError ? 500 : 200,
+        headers: { 'Content-Type': 'application/json' },
+      },
     );
   } catch (err) {
+    console.error('shift-lifecycle-cron error:', err);
     return new Response(
-      JSON.stringify({ ok: false, error: String(err) }),
+      JSON.stringify({ ok: false, error: 'Internal cron execution error' }),
       { status: 500, headers: { 'Content-Type': 'application/json' } },
     );
   }

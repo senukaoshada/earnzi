@@ -112,20 +112,27 @@ class ShiftCard extends StatelessWidget {
       hourlyRate: shift.hourlyRate,
     );
 
-    final cardContent = InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(Ez.rCard),
-      child: Container(
-        decoration: BoxDecoration(
-          color: Ez.surface,
-          borderRadius: BorderRadius.circular(Ez.rCard),
-          border: Border.all(
-            color: isSurge ? Ez.rose.withValues(alpha: 0.35) : Ez.border,
-          ),
-          boxShadow: Ez.e1,
-        ),
+    final cardContent = Container(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(Ez.rCard),
+        boxShadow: Ez.e1,
+      ),
+      child: Material(
+        color: Ez.surface,
+        borderRadius: BorderRadius.circular(Ez.rCard),
         clipBehavior: Clip.antiAlias,
-        child: Column(
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(Ez.rCard),
+          child: Ink(
+            decoration: BoxDecoration(
+              color: Ez.surface,
+              borderRadius: BorderRadius.circular(Ez.rCard),
+              border: Border.all(
+                color: isSurge ? Ez.rose.withValues(alpha: 0.35) : Ez.border,
+              ),
+            ),
+            child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             // Surge Gradient Top Strip for Urgent Surge shifts
@@ -327,6 +334,8 @@ class ShiftCard extends StatelessWidget {
             ),
           ],
         ),
+      ),
+      ),
       ),
     );
 

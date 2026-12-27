@@ -723,6 +723,50 @@ class _CheckoutPaymentSheetState extends State<_CheckoutPaymentSheet> {
                     ],
                   ),
                 ),
+              ] else if (!_isSingle && _paymentMethod == 'bank_transfer') ...[
+                Builder(
+                  builder: (_) {
+                    final missing = widget.applications
+                        .where((a) => a.worker?.hasBankDetails != true)
+                        .map((a) => a.worker?.fullName.isNotEmpty == true
+                            ? a.worker!.fullName
+                            : 'Worker')
+                        .toList();
+                    if (missing.isEmpty) return const SizedBox.shrink();
+                    return Padding(
+                      padding: const EdgeInsets.only(top: 10),
+                      child: Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: AppColors.amberSoft,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: const Color(0xFFFDE68A)),
+                        ),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Icon(
+                              Icons.info_outline_rounded,
+                              size: 16,
+                              color: AppColors.urgentText,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                'Missing saved bank details for: ${missing.join(', ')}. Use In-App Chat to collect account info before transfer.',
+                                style: const TextStyle(
+                                  fontSize: 11.5,
+                                  color: AppColors.urgentText,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
               ],
 
               const SizedBox(height: 12),

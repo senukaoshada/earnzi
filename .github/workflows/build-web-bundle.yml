@@ -9,6 +9,10 @@ jobs:
   build-web:
     name: Build Complete Web Bundle
     runs-on: ubuntu-latest
+    env:
+      SUPABASE_URL_VAL: ${{ secrets.SUPABASE_URL || 'https://tfkxpwebcsdmwairlqzr.supabase.co' }}
+      SUPABASE_ANON_KEY_VAL: ${{ secrets.SUPABASE_ANON_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InRma3hwd2ViY3NkbXdhaXJscXpyIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTc4NDMwODgsImV4cCI6MjExMzQxOTA4OH0.cdZH0LJ5EGe7m1rNH-una1xtH6yiMMn4BefX5--hlFc' }}
+      R2_WORKER_URL_VAL: ${{ secrets.R2_WORKER_URL || 'https://earnzi-r2-worker.senukaoshada777.workers.dev' }}
 
     steps:
       - name: Checkout repository
@@ -45,6 +49,8 @@ jobs:
               m["name"] = "EarnZI"
               m["short_name"] = "EarnZI"
               m["description"] = "Earn Easy with EarnZI — Sri Lanka Part-Time Shifts"
+              m["start_url"] = "/app/"
+              m["scope"] = "/app/"
               m["theme_color"] = "#2563EB"
               m["background_color"] = "#F5F7FF"
               mp.write_text(json.dumps(m, indent=2))
@@ -66,7 +72,10 @@ jobs:
           flutter pub get
           flutter analyze --no-fatal-infos
           flutter test
-          flutter build web --release --base-href /app/
+          flutter build web --release --base-href /app/ \
+            --dart-define=SUPABASE_URL="$SUPABASE_URL_VAL" \
+            --dart-define=SUPABASE_ANON_KEY="$SUPABASE_ANON_KEY_VAL" \
+            --dart-define=R2_WORKER_URL="$R2_WORKER_URL_VAL"
 
       - name: Assemble Complete Site Bundle (dist/)
         run: |
@@ -74,6 +83,25 @@ jobs:
           cp -r landing-site/* dist/
           cp -r flutter_app/build/web/* dist/app/
           cp -r admin-panel/* dist/admin/
+          python3 - <<'PYEOF'
+          from pathlib import Path
+          Path("dist/_headers").write_text(
+              "/*\n"
+              "  X-Content-Type-Options: nosniff\n"
+              "  Referrer-Policy: strict-origin-when-cross-origin\n"
+              "  Permissions-Policy: microphone=(self), geolocation=(self)\n\n"
+              "/app/index.html\n"
+              "  Cache-Control: no-cache\n\n"
+              "/app/flutter_bootstrap.js\n"
+              "  Cache-Control: no-cache\n\n"
+              "/app/flutter_service_worker.js\n"
+              "  Cache-Control: no-cache\n\n"
+              "/admin/index.html\n"
+              "  Cache-Control: no-cache\n"
+              "  X-Frame-Options: DENY\n",
+              encoding="utf-8",
+          )
+          PYEOF
 
       - name: Upload Web Bundle Artifact (Ready for Cloudflare Pages)
         uses: actions/upload-artifact@v4

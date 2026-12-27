@@ -103,14 +103,22 @@ class _AuthScreenState extends State<AuthScreen> {
 
     setState(() => _googleLoading = true);
     try {
-      // Carry chosen role across Google OAuth redirect
+      // Carry chosen role across Google OAuth redirect ONLY on Sign Up (clear on Sign In
+      // so a stale Employer OAuth choice never hijacks a Worker account).
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(AuthScreen.pendingOAuthRoleKey, _selectedRole);
+      if (_isSignUp) {
+        await prefs.setString(AuthScreen.pendingOAuthRoleKey, _selectedRole);
+      } else {
+        await prefs.remove(AuthScreen.pendingOAuthRoleKey);
+      }
 
       final demoProfile = await EarnziService.instance.signInWithGoogle();
       if (demoProfile != null && mounted) {
+        if (_isSignUp && _selectedRole != demoProfile.role) {
+          EarnziService.instance.switchDemoRole(_selectedRole);
+        }
         widget.onAuthenticated(
-          demoProfile.copyWith(role: _selectedRole),
+          demoProfile.copyWith(role: _isSignUp ? _selectedRole : demoProfile.role),
         );
       }
     } catch (_) {
@@ -132,7 +140,8 @@ class _AuthScreenState extends State<AuthScreen> {
 
     if (EarnziService.instance.isLive) {
       bool valid = true;
-      if (email.isEmpty || !email.contains('@') || !email.contains('.')) {
+      final emailRegex = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$');
+      if (email.isEmpty || !emailRegex.hasMatch(email)) {
         _emailError = 'Enter a valid email address.';
         valid = false;
       }
@@ -147,10 +156,11 @@ class _AuthScreenState extends State<AuthScreen> {
           valid = false;
         }
         if (_selectedRole == 'employer') {
+          final phoneDigits = _phoneCtrl.text.replaceAll(RegExp(r'[^0-9]'), '');
           if (_nameCtrl.text.trim().isEmpty) {
             _formError = 'Please enter your full name.';
             valid = false;
-          } else if (_phoneCtrl.text.trim().length < 9) {
+          } else if (phoneDigits.length < 9 || phoneDigits.length > 12) {
             _formError = 'Please enter a valid +94 mobile / WhatsApp number.';
             valid = false;
           }

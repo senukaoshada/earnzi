@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../../models/application_model.dart';
 import '../../models/shift_model.dart';
 import '../../models/user_profile.dart';
 import '../../services/supabase_service.dart';
@@ -64,16 +65,22 @@ class _CrewScreenState extends State<CrewScreen> {
 
       final completedOrPast = shifts.where((s) => s.isPastShift).toList();
       final Map<String, UserProfile> pastWorkers = {};
-      for (final s in completedOrPast.take(5)) {
-        try {
-          final apps = await EarnziService.instance.fetchShiftApplicants(s.id);
-          for (final a in apps) {
-            final w = a.worker;
-            if (a.isCompleted && w != null && !favIds.contains(w.id)) {
-              pastWorkers.putIfAbsent(w.id, () => w);
-            }
+      final pastBatch = await Future.wait(
+        completedOrPast.take(5).map((s) async {
+          try {
+            return await EarnziService.instance.fetchShiftApplicants(s.id);
+          } catch (_) {
+            return <ApplicationModel>[];
           }
-        } catch (_) {}
+        }),
+      );
+      for (final apps in pastBatch) {
+        for (final a in apps) {
+          final w = a.worker;
+          if (a.isCompleted && w != null && !favIds.contains(w.id)) {
+            pastWorkers.putIfAbsent(w.id, () => w);
+          }
+        }
       }
 
       if (!mounted) return;

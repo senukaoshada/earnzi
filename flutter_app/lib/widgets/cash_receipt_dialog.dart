@@ -10,41 +10,61 @@ class CashReceiptCoordinator {
   CashReceiptCoordinator._();
   static bool _isShowing = false;
   static final Set<String> _handledInSession = {};
+  static List<EarningModel>? _queuedEarnings;
 
   static bool get isShowing => _isShowing;
 
   static void resetSession() {
     _handledInSession.clear();
+    _queuedEarnings = null;
+  }
+
+  /// Clears a specific earning from the session-handled set (e.g. when a worker
+  /// explicitly taps "Review Cash Receipt" in Earnings History).
+  static void allowRetry(String earningId) {
+    _handledInSession.remove(earningId);
   }
 
   /// Checks a list of earnings and opens the non-dismissible Cash Payment Receipt dialog
-  /// for each undismissed Cash payout sequentially.
+  /// for each undismissed Cash payout sequentially. Queues concurrent arrivals safely.
   static Future<bool> showPendingCashReceipts({
     required BuildContext context,
     required List<EarningModel> earnings,
   }) async {
-    if (_isShowing || !context.mounted) return false;
-    final pendingReceipts = earnings
-        .where((e) => e.needsCashReceipt && !_handledInSession.contains(e.id))
-        .toList();
-    if (pendingReceipts.isEmpty) return false;
+    if (!context.mounted) return false;
+    if (_isShowing) {
+      _queuedEarnings = earnings;
+      return false;
+    }
 
     _isShowing = true;
     bool changedAny = false;
+    List<EarningModel>? batch = earnings;
     try {
-      for (final earning in pendingReceipts) {
-        if (!context.mounted) break;
-        final result = await showCashPaymentReceiptDialog(
-          context: context,
-          earning: earning,
-        );
-        if (result == 'dismissed' || result == 'reported') {
-          _handledInSession.add(earning.id);
-          changedAny = true;
+      while (batch != null && context.mounted) {
+        final pendingReceipts = batch
+            .where((e) => e.needsCashReceipt && !_handledInSession.contains(e.id))
+            .toList();
+        batch = null;
+        for (final earning in pendingReceipts) {
+          if (!context.mounted) break;
+          final result = await showCashPaymentReceiptDialog(
+            context: context,
+            earning: earning,
+          );
+          if (result == 'dismissed' || result == 'reported') {
+            _handledInSession.add(earning.id);
+            changedAny = true;
+          }
+        }
+        if (_queuedEarnings != null) {
+          batch = _queuedEarnings;
+          _queuedEarnings = null;
         }
       }
     } finally {
       _isShowing = false;
+      _queuedEarnings = null;
     }
     return changedAny;
   }
@@ -76,9 +96,11 @@ class _CashPaymentReceiptDialog extends StatefulWidget {
 
 class _CashPaymentReceiptDialogState extends State<_CashPaymentReceiptDialog> {
   bool _closing = false;
+  bool _reporting = false;
   String? _error;
 
   Future<void> _confirmAndClose() async {
+    if (_closing || _reporting) return;
     setState(() {
       _closing = true;
       _error = null;
@@ -97,12 +119,18 @@ class _CashPaymentReceiptDialogState extends State<_CashPaymentReceiptDialog> {
   }
 
   Future<void> _reportIssue() async {
-    final submitted = await showReportPaymentIssueSheet(
-      context: context,
-      earning: widget.earning,
-    );
-    if (submitted == true && mounted) {
-      Navigator.pop(context, 'reported');
+    if (_closing || _reporting) return;
+    setState(() => _reporting = true);
+    try {
+      final submitted = await showReportPaymentIssueSheet(
+        context: context,
+        earning: widget.earning,
+      );
+      if (submitted == true && mounted) {
+        Navigator.pop(context, 'reported');
+      }
+    } finally {
+      if (mounted) setState(() => _reporting = false);
     }
   }
 

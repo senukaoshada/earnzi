@@ -1237,6 +1237,58 @@ class _MyShiftsScreenState extends State<MyShiftsScreen> {
       );
     }
 
+    // Expired / Unstarted / Unaccepted past shift (never worked — do NOT render as Completed/Paid)
+    if (!app.isCompleted) {
+      final label = app.isPending ? 'Expired · Not selected' : 'Expired · Not started';
+      return Container(
+        padding: const EdgeInsets.all(Ez.s16),
+        decoration: BoxDecoration(
+          color: Ez.surface,
+          borderRadius: BorderRadius.circular(Ez.rCard),
+          border: Border.all(color: Ez.border),
+        ),
+        child: Row(
+          children: [
+            EzCategoryTile(
+              category: s?.category,
+              workMode: s?.workMode,
+              size: 44,
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    s?.title ?? 'Shift',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: EzText.cardTitle.copyWith(color: Ez.ink2),
+                  ),
+                  if (s != null)
+                    Text(
+                      Formatters.weekdayShortDate(s.shiftDate),
+                      style: EzText.meta,
+                    ),
+                ],
+              ),
+            ),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              decoration: BoxDecoration(
+                color: Ez.bg,
+                borderRadius: BorderRadius.circular(Ez.rTile),
+              ),
+              child: Text(
+                label,
+                style: EzText.chip.copyWith(color: Ez.ink2),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
     // Completed History Card
     final earning = app.earning;
     final displayPay = Formatters.lkr(
@@ -1252,7 +1304,7 @@ class _MyShiftsScreenState extends State<MyShiftsScreen> {
       statusChipLabel = 'Disputed';
       statusBg = Ez.dangerTint;
       statusFg = Ez.danger;
-    } else if (earning?.needsCashReceipt == true) {
+    } else if (earning?.isAwaitingWorkerPaymentConfirm == true) {
       statusChipLabel = 'Confirm receipt';
       statusBg = Ez.warnTint;
       statusFg = Ez.warn;
@@ -1273,7 +1325,8 @@ class _MyShiftsScreenState extends State<MyShiftsScreen> {
           context: context,
           application: app,
           shift: s,
-          onRateEmployer: !isRated ? () => _rateEmployerDialog(app) : null,
+          onRateEmployer:
+              app.isCompleted && !isRated ? () => _rateEmployerDialog(app) : null,
         );
       },
       borderRadius: BorderRadius.circular(Ez.rCard),
@@ -1377,8 +1430,9 @@ class _MyShiftsScreenState extends State<MyShiftsScreen> {
                       context: context,
                       application: app,
                       shift: s,
-                      onRateEmployer:
-                          !isRated ? () => _rateEmployerDialog(app) : null,
+                      onRateEmployer: app.isCompleted && !isRated
+                          ? () => _rateEmployerDialog(app)
+                          : null,
                     ),
                     style: TextButton.styleFrom(
                       minimumSize: const Size(0, 36),

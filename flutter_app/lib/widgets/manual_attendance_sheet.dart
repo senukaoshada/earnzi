@@ -112,14 +112,21 @@ class _ManualAttendanceSheetState extends State<_ManualAttendanceSheet> {
     return sum;
   }
 
-  /// Validates that Check-out time is strictly after EVERY selected worker's check_in_at.
+  /// Validates that manual timestamps are not in the future, and Check-out time
+  /// is strictly after EVERY selected worker's check_in_at.
   String? _computeValidationError() {
     if (_selectedIds.isEmpty) {
       return 'Select at least one worker.';
     }
-    if (_isCheckIn) return null;
 
     final target = _effectiveTime;
+    if (!_useCurrentTime &&
+        target.isAfter(DateTime.now().add(const Duration(minutes: 2)))) {
+      return 'Attendance time cannot be set in the future. Pick a time up to now.';
+    }
+
+    if (_isCheckIn) return null;
+
     final conflicts = <String>[];
     for (final app in widget.eligibleApplications) {
       if (!_selectedIds.contains(app.id)) continue;
@@ -162,11 +169,13 @@ class _ManualAttendanceSheetState extends State<_ManualAttendanceSheet> {
 
   Future<void> _pickDate() async {
     final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final initial = _customDateTime.isAfter(today) ? today : _customDateTime;
     final picked = await showDatePicker(
       context: context,
-      initialDate: _customDateTime,
-      firstDate: now.subtract(const Duration(days: 7)),
-      lastDate: now.add(const Duration(days: 2)),
+      initialDate: initial,
+      firstDate: today.subtract(const Duration(days: 7)),
+      lastDate: today,
     );
     if (picked == null || !mounted) return;
     setState(() {
@@ -186,6 +195,17 @@ class _ManualAttendanceSheetState extends State<_ManualAttendanceSheet> {
     final err = _computeValidationError();
     if (err != null) {
       setState(() => _error = err);
+      return;
+    }
+
+    if (!_isCheckIn &&
+        _payNow &&
+        _paymentMethod == 'bank_transfer' &&
+        _noteCtrl.text.trim().length < 3) {
+      setState(
+        () => _error =
+            'Please enter a Bank Transfer reference (at least 3 characters) before marking paid.',
+      );
       return;
     }
 
@@ -899,7 +919,9 @@ class _ManualAttendanceSheetState extends State<_ManualAttendanceSheet> {
                 controller: _noteCtrl,
                 maxLength: 200,
                 decoration: InputDecoration(
-                  labelText: 'Reference / Note (Optional)',
+                  labelText: _paymentMethod == 'bank_transfer'
+                      ? 'Bank Transfer Reference (Required)'
+                      : 'Reference / Note (Optional)',
                   hintText: _paymentMethod == 'bank_transfer'
                       ? 'e.g. Bank Ref #1234'
                       : 'e.g. Paid in cash at venue',

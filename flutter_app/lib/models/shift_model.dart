@@ -92,7 +92,15 @@ class ShiftModel {
   int get slotsRemaining => (slotsTotal - slotsFilled).clamp(0, slotsTotal);
   bool get isFull => status == 'filled' || slotsRemaining <= 0;
   bool get isLowSlots => !isFull && slotsRemaining <= 2;
-  bool get hasCoordinates => lat != null && lng != null;
+  bool get hasCoordinates =>
+      lat != null &&
+      lng != null &&
+      lat!.isFinite &&
+      lng!.isFinite &&
+      lat! >= -90 &&
+      lat! <= 90 &&
+      lng! >= -180 &&
+      lng! <= 180;
   bool get isInstantBook => bookingMode.toLowerCase() == 'instant';
   bool get isFavoritesFirst => visibilityMode == 'favorites_first';
   bool get isPrivateFavorites => visibilityMode == 'private_favorites';
@@ -120,27 +128,15 @@ class ShiftModel {
   }
 
   /// Best-effort local DateTime for shift start (used for T-3h/T-2h/T-1h & 12h rules).
-  DateTime? get startDateTime {
-    final cleaned = startTime.trim().toUpperCase();
-    final match = RegExp(r'^(\d{1,2}):(\d{2})(?:\s*(AM|PM))?$').firstMatch(cleaned);
-    if (match == null) return null;
-    int hour = int.tryParse(match.group(1)!) ?? 0;
-    final minute = int.tryParse(match.group(2)!) ?? 0;
-    final period = match.group(3);
-    if (period == 'PM' && hour < 12) hour += 12;
-    if (period == 'AM' && hour == 12) hour = 0;
-    return DateTime(
-      shiftDate.year,
-      shiftDate.month,
-      shiftDate.day,
-      hour,
-      minute,
-    );
-  }
+  DateTime? get startDateTime => _clockOnShiftDate(startTime);
 
   /// Wall-clock time (on the shift date) for a text like '05:00 PM'.
+  /// Sanitizes Unicode narrow/non-breaking spaces emitted by ICU locales.
   DateTime? _clockOnShiftDate(String raw) {
-    final cleaned = raw.trim().toUpperCase();
+    final cleaned = raw
+        .replaceAll(RegExp(r'[\u00A0\u202F\u2007\u2009]+'), ' ')
+        .trim()
+        .toUpperCase();
     final match = RegExp(r'^(\d{1,2}):(\d{2})(?:\s*(AM|PM))?$').firstMatch(cleaned);
     if (match == null) return null;
     int hour = int.tryParse(match.group(1)!) ?? 0;
@@ -182,13 +178,17 @@ class ShiftModel {
   }
 
   bool get isWithin3HoursOfStart {
-    final mins = minutesUntilStart;
-    return mins != null && mins <= 180 && mins > 0;
+    final start = startDateTime;
+    if (start == null) return false;
+    final secs = start.difference(DateTime.now()).inSeconds;
+    return secs > 0 && secs <= 180 * 60;
   }
 
   bool get isWithin2HoursOfStart {
-    final mins = minutesUntilStart;
-    return mins != null && mins <= 120 && mins > 0;
+    final start = startDateTime;
+    if (start == null) return false;
+    final secs = start.difference(DateTime.now()).inSeconds;
+    return secs > 0 && secs <= 120 * 60;
   }
 
   bool get isWithin1HourOfStart {

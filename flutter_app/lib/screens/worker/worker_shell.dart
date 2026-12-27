@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../logic/shift_action_resolver.dart';
 import '../../models/notification_model.dart';
@@ -15,6 +16,7 @@ import '../../widgets/earnzi_logo.dart';
 import '../../widgets/notifications_sheet.dart';
 import '../../widgets/quick_signup_sheet.dart';
 import '../../widgets/shift_chat_sheet.dart';
+import '../auth/auth_screen.dart';
 import 'earnings_screen.dart';
 import 'explore_screen.dart';
 import 'my_shifts_screen.dart';
@@ -74,6 +76,7 @@ class _WorkerShellState extends State<WorkerShell> {
     EarnziService.instance.unsubscribeChannel(_earningsChannel);
     EarnziService.instance.unsubscribeChannel(_appsChannel);
     _tapSub?.cancel();
+    _tapSub = null;
     super.dispose();
   }
 
@@ -91,6 +94,8 @@ class _WorkerShellState extends State<WorkerShell> {
       EarnziService.instance.unsubscribeChannel(_notifChannel);
       EarnziService.instance.unsubscribeChannel(_earningsChannel);
       EarnziService.instance.unsubscribeChannel(_appsChannel);
+      _tapSub?.cancel();
+      _tapSub = null;
       _notifChannel = null;
       _earningsChannel = null;
       _appsChannel = null;
@@ -111,10 +116,12 @@ class _WorkerShellState extends State<WorkerShell> {
       p.id,
       (notif) {
         if (!mounted) return;
-        // Quietly update the Notification Bell badge & Notifications Page (no intrusive banner)
-        setState(() {
-          _notifications = [notif, ..._notifications];
-        });
+        // Deduplicate by ID and quietly update Notification Bell & Page (no intrusive banner)
+        if (!_notifications.any((n) => n.id == notif.id)) {
+          setState(() {
+            _notifications = [notif, ..._notifications];
+          });
+        }
         _refreshActionableCount();
         if (notif.type == 'payment_received') {
           _checkUndismissedCashReceipts();
@@ -132,6 +139,7 @@ class _WorkerShellState extends State<WorkerShell> {
     _earningsChannel = EarnziService.instance.subscribeToEarningsRealtime(
       workerId: p.id,
       onChanged: () {
+        if (!mounted) return;
         _refreshActionableCount();
         _checkUndismissedCashReceipts();
         widget.onProfileChanged();
@@ -188,7 +196,9 @@ class _WorkerShellState extends State<WorkerShell> {
   bool _isPaymentNotif(String? type) {
     return type == 'payment_received' ||
         type == 'earning_pending' ||
-        type == 'payment_issue_resolved';
+        type == 'payment_issue_resolved' ||
+        type == 'time_confirmation' ||
+        type == 'time_disputed';
   }
 
   bool _isTrustCelebrationNotif(String? type) {
@@ -269,14 +279,28 @@ class _WorkerShellState extends State<WorkerShell> {
           await EarnziService.instance.fetchShiftById(pending.shiftId!);
       if (shift == null || !mounted) return;
 
-      WidgetsBinding.instance.addPostFrameCallback((_) {
+      bool alreadyApplied = false;
+      try {
+        final myApps = await EarnziService.instance.fetchMyApplications();
+        alreadyApplied = myApps.any((a) => a.shiftId == shift.id);
+      } catch (_) {}
+      if (!mounted) return;
+
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
         if (!mounted) return;
-        Navigator.push(
+        final didApply = await Navigator.push<bool>(
           context,
           MaterialPageRoute(
-            builder: (_) => ShiftDetailScreen(shift: shift),
+            builder: (_) => ShiftDetailScreen(
+              shift: shift,
+              alreadyApplied: alreadyApplied,
+            ),
           ),
         );
+        if (didApply == true && mounted) {
+          _refreshActionableCount();
+          widget.onProfileChanged();
+        }
       });
     } finally {
       _checkingPending = false;
@@ -463,6 +487,8 @@ class _GuestTabPromptState extends State<_GuestTabPrompt> {
   Future<void> _googleSignIn() async {
     setState(() => _googleLoading = true);
     try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(AuthScreen.pendingOAuthRoleKey, 'worker');
       final demo = await EarnziService.instance.signInWithGoogle();
       if (demo != null && mounted) widget.onAuthenticated(demo);
     } catch (e) {

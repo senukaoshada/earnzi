@@ -11,6 +11,14 @@ class VoicePermissionException implements Exception {
   String toString() => message;
 }
 
+class VoiceRecordingException implements Exception {
+  final String message;
+  const VoiceRecordingException(this.message);
+
+  @override
+  String toString() => message;
+}
+
 class RecordedVoiceNote {
   final Uint8List bytes;
   final String mimeType;
@@ -32,7 +40,8 @@ class VoiceRecorderService {
   static const int maxBytes = 512 * 1024; // 512 KB (matches private bucket cap)
 
   final AudioRecorder _recorder = AudioRecorder();
-  DateTime? _startedAt;
+  Stopwatch? _stopwatch;
+  Timer? _maxCapTimer;
   String? _activeTempPath;
   String _activeMime = 'audio/mp4';
   String _activeExt = 'm4a';
@@ -53,7 +62,12 @@ class VoiceRecorderService {
         return normalized.clamp(0.08, 1.0);
       });
 
-  Future<void> startRecording() async {
+  Future<void> startRecording({VoidCallback? onMaxDurationReached}) async {
+    // Clean up any prior unfinished recording session before starting a new one
+    if (_stopwatch != null || _activeTempPath != null) {
+      await cancelRecording();
+    }
+
     final allowed = await hasPermission();
     if (!allowed) {
       throw const VoicePermissionException(
@@ -66,18 +80,24 @@ class VoiceRecorderService {
     String mime = 'audio/mp4';
 
     if (kIsWeb) {
-      // Chrome/Edge/Firefox support Opus in WebM; Safari supports AAC-LC in MP4.
-      final opusSupported = await _recorder
-          .isEncoderSupported(AudioEncoder.opus)
+      // Prefer AAC-LC in MP4 when supported (plays natively on both Chrome & iOS Safari),
+      // falling back to Opus in WebM where AAC-LC encoding isn't exposed.
+      final aacSupported = await _recorder
+          .isEncoderSupported(AudioEncoder.aacLc)
           .catchError((_) => false);
-      if (opusSupported) {
-        encoder = AudioEncoder.opus;
-        ext = 'webm';
-        mime = 'audio/webm';
-      } else {
+      if (aacSupported) {
         encoder = AudioEncoder.aacLc;
         ext = 'm4a';
         mime = 'audio/mp4';
+      } else {
+        final opusSupported = await _recorder
+            .isEncoderSupported(AudioEncoder.opus)
+            .catchError((_) => false);
+        if (opusSupported) {
+          encoder = AudioEncoder.opus;
+          ext = 'webm';
+          mime = 'audio/webm';
+        }
       }
     }
 
@@ -96,12 +116,21 @@ class VoiceRecorderService {
         ),
         path: targetPath,
       );
-      _startedAt = DateTime.now();
+      _stopwatch = Stopwatch()..start();
+      _maxCapTimer?.cancel();
+      if (onMaxDurationReached != null) {
+        _maxCapTimer = Timer(
+          const Duration(seconds: maxDurationSeconds),
+          onMaxDurationReached,
+        );
+      }
     } catch (e) {
       await deleteTempVoiceFile(_activeTempPath);
       _activeTempPath = null;
-      _startedAt = null;
-      throw const VoicePermissionException(
+      _stopwatch = null;
+      _maxCapTimer?.cancel();
+      _maxCapTimer = null;
+      throw const VoiceRecordingException(
         'Could not start microphone recording on this device or browser.',
       );
     }
@@ -110,8 +139,11 @@ class VoiceRecorderService {
   /// Stops recording and returns the encoded audio bytes, or `null` if the
   /// recording was too short (< 0.7s) to be a real voice note.
   Future<RecordedVoiceNote?> stopAndCollect() async {
-    final startedAt = _startedAt;
-    _startedAt = null;
+    _maxCapTimer?.cancel();
+    _maxCapTimer = null;
+    final sw = _stopwatch;
+    sw?.stop();
+    _stopwatch = null;
     final tempPath = _activeTempPath;
     _activeTempPath = null;
 
@@ -123,9 +155,7 @@ class VoiceRecorderService {
       rethrow;
     }
 
-    final elapsedMs = startedAt == null
-        ? 0
-        : DateTime.now().difference(startedAt).inMilliseconds;
+    final elapsedMs = sw?.elapsedMilliseconds ?? 0;
 
     if (recordedPath == null || recordedPath.isEmpty || elapsedMs < 700) {
       await deleteTempVoiceFile(recordedPath ?? tempPath);
@@ -136,7 +166,7 @@ class VoiceRecorderService {
       final bytes = await readRecordedAudioBytes(recordedPath);
       if (bytes.isEmpty) return null;
       if (bytes.length > maxBytes) {
-        throw Exception(
+        throw const VoiceRecordingException(
           'Voice note file is too large. Please keep voice notes under 60 seconds.',
         );
       }
@@ -156,7 +186,10 @@ class VoiceRecorderService {
   }
 
   Future<void> cancelRecording() async {
-    _startedAt = null;
+    _maxCapTimer?.cancel();
+    _maxCapTimer = null;
+    _stopwatch?.stop();
+    _stopwatch = null;
     final tempPath = _activeTempPath;
     _activeTempPath = null;
     try {
@@ -166,6 +199,10 @@ class VoiceRecorderService {
   }
 
   Future<void> dispose() async {
+    _maxCapTimer?.cancel();
+    _maxCapTimer = null;
+    _stopwatch?.stop();
+    _stopwatch = null;
     final tempPath = _activeTempPath;
     _activeTempPath = null;
     try {

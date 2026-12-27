@@ -115,13 +115,16 @@ class _WorkerOnboardingScreenState extends State<WorkerOnboardingScreen> {
       maxHeight: 600,
       imageQuality: 65, // Lightweight compression for low-data SL networks
     );
-    if (picked == null) return;
+    if (picked == null || !mounted) return;
 
     final bytes = await picked.readAsBytes();
+    if (!mounted) return;
     if (bytes.lengthInBytes > 3 * 1024 * 1024) {
       _showSnack('Please choose a smaller image (under 3 MB).', isError: true);
       return;
     }
+
+    final mime = _detectImageMime(bytes, picked.mimeType);
 
     setState(() {
       _localAvatarBytes = bytes;
@@ -132,7 +135,7 @@ class _WorkerOnboardingScreenState extends State<WorkerOnboardingScreen> {
     try {
       final url = await R2StorageService.instance.uploadPublicAvatar(
         bytes: bytes,
-        contentType: 'image/jpeg',
+        contentType: mime,
       );
       if (mounted) {
         setState(() {
@@ -328,6 +331,32 @@ class _WorkerOnboardingScreenState extends State<WorkerOnboardingScreen> {
     });
   }
 
+  String _detectImageMime(Uint8List bytes, String? fallback) {
+    if (bytes.length >= 8 &&
+        bytes[0] == 0x89 &&
+        bytes[1] == 0x50 &&
+        bytes[2] == 0x4E &&
+        bytes[3] == 0x47) {
+      return 'image/png';
+    }
+    if (bytes.length >= 12 &&
+        bytes[0] == 0x52 &&
+        bytes[1] == 0x49 &&
+        bytes[2] == 0x46 &&
+        bytes[3] == 0x46 &&
+        bytes[8] == 0x57 &&
+        bytes[9] == 0x45 &&
+        bytes[10] == 0x42 &&
+        bytes[11] == 0x50) {
+      return 'image/webp';
+    }
+    final clean = (fallback ?? '').trim().toLowerCase();
+    if (clean == 'image/png' || clean == 'image/webp' || clean == 'image/jpeg') {
+      return clean;
+    }
+    return 'image/jpeg';
+  }
+
   Future<void> _finishOnboarding() async {
     if (_selectedSkills.isEmpty) {
       _showSnack('Tap at least 1 skill tag to continue.', isError: true);
@@ -354,11 +383,14 @@ class _WorkerOnboardingScreenState extends State<WorkerOnboardingScreen> {
       }
     } catch (e) {
       if (mounted) {
-        setState(() => _saving = false);
         _showSnack(
           e.toString().replaceFirst('Exception: ', ''),
           isError: true,
         );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _saving = false);
       }
     }
   }

@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../models/shift_model.dart';
 import '../models/user_profile.dart';
+import '../screens/auth/auth_screen.dart';
 import '../services/pending_shift_service.dart';
 import '../services/supabase_service.dart';
 import '../theme/app_theme.dart';
@@ -74,6 +76,7 @@ Future<void> showQuickSignUpSheet({
   required VoidCallback onChooseEmailSignUp,
   required VoidCallback onChooseSignIn,
   required ValueChanged<UserProfile> onDemoAuthenticated,
+  VoidCallback? onGoogleOAuthStarted,
 }) async {
   if (shift != null) {
     await PendingShiftService.instance.savePendingShift(shift);
@@ -101,6 +104,7 @@ Future<void> showQuickSignUpSheet({
         Navigator.pop(ctx);
         onDemoAuthenticated(profile);
       },
+      onGoogleOAuthStarted: onGoogleOAuthStarted,
     ),
   );
 }
@@ -110,12 +114,14 @@ class _QuickSignUpSheetBody extends StatefulWidget {
   final VoidCallback onChooseEmailSignUp;
   final VoidCallback onChooseSignIn;
   final ValueChanged<UserProfile> onDemoAuthenticated;
+  final VoidCallback? onGoogleOAuthStarted;
 
   const _QuickSignUpSheetBody({
     this.shift,
     required this.onChooseEmailSignUp,
     required this.onChooseSignIn,
     required this.onDemoAuthenticated,
+    this.onGoogleOAuthStarted,
   });
 
   @override
@@ -132,6 +138,9 @@ class _QuickSignUpSheetBodyState extends State<_QuickSignUpSheetBody> {
       _error = null;
     });
     try {
+      // Explicitly ensure Worker role (prevents stale Employer OAuth role hijack)
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(AuthScreen.pendingOAuthRoleKey, 'worker');
       final demoProfile = await EarnziService.instance.signInWithGoogle();
       if (demoProfile != null && mounted) {
         widget.onDemoAuthenticated(demoProfile);
@@ -139,6 +148,7 @@ class _QuickSignUpSheetBodyState extends State<_QuickSignUpSheetBody> {
       }
       if (mounted) {
         Navigator.pop(context);
+        widget.onGoogleOAuthStarted?.call();
       }
     } catch (e) {
       if (mounted) {

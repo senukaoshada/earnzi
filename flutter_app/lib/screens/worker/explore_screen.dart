@@ -102,6 +102,7 @@ class _ExploreScreenState extends State<ExploreScreen> {
   bool _loading = true;
   bool _loadingMore = false;
   bool _hasMore = true;
+  int _feedSeq = 0;
   String? _loadError;
 
   RealtimeChannel? _shiftsChannel;
@@ -366,11 +367,17 @@ class _ExploreScreenState extends State<ExploreScreen> {
       final newStatus = row['status']?.toString();
 
       setState(() {
-        _shifts[idx] = _shifts[idx].copyWith(
-          slotsFilled: newFilled ?? _shifts[idx].slotsFilled,
-          slotsTotal: newTotal ?? _shifts[idx].slotsTotal,
-          status: newStatus ?? _shifts[idx].status,
-        );
+        if (newStatus != null &&
+            newStatus != 'open' &&
+            newStatus != 'filled') {
+          _shifts.removeAt(idx);
+        } else {
+          _shifts[idx] = _shifts[idx].copyWith(
+            slotsFilled: newFilled ?? _shifts[idx].slotsFilled,
+            slotsTotal: newTotal ?? _shifts[idx].slotsTotal,
+            status: newStatus ?? _shifts[idx].status,
+          );
+        }
       });
     });
   }
@@ -388,7 +395,10 @@ class _ExploreScreenState extends State<ExploreScreen> {
     if (!mounted) return;
     setState(() {
       _towns = towns;
-      _activeLocation = resolved;
+      // Never overwrite a manual town/pin the user picked while GPS was resolving
+      if (_manualOverride == null) {
+        _activeLocation = resolved;
+      }
     });
     await _loadFeed(reset: true);
   }
@@ -402,7 +412,7 @@ class _ExploreScreenState extends State<ExploreScreen> {
         tryGps: true,
         requestPermission: false,
       );
-      if (mounted) {
+      if (mounted && _manualOverride == null) {
         setState(() => _activeLocation = resolved);
       }
     }
@@ -410,14 +420,18 @@ class _ExploreScreenState extends State<ExploreScreen> {
   }
 
   Future<void> _loadFeed({required bool reset}) async {
+    final int seq;
     if (reset) {
+      seq = ++_feedSeq;
       setState(() {
         _loading = true;
+        _loadingMore = false;
         _hasMore = true;
         _loadError = null;
       });
     } else {
       if (_loadingMore || !_hasMore) return;
+      seq = _feedSeq;
       setState(() => _loadingMore = true);
     }
 
@@ -452,7 +466,7 @@ class _ExploreScreenState extends State<ExploreScreen> {
               ? EarnziService.instance.fetchMyStandbyAlerts()
               : Future.value(<StandbyAlertModel>[]),
         ]);
-        if (!mounted) return;
+        if (!mounted || seq != _feedSeq) return;
         final batch = results[0] as List<ShiftModel>;
         final apps = results[1] as List<ApplicationModel>;
         final invites = results[2] as List<ShiftInviteModel>;
@@ -558,6 +572,7 @@ class _ExploreScreenState extends State<ExploreScreen> {
           widget.onProfileChanged?.call();
         } catch (_) {}
       }
+      if (!mounted) return;
       setState(() {
         _manualOverride = null;
         _dismissedHomeBanner = true;
@@ -1264,7 +1279,8 @@ class _ExploreScreenState extends State<ExploreScreen> {
           const SizedBox(height: 8),
           Text(
             Formatters.payWithRule(
-              shift.payAmount + next.surgeBonusAmount,
+              shift.payAmount +
+                  (next.isStandbyReplacement ? next.surgeBonusAmount : 0),
               shift.payRateType,
               hourlyRate: shift.hourlyRate,
             ),
